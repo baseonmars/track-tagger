@@ -239,7 +239,9 @@
   }
   const fields = Array.from(form.elements).filter(el => el.name && !["csrf", "id", "fingerprint", "approve"].includes(el.name));
   const rename = form.elements.namedItem("rename_files");
+  const cleanupMD5 = form.elements.namedItem("cleanup_md5");
   const renameNotice = document.getElementById("rename-notice");
+  const renameNoticeText = renameNotice?.textContent;
   const titles = fields.filter(el => el.name === "track_title");
   const discs = fields.filter(el => el.name === "track_disc");
   const numbers = fields.filter(el => el.name === "track_number");
@@ -265,7 +267,7 @@
       }
     };
     previewMD5.addEventListener("click", preview);
-    form.elements.namedItem("cleanup_md5").addEventListener("change", event => {
+    cleanupMD5.addEventListener("change", event => {
       if (event.target.checked) queueMicrotask(preview);
     });
   }
@@ -311,8 +313,13 @@
         proposed ? "Proposed: " + proposed : "Enter a track number and title";
       movesFile ||= moves;
     });
-    const renameBlocked = renameNotice && rename.checked && movesFile;
-    if (renameNotice) renameNotice.hidden = !renameBlocked;
+    const blocker = renameNotice && (cleanupMD5?.checked ?
+      renameNotice.dataset.renameNoticeWithCleanup : renameNoticeText);
+    const renameBlocked = blocker && rename.checked && movesFile;
+    if (renameNotice) {
+      renameNotice.textContent = blocker;
+      renameNotice.hidden = !renameBlocked;
+    }
     const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: snapshot() !== baseline, approved: approve.checked, valid: valid(), submitting, validated: form.dataset.validated !== "false" });
     if (renameBlocked) {
       state.apply = false;

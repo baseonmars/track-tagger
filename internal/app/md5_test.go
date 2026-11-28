@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/md5"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,5 +227,131 @@ func TestCleanupRequiresSafeNotesBeforeTagging(t *testing.T) {
 	got, err := os.ReadFile(extra)
 	if err != nil || !strings.Contains(string(got), "Removed show.md5") {
 		t.Fatal(string(got), err)
+	}
+}
+
+func TestReviewMD5CleanupDefault(t *testing.T) {
+	for _, hasManifest := range []bool{true, false} {
+		t.Run(fmt.Sprintf("manifest=%t", hasManifest), func(t *testing.T) {
+			e, audio := engineFixture(t, DryRun)
+			if hasManifest {
+				original, err := os.ReadFile(audio)
+				if err != nil {
+					t.Fatal(err)
+				}
+				path := filepath.Join(e.Source, "show.MD5")
+				if err := os.WriteFile(path, []byte(fmt.Sprintf("%x *t01.flac\n", md5.Sum(original))), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := realWeb(t, e, false)
+			path, page := s.recordingPage()
+			const checkbox = `name="cleanup_md5" value="yes"`
+			if strings.Contains(page, checkbox) != hasManifest {
+				t.Fatal("cleanup control must appear only when a manifest is present")
+			}
+			if strings.Contains(page, checkbox+" checked") != hasManifest {
+				t.Fatal("new review must preselect cleanup when a manifest is present")
+			}
+			if item := fixturePlan(t, e).Recordings[0]; item.CleanupMD5 {
+				t.Fatal("browser default must not enable cleanup in an unreviewed plan")
+			}
+			if !hasManifest {
+				return
+			}
+
+			form := renderedForm(t, page, "/review")
+			form.Set("cleanup_md5", "yes")
+			s.request(http.MethodPost, "/review", form, http.StatusSeeOther)
+			page = s.request(http.MethodGet, path, nil, http.StatusOK)
+			if !strings.Contains(page, checkbox+" checked") {
+				t.Fatal("saved cleanup choice must remain selected")
+			}
+
+			form = renderedForm(t, page, "/review")
+			s.request(http.MethodPost, "/review", form, http.StatusSeeOther)
+			page = s.request(http.MethodGet, path, nil, http.StatusOK)
+			if !strings.Contains(page, checkbox) || strings.Contains(page, checkbox+" checked") {
+				t.Fatal("saved opt-out must remain unchecked")
+			}
+		})
+	}
+}
+
+func TestMD5PreviewUsesReviewFilenamePolicy(t *testing.T) {
+	for _, legacyReview := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy review=%t", legacyReview), func(t *testing.T) {
+			e, audio := engineFixture(t, DryRun)
+			e.ReviewAmbiguousDates = true
+			dated := "Band1969-09-10t01.flac"
+			path := filepath.Join(e.Source, dated)
+			if err := os.Rename(audio, path); err != nil {
+				t.Fatal(err)
+			}
+			notes := "Artist: Band\nDate: 10/09/1969\nVenue: Hall\nCity: London\n01. First Song\n"
+			if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+				t.Fatal(err)
+			}
+			item := fixturePlan(t, e).Recordings[0]
+			if !item.PreserveFilenameDate(item.Tracks[0]) {
+				t.Fatal("fixture must resolve the date from the filename")
+			}
+			alreadyTagged(t, path, item.Tracks[0].Tags, "")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest := []byte(fmt.Sprintf("%x *%s\n", md5.Sum(data), dated))
+			if err := os.WriteFile(filepath.Join(e.Source, "show.md5"), manifest, 0644); err != nil {
+				t.Fatal(err)
+			}
+			want := "Keep show.md5."
+			if legacyReview {
+				item = fixturePlan(t, e).Recordings[0]
+				item.Reviewed = true
+				item.IdentifierSafeNames = false
+				if err := e.OpenStorage(); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.store.saveReviewDecision(item.ID, evidence(item.Recording), item, e.completionKey(item.ID), false); err != nil {
+					t.Fatal(err)
+				}
+				want = "Remove show.md5."
+			}
+			s := realWeb(t, e, false)
+			_, page := s.recordingPage()
+			form := renderedForm(t, page, "/review")
+			form.Set("rename_files", "yes")
+			form.Set("cleanup_md5", "yes")
+			preview := s.request(http.MethodPost, "/preview-md5", form, http.StatusOK)
+			if !strings.Contains(preview, want) {
+				t.Fatalf("preview = %q, want %q", preview, want)
+			}
+		})
+	}
+}
+
+func TestApplySavedReviewWithNoMD5Fields(t *testing.T) {
+	e, audio := engineFixture(t, Write)
+	notes := filepath.Join(e.Source, "credits.txt")
+	if err := os.WriteFile(notes, []byte("Credits: synthetic tape\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	item := fixturePlan(t, e).Recordings[0]
+	item.CleanupMD5 = true
+	item.NotesTarget = notes
+	if err := e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	before := checkedHash(t, audio)
+	s := realWeb(t, e, true)
+	_, page := s.recordingPage()
+	if strings.Contains(page, `name="cleanup_md5"`) || strings.Contains(page, `name="notes_target"`) {
+		t.Fatal("form must omit inapplicable MD5 choices")
+	}
+	form := renderedForm(t, page, "/apply")
+	s.request(http.MethodPost, "/apply", form, http.StatusSeeOther)
+	if checkedHash(t, audio) == before {
+		t.Fatal("apply did not update the file")
 	}
 }

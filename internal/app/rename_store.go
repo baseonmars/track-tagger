@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 
 	"track-tagger/internal/catalog"
 )
@@ -99,6 +100,17 @@ func (s *Store) renameLocation(job string) (string, string, error) {
 	return source, path, err
 }
 
+func (s *Store) copyRenameHistory(job string) (source, destination string, priors map[string]string, err error) {
+	var data []byte
+	err = s.db.QueryRow("SELECT source,destination,priors FROM rename_copy_history WHERE job=?", job).Scan(&source, &destination, &data)
+	if err == sql.ErrNoRows {
+		err = nil
+	} else if err == nil {
+		err = json.Unmarshal(data, &priors)
+	}
+	return
+}
+
 func (s *Store) finishRename(b *renameBatch, fresh catalog.Recording) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -120,7 +132,23 @@ func (s *Store) finishRename(b *renameBatch, fresh catalog.Recording) error {
 	}
 
 	if b.Undo {
-		if _, err = tx.Exec("UPDATE files SET status='undone' WHERE job=? AND status='committed' AND length(metadata)>0", b.Job); err != nil {
+		if b.Mode == Copy {
+			completion := string(b.Mode) + "|" + b.Destination + "|" + b.Item.ID
+			for _, o := range b.Outputs {
+				if o.Remove {
+					_, err = tx.Exec("DELETE FROM copy_targets WHERE completion=? AND source=?", completion, o.Source)
+				} else {
+					_, err = tx.Exec("UPDATE copy_targets SET target=? WHERE completion=? AND source=?", o.Target, completion, o.Source)
+				}
+				if err != nil {
+					return err
+				}
+			}
+			if _, err = tx.Exec("DELETE FROM completions WHERE id=?", completion); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec("UPDATE files SET status='undone' WHERE job=? AND status='committed' AND (? OR length(metadata)>0 OR id IN (SELECT file_id FROM companion_details))", b.Job, b.Mode == Copy); err != nil {
 			return err
 		}
 		if _, err = tx.Exec("INSERT OR IGNORE INTO holds VALUES(?)", b.Item.ID); err != nil {
@@ -153,11 +181,17 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 		actualPaths[renamePathKey(t.Path)] = t.Path
 	}
 	targets := make(map[string]string, len(b.Outputs))
+	var cleanup []string
+	priors := make(map[string]string)
 	for _, o := range b.Outputs {
 		targets[o.Source] = o.Target
-		if o.Stage != "" {
+		if o.Remove {
+			cleanup = append(cleanup, renameCleanupLine(item.Path, o.Source))
+		}
+		if o.Stage != "" || o.Remove {
+			priors[o.Target] = o.Prior
 			before := o.Before
-			if o.Companion && before == "" {
+			if o.Companion && !o.Remove && before == "" {
 				// Undo restores the original source notes into a newly tagged copy.
 				before = hashBytes(o.Metadata)
 			}
@@ -170,6 +204,15 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 			if _, err := tx.Exec("INSERT INTO copy_targets VALUES(?,?,?) ON CONFLICT(completion,source) DO UPDATE SET target=excluded.target", completion, o.Source, o.Target); err != nil {
 				return err
 			}
+		}
+	}
+	if b.Mode == Copy && b.restoresCopyState() {
+		data, err := json.Marshal(priors)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO rename_copy_history VALUES(?,?,?,?)", b.Job, b.Source, b.Destination, data); err != nil {
+			return err
 		}
 	}
 	if b.Mode == Write {
@@ -198,6 +241,10 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	if _, err = tx.Exec("INSERT INTO completions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET evidence=excluded.evidence", completion, ev); err != nil {
 		return err
 	}
-	_, err = tx.Exec("UPDATE jobs SET status='completed' WHERE id=?", b.Job)
+	suffix := ""
+	if len(cleanup) > 0 {
+		suffix = " " + strings.Join(cleanup, " ")
+	}
+	_, err = tx.Exec("UPDATE jobs SET status='completed',summary=summary || ? WHERE id=?", suffix, b.Job)
 	return err
 }

@@ -36,7 +36,7 @@ test('filename preview preserves track identifiers when a folder or title could 
  assert.equal(proposedFilename('1', 'Song T03 reprise'), '01 Song T03 reprise.flac');
 });
 
-function setup(options={}, fetch) {
+function setup(options={}, fetch, renameNotices) {
  const node = tag => ({tag, disabled:true, textContent:'', events:{}, children:[],
    addEventListener(name,fn){
     const earlier=this.events[name];
@@ -51,6 +51,17 @@ function setup(options={}, fetch) {
  fields.namedItem = name => fields.find(f=>f.name===name);
  const form = Object.assign(node(),{elements:fields,dataset:{reviewed:'true',writable:'true',status:'ready',...options},checkValidity:()=>true});
  const nodes = {'review-form':form,'save-review':node(),'apply-review':node(),'review-help':node()};
+ if (renameNotices) {
+  const [textContent, renameNoticeWithCleanup] = renameNotices;
+  nodes['rename-notice'] = Object.assign(node(), {textContent, dataset:{renameNoticeWithCleanup}});
+  fields.push(
+    Object.assign(input('rename_files','yes','checkbox'), {checked:true}),
+    Object.assign(input('cleanup_md5','yes','checkbox'), {checked:true}),
+    input('track_skip','t01.flac','checkbox'),
+  );
+  const preview = Object.assign(node(), {dataset:{original:'t01.flac'}});
+  fields.namedItem('track_file').closest = () => ({querySelector:() => preview});
+ }
  if (fetch) {
   for (const id of ['note-suggestions','find-note-suggestions','note-suggestion-status','note-suggestion-results']) nodes[id]=node();
   for (const el of fields) {
@@ -123,6 +134,28 @@ test('DOM invalid dates, blank titles, and approval block forged submits',()=>{
   assert.equal(nodes['save-review'].disabled,true,name); field.value=old;
  }
  form.events.input(); assert.equal(nodes['save-review'].disabled,false);
+});
+test('approved MD5 cleanup allows rename submission while other manifest blockers still apply', () => {
+ const md5 = 'A whole-file MD5 manifest blocks the rename';
+ const other = 'An audio fingerprint blocks the rename';
+ for (const remainingBlocker of ['', other]) {
+  const {form,fields,nodes} = setup({reviewed:'false',status:'needs-review'}, undefined, [md5, remainingBlocker]);
+  const approve = fields.namedItem('approve');
+  const cleanup = fields.namedItem('cleanup_md5');
+  approve.checked = true;
+  form.events.change({target:approve});
+  assert.equal(nodes['apply-review'].disabled, Boolean(remainingBlocker));
+  assert.equal(nodes['rename-notice'].hidden, !remainingBlocker);
+  assert.equal(nodes['rename-notice'].textContent, remainingBlocker);
+
+  cleanup.checked = false;
+  form.events.change({target:cleanup});
+  approve.checked = true;
+  form.events.change({target:approve});
+  assert.equal(nodes['apply-review'].disabled, true);
+  assert.equal(nodes['rename-notice'].hidden, false);
+  assert.equal(nodes['review-help'].textContent, md5);
+ }
 });
 test('DOM keeps actions disabled before library validation',()=>{
  const {form,fields,nodes}=setup({validated:'false'});

@@ -37,7 +37,6 @@ type Recording struct {
 	DateUnknown           bool
 	RenameFiles           bool
 	IdentifierSafeNames   bool
-	RenameNotice          string
 	LastModified          int64 // Unix nanoseconds from cached file evidence; zero when unavailable.
 	ID, Path, Status      string
 	RelativePath          string
@@ -53,6 +52,8 @@ type Recording struct {
 	NotesTarget           string
 	NotesPreview          NotesPreview
 	NotesChoices          []NotesPreview
+
+	RenameNotice, RenameNoticeWithCleanup string
 }
 type Note struct{ Path, Text string }
 type NotesPreview struct{ Source, Label, Target, Addition, Reason string }

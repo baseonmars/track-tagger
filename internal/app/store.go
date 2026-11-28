@@ -49,6 +49,7 @@ func OpenStore(path string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,evidence TEXT NOT NULL,plan BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS rename_batches(id TEXT PRIMARY KEY,job TEXT NOT NULL,source TEXT NOT NULL,destination TEXT NOT NULL,mode TEXT NOT NULL,plan BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS rename_history(job TEXT PRIMARY KEY,source TEXT NOT NULL,path TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS rename_copy_history(job TEXT PRIMARY KEY,source TEXT NOT NULL,destination TEXT NOT NULL,priors BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS copy_targets(completion TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(completion,source));`)
 	if err != nil {
 		db.Close()
