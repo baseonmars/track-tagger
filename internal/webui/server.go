@@ -62,6 +62,7 @@ type Track struct {
 	File, Title, Artist   string
 	Track, Disc           int
 	FilenameDirectoryDisc int
+	PreserveFilenameDate  bool
 	Skip                  bool
 }
 type Review struct {

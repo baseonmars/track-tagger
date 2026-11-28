@@ -99,7 +99,7 @@ func webRecord(r Item) webui.Recording {
 		}
 	}
 	for _, t := range r.Tracks {
-		out.Tracks = append(out.Tracks, webui.Track{File: t.Path, Title: t.Title, Artist: t.Artist, Track: t.Number, Disc: t.Disc, Skip: t.Skip, FilenameDirectoryDisc: catalog.FilenameDirectoryDisc(t.Path)})
+		out.Tracks = append(out.Tracks, webui.Track{File: t.Path, Title: t.Title, Artist: t.Artist, Track: t.Number, Disc: t.Disc, Skip: t.Skip, FilenameDirectoryDisc: catalog.FilenameDirectoryDisc(t.Path), PreserveFilenameDate: r.PreserveFilenameDate(t)})
 	}
 	for _, ev := range r.Evidence {
 		out.Evidence = append(out.Evidence, fmt.Sprintf("%s · SHA256 %s", ev.Path, ev.SHA256))

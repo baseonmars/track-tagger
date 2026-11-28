@@ -302,11 +302,14 @@
       const preview = name.querySelector(".proposed-filename");
       const original = preview.dataset.original;
       const identifierSafe = form.dataset.identifierSafeNames === "true";
-      const proposed = el.checked ? original : proposedFilename(numbers[i].value, titles[i].value,
+      const keepDate = !el.checked && preview.dataset.preserveFilenameDate === "true";
+      const proposed = el.checked || keepDate ? original : proposedFilename(numbers[i].value, titles[i].value,
         identifierSafe ? discs[i].value : undefined, preview.dataset.directoryDisc);
-      preview.hidden = !rename.checked;
-      preview.textContent = proposed ? "Proposed: " + proposed : "Enter a track number and title";
-      movesFile ||= Boolean(proposed && proposed !== original);
+      const moves = Boolean(proposed && proposed.normalize("NFC") !== original.normalize("NFC"));
+      preview.hidden = !rename.checked || (Boolean(proposed) && !moves && !keepDate);
+      preview.textContent = keepDate ? "Keep filename for the concert date" :
+        proposed ? "Proposed: " + proposed : "Enter a track number and title";
+      movesFile ||= moves;
     });
     const renameBlocked = renameNotice && rename.checked && movesFile;
     if (renameNotice) renameNotice.hidden = !renameBlocked;

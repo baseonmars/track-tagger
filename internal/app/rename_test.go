@@ -846,6 +846,51 @@ func TestWatchAutomaticallyRenamesOtherRecordingsAfterCollision(t *testing.T) {
 	}
 }
 
+func TestAutomaticRenamePreservesAudioFilenameDateEvidence(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, first := engineFixture(t, mode)
+			e.KeepFilenames = false
+			e.ReviewAmbiguousDates = true
+			dated := "Band1969-09-10t01.flac"
+			if err := os.Rename(first, filepath.Join(e.Source, dated)); err != nil {
+				t.Fatal(err)
+			}
+			renameFixtureAudio(t, filepath.Join(e.Source, "t02.flac"), 2)
+			notes := "Artist: Band\nDate: 10/09/1969\nVenue: Hall\nCity: London\n01. First Song\n02. Second Song\n"
+			if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+				t.Fatal(err)
+			}
+
+			p := fixturePlan(t, e)
+			item := p.Recordings[0]
+			if item.Date != "1969-09-10" || !item.PreserveFilenameDate(item.Tracks[0]) ||
+				item.ProposedFilename(item.Tracks[0]) != "" || item.ProposedFilename(item.Tracks[1]) != "02 Second Song.flac" {
+				t.Fatalf("unexpected filename and date proposal: %+v", item)
+			}
+			if _, err := e.Apply(p); err != nil {
+				t.Fatal(err)
+			}
+
+			root := e.Source
+			if mode == Copy {
+				root = e.Destination
+			}
+			requireAbsent(t, filepath.Join(root, "01 First Song.flac"))
+			for _, path := range []string{dated, "02 Second Song.flac"} {
+				info, err := media.Inspect(filepath.Join(root, path))
+				if err != nil || info.Tags["DATE"] != "1969-09-10" {
+					t.Fatalf("date tag for %s: %v %v", path, info.Tags, err)
+				}
+			}
+			fresh, err := e.Scan()
+			if err != nil || len(fresh.Recordings) != 1 || fresh.Recordings[0].Status != "completed" || fresh.Recordings[0].Date != item.Date {
+				t.Fatalf("rescan lost date evidence or completion: %+v %v", fresh, err)
+			}
+		})
+	}
+}
+
 func TestAutomaticRenameRespectsStricterDatePolicyOnRescan(t *testing.T) {
 	e, _ := engineFixture(t, Write)
 	e.KeepFilenames = false
@@ -910,4 +955,31 @@ func TestDefaultRenameKeepsCanonicallyEquivalentFilename(t *testing.T) {
 		fresh.Recordings[0].Tracks[0].Path != track.Path {
 		t.Fatalf("renamed or failed to complete canonically equivalent file: %+v %v", fresh, err)
 	}
+}
+
+func TestWebPreviewKeepsFilenameUsedForConcertDate(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	e.KeepFilenames = false
+	dated := filepath.Join(e.Source, "band1969-09-10t01.flac")
+	if err := os.Rename(original, dated); err != nil {
+		t.Fatal(err)
+	}
+	notes := "Artist: Band\nDate: 10/09/1969\nVenue: Hall\nCity: London\n01. First Song\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := realWeb(t, e, true)
+	_, page := s.recordingPage()
+	if !strings.Contains(page, `data-preserve-filename-date="true"`) {
+		t.Fatal("preview omitted the filename date evidence")
+	}
+	form := renderedForm(t, page, "/apply")
+	form.Set("approve", "yes")
+	form.Set("rename_files", "yes")
+	s.request(http.MethodPost, "/apply", form, http.StatusSeeOther)
+	info, err := media.Inspect(dated)
+	if err != nil || info.Tags["DATE"] != "1969-09-10" {
+		t.Fatalf("apply did not preserve the corroborating filename: %+v %v", info, err)
+	}
+	requireAbsent(t, filepath.Join(e.Source, "01 First Song.flac"))
 }

@@ -191,6 +191,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				item = saved
 				item.Evidence = r.Evidence
 				item.Fingerprint = r.Fingerprint
+				item.FilenameDateEvidence = r.FilenameDateEvidence
 			} else {
 				item.ReviewReasons = append(item.ReviewReasons, "saved review is stale: inputs changed")
 				item.Status = "needs-review"
@@ -509,6 +510,7 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 		previous = Item{Recording: r, IdentifierSafeNames: true}
 	}
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
+	item.FilenameDateEvidence = r.FilenameDateEvidence
 	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item))
 }
 
@@ -609,6 +611,7 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 			return ids, errors.New("recording is waiting for local complete files")
 		}
 		// A frozen plan keeps its own filename policy.
+		item.FilenameDateEvidence = base.FilenameDateEvidence
 		if !item.Reviewed && !sameTagProposal(base, item.Recording) {
 			return ids, errors.New("edited plans require Reviewed: true")
 		}
@@ -1180,7 +1183,7 @@ func sameTagProposal(a, b catalog.Recording) bool {
 	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
 }
 func sameItemProposal(a, b Item) bool {
-	return a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && a.IdentifierSafeNames == b.IdentifierSafeNames && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
+	return a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && a.IdentifierSafeNames == b.IdentifierSafeNames && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
 }
 
 func (e *Engine) revalidate(item Item) error {

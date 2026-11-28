@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,25 +45,26 @@ type Track struct {
 	Tags         map[string]string `json:"tags"`
 }
 type Recording struct {
-	Fingerprint       string     `json:"fingerprint"`
-	ID                string     `json:"id"`
-	Path              string     `json:"path"`
-	RelativePath      string     `json:"relative_path"`
-	Status            string     `json:"status"`
-	PlaybackOnly      bool       `json:"playback_only"`
-	Artist            string     `json:"artist"`
-	Album             string     `json:"album"`
-	Date              string     `json:"date"`
-	DateUnknown       bool       `json:"date_unknown,omitempty"`
-	RenameFiles       bool       `json:"rename_files,omitempty"`
-	Venue             string     `json:"venue"`
-	City              string     `json:"city"`
-	Tracks            []Track    `json:"tracks"`
-	ArtworkCandidates []string   `json:"artwork_candidates"`
-	Artwork           string     `json:"artwork"`
-	Notes             []string   `json:"notes"`
-	Evidence          []Evidence `json:"evidence"`
-	ReviewReasons     []string   `json:"review_reasons"`
+	Fingerprint          string     `json:"fingerprint"`
+	ID                   string     `json:"id"`
+	Path                 string     `json:"path"`
+	RelativePath         string     `json:"relative_path"`
+	Status               string     `json:"status"`
+	PlaybackOnly         bool       `json:"playback_only"`
+	Artist               string     `json:"artist"`
+	Album                string     `json:"album"`
+	Date                 string     `json:"date"`
+	DateUnknown          bool       `json:"date_unknown,omitempty"`
+	FilenameDateEvidence string     `json:"filename_date_evidence,omitempty"`
+	RenameFiles          bool       `json:"rename_files,omitempty"`
+	Venue                string     `json:"venue"`
+	City                 string     `json:"city"`
+	Tracks               []Track    `json:"tracks"`
+	ArtworkCandidates    []string   `json:"artwork_candidates"`
+	Artwork              string     `json:"artwork"`
+	Notes                []string   `json:"notes"`
+	Evidence             []Evidence `json:"evidence"`
+	ReviewReasons        []string   `json:"review_reasons"`
 }
 
 var discDir = regexp.MustCompile(`(?i)^(?:disc|disk|cd|set)[ _-]*(\d+)$`)
@@ -352,13 +354,24 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 			checkManifest(&r, p)
 		}
 	}
-	resolved := policy.resolve(candidates, &r, dates, filenameDates(dir, r.Notes, files))
+	filenameEvidence := filenameDates(dir, r.Notes, files)
+	resolved := policy.resolve(candidates, &r, dates, filenameEvidence)
 	if len(dates) == 1 && resolved {
 		for d := range dates {
 			r.Date = d
 		}
 	} else if len(dates) > 1 {
 		reason(&r, "conflicting concert dates or multi-date compilation")
+	}
+	// Preserve audio basenames that carry the only corroboration of a
+	// numeric date which has two valid calendar interpretations.
+	if filenameEvidence[r.Date] && !filenameDates(dir, r.Notes, nil)[r.Date] {
+		for _, candidate := range candidates {
+			if len(candidate.options) > 1 && slices.Contains(candidate.options, r.Date) {
+				r.FilenameDateEvidence = r.Date
+				break
+			}
+		}
 	}
 	if r.Date == "" {
 		reason(&r, "concert date is missing or ambiguous")

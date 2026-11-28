@@ -43,8 +43,14 @@ func renameFilenameWithPrefix(prefix, title string) string {
 // Keep this description-token check in sync with the browser review preview.
 var renameIdentifierLike = regexp.MustCompile(`(?i)(?:[^a-z0-9](?:(?:d|disc|cd|s|set)[ _-]*\d+[ _.-]*t?\d+|t\d+)|\d{4}-\d{2}-\d{2}(?:[sd]\d+)?t\d+)`)
 
+// PreserveFilenameDate reports whether changing the track's basename would
+// remove filename evidence used to resolve the concert date.
+func (item Item) PreserveFilenameDate(t catalog.Track) bool {
+	return item.IdentifierSafeNames && item.FilenameDateEvidence != "" && catalog.FilenameContainsDate(t.Path, item.FilenameDateEvidence)
+}
+
 func (item Item) renameDestination(path string, t catalog.Track) string {
-	if !item.RenameFiles || t.Skip {
+	if !item.RenameFiles || t.Skip || item.PreserveFilenameDate(t) {
 		return path
 	}
 	name := renameFilename(t.Number, t.Title)
@@ -170,7 +176,7 @@ func (e *Engine) renameOutputs(item Item) ([]renameOutput, bool, error) {
 			}
 		}
 		target := item.renameDestination(ordinary, t)
-		if item.RenameFiles && item.IdentifierSafeNames && !t.Skip && !catalog.MatchesFileNumber(target, t.Disc, t.Number) {
+		if item.RenameFiles && item.IdentifierSafeNames && !t.Skip && !item.PreserveFilenameDate(t) && !catalog.MatchesFileNumber(target, t.Disc, t.Number) {
 			return nil, false, fmt.Errorf("generated filename for %s would change its disc or track number in the destination folder; choose a different destination or turn off Rename FLAC files", filepath.Base(t.Path))
 		}
 		changed = changed || target != ordinary || (prior != "" && prior != target)
