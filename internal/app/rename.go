@@ -245,7 +245,7 @@ func (b *renameBatch) preflight(s *Store) error {
 		}
 
 		h, err := renameHash(o.Prior)
-		if err == nil && h == "" && b.Mode == Copy {
+		if err == nil && h == "" && b.Mode == Copy && !b.Undo {
 			o.Prior = ""
 			continue
 		}
@@ -257,8 +257,11 @@ func (b *renameBatch) preflight(s *Store) error {
 			if err != nil {
 				return err
 			}
-			if known == "" || h != known {
+			if h == "" || known == "" || h != known {
 				return fmt.Errorf("destination collision or external edit for %s: %s", o.Source, o.Prior)
+			}
+			if o.Remove && !b.Undo && h != sources[o.Source] {
+				return fmt.Errorf("owned destination manifest differs from the approved source: %s", o.Prior)
 			}
 		} else if h == "" || h != sources[o.Prior] {
 			return fmt.Errorf("source changed before renaming: %s", o.Prior)
@@ -464,9 +467,6 @@ func (e *Engine) stageRenameCompanion(o *renameOutput, note notesEdit, sourceHas
 		o.Companion, o.SourceHash = true, sourceHash
 		if o.Prior == "" {
 			return nil
-		}
-		if o.Before != sourceHash {
-			return fmt.Errorf("owned destination manifest differs from the approved source: %s", o.Prior)
 		}
 		data, mode, err := readCompanion(o.Prior)
 		if err != nil {

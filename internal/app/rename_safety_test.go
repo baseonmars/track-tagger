@@ -412,12 +412,18 @@ func TestApprovedCopyRenameUndoRestoresOwnedManifestAndNames(t *testing.T) {
 	if checkedHash(t, copiedAudio) != original {
 		t.Fatal("fixture copy invalidated its checksum")
 	}
+	copiedExtra := filepath.Join(e.Destination, "lineage.nfo")
+	extra := []byte("Synthetic taper credits\n")
+	if err := os.WriteFile(filepath.Join(e.Source, filepath.Base(copiedExtra)), extra, 0644); err != nil {
+		t.Fatal(err)
+	}
 	plan, err := e.Scan()
 	if err != nil || len(plan.Recordings) != 1 {
 		t.Fatalf("scan: %+v, %v", plan, err)
 	}
 	item := plan.Recordings[0]
 	item.RenameFiles, item.CleanupMD5 = true, true
+	item.NotesTarget = filepath.Join(e.Source, filepath.Base(copiedNotes))
 	if err := e.SaveReview(item.ID, item); err != nil {
 		t.Fatal(err)
 	}
@@ -427,13 +433,18 @@ func TestApprovedCopyRenameUndoRestoresOwnedManifestAndNames(t *testing.T) {
 	}
 	requireAbsent(t, copiedAudio)
 	requireAbsent(t, copiedManifest)
+	checkNotesBytes(t, copiedExtra, extra)
 	if checkedHash(t, renamedAudio) != original {
 		t.Fatal("rename changed the file bytes")
 	}
 	if _, err := e.Undo(jobs[0], true); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.Undo(jobs[0], true); err != nil {
+		t.Fatalf("repeat Undo must succeed: %v", err)
+	}
 	requireAbsent(t, renamedAudio)
+	requireAbsent(t, copiedExtra)
 	checkNotesBytes(t, copiedManifest, checksum)
 	checkNotesBytes(t, manifest, checksum)
 	if checkedHash(t, copiedNotes) != beforeNotes {
