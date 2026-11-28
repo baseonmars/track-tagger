@@ -69,8 +69,7 @@ var discDir = regexp.MustCompile(`(?i)^(?:disc|disk|cd|set)[ _-]*(\d+)$`)
 var fileDT = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:d|disc|cd|s|set)[ _-]*(\d+)[ _.-]*t?(\d+)(?:[^0-9]|$)`)
 var fileNumericDT = regexp.MustCompile(`^(\d{1,2})[-_.](\d{2,3})(?:[^0-9]|$)`)
 var fileT = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])t(\d+)(?:[^0-9]|$)`)
-var datedFileT = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{4}-\d{2}-\d{2})t(\d{1,3})$`)
-var datedFileDT = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{4}-\d{2}-\d{2})(?:s|d)(\d{1,2})t(\d{1,3})$`)
+var datedFileIdentifier = regexp.MustCompile(`(?is)^((?:.*?[^0-9])?)(\d{4}-\d{2}-\d{2})(?:[sd](\d+))?t(\d+)(.*)$`)
 var weekdayPrefix = regexp.MustCompile(`(?i)^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+`)
 var weekdaySuffix = regexp.MustCompile(`(?i)^(?:,?\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)|\s*\((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\))$`)
 var otherPerformer = regexp.MustCompile(`(?i)\b(?:opening|support)\s+set\b`)
@@ -450,39 +449,45 @@ func fileNumber(path string) (int, int) {
 	if m := discDir.FindStringSubmatch(filepath.Base(filepath.Dir(path))); m != nil {
 		d, _ = strconv.Atoi(m[1])
 	}
-	if m := fileDT.FindStringSubmatch(base); m != nil {
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	dated := datedFileIdentifier.FindStringSubmatch(stem)
+	numberedPart := base
+	if dated != nil {
+		// Keep earlier identifiers eligible. Words after a dated identifier
+		// belong to the filename's description and cannot supply track numbers.
+		numberedPart = dated[1]
+	}
+	if m := fileDT.FindStringSubmatch(numberedPart); m != nil {
 		dd, _ := strconv.Atoi(m[1])
 		n, _ := strconv.Atoi(m[2])
 		return dd, n
 	}
-	if m := fileNumericDT.FindStringSubmatch(base); m != nil {
+	if m := fileNumericDT.FindStringSubmatch(numberedPart); m != nil {
 		dd, _ := strconv.Atoi(m[1])
 		n, _ := strconv.Atoi(m[2])
 		return dd, n
 	}
-	if m := fileT.FindStringSubmatch(base); m != nil {
+	if m := fileT.FindStringSubmatch(numberedPart); m != nil {
 		n, _ := strconv.Atoi(m[1])
 		return d, n
 	}
-	// A date immediately followed by tNN is a common taper convention. Only
-	// accept a valid complete date and a terminal track token, not arbitrary
-	// embedded tNN fragments in descriptive names.
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
-	if m := datedFileDT.FindStringSubmatch(stem); m != nil {
-		if _, err := time.Parse("2006-01-02", m[1]); err == nil {
-			disc, _ := strconv.Atoi(m[2])
-			n, _ := strconv.Atoi(m[3])
-			return disc, n
-		}
-	}
-	if m := datedFileT.FindStringSubmatch(stem); m != nil {
-		if _, err := time.Parse("2006-01-02", m[1]); err == nil {
-			n, _ := strconv.Atoi(m[2])
+	leading := leadingT.FindStringSubmatch(numberedPart)
+	if dated != nil {
+		date, disc, track, suffix := dated[2], dated[3], dated[4], dated[5]
+		_, dateErr := time.Parse("2006-01-02", date)
+		// A terminal dated identifier keeps its established priority. With
+		// a description, an earlier explicit leading number still wins.
+		validSuffix := suffix == "" || (leading == nil && (suffix[0] == ' ' || suffix[0] == '\t'))
+		if dateErr == nil && len(disc) <= 2 && len(track) <= 3 && validSuffix {
+			if disc != "" {
+				d, _ = strconv.Atoi(disc)
+			}
+			n, _ := strconv.Atoi(track)
 			return d, n
 		}
 	}
-	if m := leadingT.FindStringSubmatch(base); m != nil {
-		n, _ := strconv.Atoi(m[1])
+	if leading != nil {
+		n, _ := strconv.Atoi(leading[1])
 		return d, n
 	}
 	// A letter-only recording prefix with a terminal, padded number is an

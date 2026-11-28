@@ -263,6 +263,17 @@ func TestDateSuffixedTrackNumbers(t *testing.T) {
 	}{
 		{"SnarkyPuppy2023-04-22t01.flac", 1, 1},
 		{"SnarkyPuppy2023-04-22T13.FLAC", 1, 13},
+		{"Band1998-08-15t01 Song.flac", 1, 1},
+		{"Band1998-08-15t03 Song t90 d5t91.flac", 1, 3},
+		{"Band1998-08-15t04 Song1999-08-15t02.flac", 1, 4},
+		{"disc 2/Band2000-02-29T12\tSong.FLAC", 2, 12},
+		{"t07 Band1998-08-15t01 Song.flac", 1, 7},
+		{"07 Band1998-08-15t01 Song.flac", 1, 7},
+		{"07 Band1998-02-29t01.flac", 1, 7},
+		{"Band1998-02-29t01 Song t02.flac", 1, 0},
+		{"Band1998-08-15t01extra Song t02.flac", 1, 0},
+		{"Band1998-08-15t0001 Song t02.flac", 1, 0},
+		{"Band1998-08-15t01_Song.flac", 1, 0},
 		{"disc 2/SnarkyPuppy2023-04-22t03.flac", 2, 3},
 		{"Band2023-02-30t01.flac", 1, 0},
 		{"Band2023-04-22t01extra.flac", 1, 0},
@@ -277,6 +288,22 @@ func TestDateSuffixedTrackNumbers(t *testing.T) {
 				t.Fatalf("got %d:%d, want %d:%d", d, n, tc.disc, tc.track)
 			}
 		})
+	}
+}
+
+func TestDatedFilenamesWithDescriptionsMatchNumberedNotes(t *testing.T) {
+	dir := fixture(t, "show", 0, "Artist: Example Band\nDate: 1998-08-15\nVenue: Hall\nTracklist:\n01 First title       05:22\n02 Missing song      4:01\n03 Last title        01:05:22\n")
+	for _, name := range []string{"Band1998-08-15t01 Filename description.flac", "Band1998-08-15t03 Filename t02.flac"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("audio"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := only(t, dir)
+	if r.Status != "needs-review" || !hasReason(r, "listed track has no audio file: 1:2") {
+		t.Fatalf("gap did not require review: %s, %v", r.Status, r.ReviewReasons)
+	}
+	if len(r.Tracks) != 2 || r.Tracks[0].Number != 1 || r.Tracks[0].Title != "First title" || r.Tracks[1].Number != 3 || r.Tracks[1].Title != "Last title" {
+		t.Fatalf("titles or numbers diverged from notes: %+v", r.Tracks)
 	}
 }
 
@@ -534,6 +561,9 @@ func TestDateSuffixedDiscTrackNumbers(t *testing.T) {
 		{"Band1992-06-07s1t01.flac", 1, 1},
 		{"Band1992-06-07S2T15.FLAC", 2, 15},
 		{"Band1992-06-07d2t03.flac", 2, 3},
+		{"disc 2/Band1992-06-07S3T15 Song t09.FLAC", 3, 15},
+		{"Band1992-06-07d2t03 Song d4t05.flac", 2, 3},
+		{"Band1992-06-07d123t03 Song t05.flac", 1, 0},
 		{"Band1992-02-30s1t01.flac", 1, 0},
 		{"Band1992-06-07s1t01extra.flac", 1, 0},
 		{"Bands1t01.flac", 1, 0},
