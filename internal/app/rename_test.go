@@ -198,7 +198,20 @@ func TestRenameChecksAllDestinationsBeforeMoving(t *testing.T) {
 			if err = e.SaveReview(r.ID, r); err != nil {
 				t.Fatal(err)
 			}
-			jobs, err := e.Apply(fixturePlan(t, e))
+			current, err := e.Scan()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "manifest" && current.Recordings[0].Status != "needs-review" {
+				t.Fatalf("manifest should block readiness: %+v", current.Recordings[0])
+			}
+			if scenario == "duplicate" {
+				// Frozen plans created before identifier-safe names still use
+				// the old basename. They must continue to refuse collisions.
+				current.Recordings[0].IdentifierSafeNames = false
+			}
+			current.Recordings[0].Status = "ready"
+			jobs, err := e.Apply(current)
 			if err == nil || !strings.Contains(err.Error(), want) || len(jobs) != 0 || (scenario == "duplicate" && !strings.Contains(err.Error(), "t02.flac")) {
 				t.Fatalf("conflict: jobs=%v err=%v", jobs, err)
 			}
@@ -532,6 +545,441 @@ func TestScopedApplyLeavesUnrelatedPendingRenameAlone(t *testing.T) {
 	}
 	if jobs, err := e.Apply(fixturePlan(t, e)); err != nil || len(jobs) != 1 {
 		t.Fatalf("unrelated interrupted rename blocked a scoped apply: %v, %v", jobs, err)
+	}
+	requireAbsent(t, filepath.Join(e.Source, "01 First Song.flac"))
+}
+
+func TestDefaultRenameWriteAndCopy(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, original := engineFixture(t, mode)
+			e.KeepFilenames = false
+			before, err := media.Inspect(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := fixturePlan(t, e)
+			if !p.Recordings[0].RenameFiles || p.Recordings[0].Reviewed {
+				t.Fatalf("unexpected default proposal: %+v", p.Recordings[0])
+			}
+			jobs, err := e.Apply(p)
+			if err != nil || len(jobs) != 1 {
+				t.Fatalf("default rename: %v %v", jobs, err)
+			}
+			root := e.Source
+			if mode == Copy {
+				root = e.Destination
+				if checkedHash(t, original) != before.FileHash {
+					t.Fatal("copy changed the source")
+				}
+			} else {
+				requireAbsent(t, original)
+			}
+			target := filepath.Join(root, "01 First Song.flac")
+			after, err := media.Inspect(target)
+			if err != nil || after.AudioHash != before.AudioHash || after.Tags["TITLE"] != "First Song" {
+				t.Fatalf("renamed audio: %+v %v", after, err)
+			}
+			fresh, err := e.Scan()
+			if err != nil || len(fresh.Recordings) != 1 || fresh.Recordings[0].Status != "completed" || fresh.Recordings[0].Reviewed {
+				t.Fatalf("completed automatic rename: %+v %v", fresh, err)
+			}
+			if _, err := e.Undo(jobs[0], true); err != nil {
+				t.Fatal(err)
+			}
+			if mode == Write {
+				requireAbsent(t, target)
+				target = original
+			}
+			if checkedHash(t, target) != before.FileHash {
+				t.Fatal("undo did not restore original metadata")
+			}
+		})
+	}
+}
+
+func TestAutomaticRenameRetainsIdentityWhenTitleContainsTrackTokens(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, original := engineFixture(t, mode)
+			e.KeepFilenames = false
+			notes := "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. t07 d9t09\n"
+			if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+				t.Fatal(err)
+			}
+			plan := fixturePlan(t, e)
+			item := plan.Recordings[0]
+			want := "d1t01 t07 d9t09.flac"
+			if got := item.ProposedFilename(item.Tracks[0]); got != want {
+				t.Fatalf("preview filename = %q, want %q", got, want)
+			}
+			if _, err := e.Apply(plan); err != nil {
+				t.Fatal(err)
+			}
+			root := e.Source
+			if mode == Copy {
+				root = e.Destination
+				checkedHash(t, original)
+			} else {
+				requireAbsent(t, original)
+			}
+			info, err := media.Inspect(filepath.Join(root, want))
+			if err != nil || info.Tags["TRACKNUMBER"] != "1" || info.Tags["TITLE"] != "t07 d9t09" {
+				t.Fatalf("renamed audio: %+v %v", info, err)
+			}
+			fresh, err := e.Scan()
+			if err != nil || len(fresh.Recordings) != 1 || fresh.Recordings[0].Status != "completed" {
+				t.Fatalf("rescan: %+v %v", fresh, err)
+			}
+		})
+	}
+}
+
+func TestNewReviewRetainsIdentifierSafeFilenamePolicy(t *testing.T) {
+	e, _ := engineFixture(t, Write)
+	item := fixturePlan(t, e).Recordings[0]
+	item.RenameFiles = true
+	item.Tracks[0].Disc = 2
+	item.Tracks[0].Title = "Manual Title"
+	if err := e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	plan := fixturePlan(t, e)
+	saved := plan.Recordings[0]
+	if got := saved.ProposedFilename(saved.Tracks[0]); got != "d2t01 Manual Title.flac" {
+		t.Fatalf("saved review preview filename = %q", got)
+	}
+	if _, err := e.Apply(plan); err != nil {
+		t.Fatal(err)
+	}
+	checkedHash(t, filepath.Join(e.Source, "d2t01 Manual Title.flac"))
+}
+
+func TestFrozenFilenamePolicyAndSavedOverride(t *testing.T) {
+	t.Run("default-on plan applied with keep filenames", func(t *testing.T) {
+		e, _ := engineFixture(t, Write)
+		e.KeepFilenames = false
+		p := fixturePlan(t, e)
+		e.KeepFilenames = true
+		if _, err := e.Apply(p); err != nil {
+			t.Fatal(err)
+		}
+		checkedHash(t, filepath.Join(e.Source, "01 First Song.flac"))
+	})
+	t.Run("legacy plan applied with default-on", func(t *testing.T) {
+		e, original := engineFixture(t, Write)
+		p := fixturePlan(t, e)
+		e.KeepFilenames = false
+		if _, err := e.Apply(p); err != nil {
+			t.Fatal(err)
+		}
+		checkedHash(t, original)
+		requireAbsent(t, filepath.Join(e.Source, "01 First Song.flac"))
+		if !fixturePlan(t, e).Recordings[0].RenameFiles {
+			t.Fatal("the legacy plan should not change the default for later scans")
+		}
+	})
+	t.Run("saved false overrides default-on", func(t *testing.T) {
+		e, original := engineFixture(t, Write)
+		item := fixturePlan(t, e).Recordings[0]
+		if err := e.SaveReview(item.ID, item); err != nil {
+			t.Fatal(err)
+		}
+		e.KeepFilenames = false
+		p := fixturePlan(t, e)
+		if p.Recordings[0].RenameFiles || !p.Recordings[0].Reviewed {
+			t.Fatalf("lost saved filename choice: %+v", p.Recordings[0])
+		}
+		if _, err := e.Apply(p); err != nil {
+			t.Fatal(err)
+		}
+		checkedHash(t, original)
+		requireAbsent(t, filepath.Join(e.Source, "01 First Song.flac"))
+	})
+}
+
+func TestDefaultRenameManifestRequiresReview(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	e.KeepFilenames = false
+	manifest := filepath.Join(e.Source, "release.ffp")
+	if err := os.WriteFile(manifest, []byte("t01.flac:0123456789abcdef0123456789abcdef\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	before := checkedHash(t, manifest)
+	p, err := e.Scan()
+	if err != nil || len(p.Recordings) != 1 {
+		t.Fatalf("scan: %+v %v", p, err)
+	}
+	item := p.Recordings[0]
+	if item.Status != "needs-review" || !strings.Contains(strings.Join(item.ReviewReasons, "\n"), "checksum manifest release.ffp") {
+		t.Fatalf("expected filename hazard in review: %+v", item)
+	}
+	item.RenameFiles = false
+	if err := e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+		t.Fatal(err)
+	}
+	checkedHash(t, original)
+	if checkedHash(t, manifest) != before {
+		t.Fatal("manifest changed")
+	}
+}
+
+func TestDefaultRenameKeepsDiscIdentifiersAcrossStateDirectories(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	e.KeepFilenames = false
+	first := filepath.Join(e.Source, "d1t01.flac")
+	if err := os.Rename(original, first); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(e.Source, "d2t01.flac")
+	renameFixtureAudio(t, second, 2)
+	notes := "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\nDisc 1\n01. First Song\nDisc 2\n01. Second Song\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.Scan()
+	if err != nil || len(p.Recordings) != 1 || p.Recordings[0].Status != "completed" || p.Recordings[0].Reviewed || p.Recordings[0].Tracks[1].Disc != 2 {
+		t.Fatalf("completion lost the validated disc mapping: %+v %v", p, err)
+	}
+	for _, mode := range []Mode{DryRun, Copy} {
+		options := e.Options
+		options.Mode = mode
+		options.State = t.TempDir()
+		other, err := New(options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.Close()
+		if err := other.OpenStorage(); err != nil {
+			t.Fatal(err)
+		}
+		p := fixturePlan(t, other)
+		if p.Recordings[0].Tracks[1].Disc != 2 || p.Recordings[0].Reviewed {
+			t.Fatalf("%s lost the validated disc mapping: %+v", mode, p.Recordings[0])
+		}
+		if mode == Copy {
+			if _, err := other.Apply(p); err != nil {
+				t.Fatal(err)
+			}
+			info, err := media.Inspect(filepath.Join(other.Destination, "d2t01 Second Song.flac"))
+			if err != nil || info.Tags["DISCNUMBER"] != "2" {
+				t.Fatalf("copy lost the disc tag: %+v %v", info, err)
+			}
+		}
+	}
+}
+
+func TestWatchAutomaticallyRenamesOtherRecordingsAfterCollision(t *testing.T) {
+	e, original := engineFixture(t, Copy)
+	e.KeepFilenames = false
+	// Use a separate collection root with two recording folders.
+	root := filepath.Dir(e.Source)
+	music := filepath.Join(root, "music")
+	if err := os.Mkdir(music, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a-blocked", "b-ready"} {
+		show := filepath.Join(music, name)
+		if err := os.Mkdir(show, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{original, filepath.Join(e.Source, "notes.txt")} {
+			if err := copyFile(path, filepath.Join(show, filepath.Base(path))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	e.Source = music
+	blocked := filepath.Join(e.Destination, "a-blocked", "01 First Song.flac")
+	if err := os.MkdirAll(filepath.Dir(blocked), 0755); err != nil {
+		t.Fatal(err)
+	}
+	renameFixtureAudio(t, blocked, 47)
+	before := checkedHash(t, blocked)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	collision, completed := false, false
+	err := e.Watch(ctx, true, time.Millisecond, func(line string) {
+		collision = collision || (strings.Contains(line, "a-blocked") && strings.Contains(line, "collision"))
+		completed = completed || (strings.Contains(line, "b-ready") && strings.HasPrefix(line, "completed:"))
+		if collision && completed {
+			cancel()
+		}
+	})
+	if err != nil || !collision || !completed {
+		t.Fatalf("watcher did not isolate the collision: collision=%t completed=%t err=%v", collision, completed, err)
+	}
+	if checkedHash(t, blocked) != before {
+		t.Fatal("watcher changed a colliding destination")
+	}
+	checkedHash(t, filepath.Join(e.Destination, "b-ready", "01 First Song.flac"))
+	requireAbsent(t, filepath.Join(e.Destination, "a-blocked", "notes.txt"))
+
+	p, err := e.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range p.Recordings {
+		if filepath.Base(item.Path) == "a-blocked" {
+			item.RenameFiles = false
+			if err := e.SaveReview(item.ID, item); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	p, err = e.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := e.Apply(p); err != nil || len(jobs) != 1 {
+		t.Fatalf("copy with saved filename opt-out: %v %v", jobs, err)
+	}
+	checkedHash(t, filepath.Join(e.Destination, "a-blocked", "t01.flac"))
+	if checkedHash(t, blocked) != before {
+		t.Fatal("filename opt-out changed the unrelated destination")
+	}
+}
+
+func TestAutomaticRenamePreservesAudioFilenameDateEvidence(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, first := engineFixture(t, mode)
+			e.KeepFilenames = false
+			e.ReviewAmbiguousDates = true
+			dated := "Band1969-09-10t01.flac"
+			if err := os.Rename(first, filepath.Join(e.Source, dated)); err != nil {
+				t.Fatal(err)
+			}
+			renameFixtureAudio(t, filepath.Join(e.Source, "t02.flac"), 2)
+			notes := "Artist: Band\nDate: 10/09/1969\nVenue: Hall\nCity: London\n01. First Song\n02. Second Song\n"
+			if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+				t.Fatal(err)
+			}
+
+			p := fixturePlan(t, e)
+			item := p.Recordings[0]
+			if item.Date != "1969-09-10" || !item.PreserveFilenameDate(item.Tracks[0]) ||
+				item.ProposedFilename(item.Tracks[0]) != "" || item.ProposedFilename(item.Tracks[1]) != "02 Second Song.flac" {
+				t.Fatalf("unexpected filename and date proposal: %+v", item)
+			}
+			if _, err := e.Apply(p); err != nil {
+				t.Fatal(err)
+			}
+
+			root := e.Source
+			if mode == Copy {
+				root = e.Destination
+			}
+			requireAbsent(t, filepath.Join(root, "01 First Song.flac"))
+			for _, path := range []string{dated, "02 Second Song.flac"} {
+				info, err := media.Inspect(filepath.Join(root, path))
+				if err != nil || info.Tags["DATE"] != "1969-09-10" {
+					t.Fatalf("date tag for %s: %v %v", path, info.Tags, err)
+				}
+			}
+			fresh, err := e.Scan()
+			if err != nil || len(fresh.Recordings) != 1 || fresh.Recordings[0].Status != "completed" || fresh.Recordings[0].Date != item.Date {
+				t.Fatalf("rescan lost date evidence or completion: %+v %v", fresh, err)
+			}
+		})
+	}
+}
+
+func TestAutomaticRenameRespectsStricterDatePolicyOnRescan(t *testing.T) {
+	e, _ := engineFixture(t, Write)
+	e.KeepFilenames = false
+	notes := "Artist: Band\nDate: 10/09/1969\nVenue: Hall\nCity: London\n01. First Song\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+		t.Fatal(err)
+	}
+	WebBackend{E: e}.SetUSDates(false)
+	p, err := e.Scan()
+	if err != nil || len(p.Recordings) != 1 || p.Recordings[0].Status != "needs-review" ||
+		!strings.Contains(strings.Join(p.Recordings[0].ReviewReasons, "\n"), "ambiguous numeric concert date") {
+		t.Fatalf("automatic rename masked the stricter date policy: %+v %v", p, err)
+	}
+}
+
+func TestWebSaveAndApplyKeepsIdentifierSafeFilenamePolicy(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	e.KeepFilenames = false
+	s := realWeb(t, e, true)
+	_, page := s.recordingPage()
+	for _, snippet := range []string{`data-identifier-safe-names="true"`, `data-directory-disc="1"`, `name="rename_files" value="yes" checked`} {
+		if !strings.Contains(page, snippet) {
+			t.Fatalf("missing filename preview policy %q", snippet)
+		}
+	}
+	form := renderedForm(t, page, "/apply")
+	form.Set("track_title", "Song T03 reprise")
+	form.Set("rename_files", "yes")
+	form.Set("approve", "yes")
+	s.request(http.MethodPost, "/apply", form, http.StatusSeeOther)
+	requireAbsent(t, original)
+	info, err := media.Inspect(filepath.Join(e.Source, "d1t01 Song T03 reprise.flac"))
+	if err != nil || info.Tags["TITLE"] != "Song T03 reprise" || info.Tags["TRACKNUMBER"] != "1" {
+		t.Fatalf("save and apply renamed a different track: %+v %v", info, err)
+	}
+}
+
+func TestDefaultRenameKeepsCanonicallyEquivalentFilename(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	e.KeepFilenames = false
+	if err := os.Rename(original, filepath.Join(e.Source, "01 De\u0301ja\u0300 Vu.flac")); err != nil {
+		t.Fatal(err)
+	}
+	notes := "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. Déjà Vu\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	p := fixturePlan(t, e)
+	item := p.Recordings[0]
+	track := item.Tracks[0]
+	if name := item.ProposedFilename(track); name != "" {
+		t.Fatalf("canonically equivalent filename proposed for %s: %s", track.Path, name)
+	}
+	if _, err := e.Apply(p); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := e.Scan()
+	if err != nil || len(fresh.Recordings) != 1 || fresh.Recordings[0].Status != "completed" ||
+		fresh.Recordings[0].Tracks[0].Path != track.Path {
+		t.Fatalf("renamed or failed to complete canonically equivalent file: %+v %v", fresh, err)
+	}
+}
+
+func TestWebPreviewKeepsFilenameUsedForConcertDate(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	e.KeepFilenames = false
+	dated := filepath.Join(e.Source, "band1969-09-10t01.flac")
+	if err := os.Rename(original, dated); err != nil {
+		t.Fatal(err)
+	}
+	notes := "Artist: Band\nDate: 10/09/1969\nVenue: Hall\nCity: London\n01. First Song\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := realWeb(t, e, true)
+	_, page := s.recordingPage()
+	if !strings.Contains(page, `data-preserve-filename-date="true"`) {
+		t.Fatal("preview omitted the filename date evidence")
+	}
+	form := renderedForm(t, page, "/apply")
+	form.Set("approve", "yes")
+	form.Set("rename_files", "yes")
+	s.request(http.MethodPost, "/apply", form, http.StatusSeeOther)
+	info, err := media.Inspect(dated)
+	if err != nil || info.Tags["DATE"] != "1969-09-10" {
+		t.Fatalf("apply did not preserve the corroborating filename: %+v %v", info, err)
 	}
 	requireAbsent(t, filepath.Join(e.Source, "01 First Song.flac"))
 }

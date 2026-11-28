@@ -103,6 +103,24 @@ func TestNumericDateCorroborationSourcesAndConflicts(t *testing.T) {
 	}
 }
 
+func TestAudioFilenameDateRetentionRequiresAmbiguousNotesAndNoOtherEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, dir, notesName, date, retain string
+	}{
+		{"audio only", "show", "notes.txt", "09/05/1989", "1989-09-05"},
+		{"folder corroborates", "show1989-09-05", "notes.txt", "09/05/1989", ""},
+		{"notes filename corroborates", "show", "show1989-09-05.txt", "09/05/1989", ""},
+		{"unambiguous notes", "show", "notes.txt", "1989-09-05", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := dateFixture(t, tc.dir, map[string]string{tc.notesName: dateNotes(tc.date)}, "example1989-09-05t01.flac")
+			if r.FilenameDateEvidence != tc.retain {
+				t.Fatalf("audio filename date retention = %q, want %q", r.FilenameDateEvidence, tc.retain)
+			}
+		})
+	}
+}
+
 func TestFilenameDateBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name string

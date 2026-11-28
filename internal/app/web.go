@@ -68,7 +68,7 @@ func (w WebBackend) List(ctx context.Context) ([]webui.Recording, error) {
 	return rows, nil
 }
 func webRecord(r Item) webui.Recording {
-	out := webui.Recording{CleanupMD5: r.CleanupMD5, ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
+	out := webui.Recording{CleanupMD5: r.CleanupMD5, ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, IdentifierSafeNames: r.IdentifierSafeNames, Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
 	if err := checkRenameManifests(r); err != nil {
 		out.RenameNotice = err.Error()
 	}
@@ -99,7 +99,7 @@ func webRecord(r Item) webui.Recording {
 		}
 	}
 	for _, t := range r.Tracks {
-		out.Tracks = append(out.Tracks, webui.Track{File: t.Path, Title: t.Title, Artist: t.Artist, Track: t.Number, Disc: t.Disc, Skip: t.Skip})
+		out.Tracks = append(out.Tracks, webui.Track{File: t.Path, Title: t.Title, Artist: t.Artist, Track: t.Number, Disc: t.Disc, Skip: t.Skip, FilenameDirectoryDisc: catalog.FilenameDirectoryDisc(t.Path), PreserveFilenameDate: r.PreserveFilenameDate(t)})
 	}
 	for _, ev := range r.Evidence {
 		out.Evidence = append(out.Evidence, fmt.Sprintf("%s · SHA256 %s", ev.Path, ev.SHA256))

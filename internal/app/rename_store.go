@@ -32,7 +32,7 @@ func (s *Store) startRename(b *renameBatch) error {
 	}
 	defer tx.Rollback()
 	if !b.Undo {
-		if _, err = tx.Exec("INSERT INTO jobs VALUES(?,?,?,?)", b.Job, b.Item.ID, "running", "reviewed filename and metadata update"); err != nil {
+		if _, err = tx.Exec("INSERT INTO jobs VALUES(?,?,?,?)", b.Job, b.Item.ID, "running", "filename and metadata update"); err != nil {
 			return err
 		}
 	}
@@ -185,13 +185,16 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	}
 	item.Fingerprint, item.Evidence = fresh.Fingerprint, fresh.Evidence
 	ev := evidence(fresh)
-	data, err := json.Marshal(item)
-	if err != nil {
-		return err
+	if item.Reviewed {
+		data, err := json.Marshal(item)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO reviews VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET evidence=excluded.evidence,plan=excluded.plan", item.ID, ev, data); err != nil {
+			return err
+		}
 	}
-	if _, err = tx.Exec("INSERT INTO reviews VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET evidence=excluded.evidence,plan=excluded.plan", item.ID, ev, data); err != nil {
-		return err
-	}
+	var err error
 	if _, err = tx.Exec("INSERT INTO completions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET evidence=excluded.evidence", completion, ev); err != nil {
 		return err
 	}

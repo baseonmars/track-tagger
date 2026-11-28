@@ -20,7 +20,10 @@ import (
 // renameFilename produces a portable component. Keep this in sync with the
 // filename preview in internal/webui/assets/review.js.
 func renameFilename(number int, title string) string {
-	prefix := fmt.Sprintf("%02d ", number)
+	return renameFilenameWithPrefix(fmt.Sprintf("%02d ", number), title)
+}
+
+func renameFilenameWithPrefix(prefix, title string) string {
 	title = strings.Map(func(r rune) rune {
 		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
 			return '_'
@@ -37,11 +40,50 @@ func renameFilename(number int, title string) string {
 	return prefix + title + ".flac"
 }
 
-func renameDestination(path string, t catalog.Track, enabled bool) string {
-	if enabled && !t.Skip {
-		return filepath.Join(filepath.Dir(path), renameFilename(t.Number, t.Title))
+// Keep this description-token check in sync with the browser review preview.
+var renameIdentifierLike = regexp.MustCompile(`(?i)(?:[^a-z0-9](?:(?:d|disc|cd|s|set)[ _-]*\d+[ _.-]*t?\d+|t\d+)|\d{4}-\d{2}-\d{2}(?:[sd]\d+)?t\d+)`)
+
+// PreserveFilenameDate reports whether changing the track's basename would
+// remove filename evidence used to resolve the concert date.
+func (item Item) PreserveFilenameDate(t catalog.Track) bool {
+	return item.IdentifierSafeNames && item.FilenameDateEvidence != "" && catalog.FilenameContainsDate(t.Path, item.FilenameDateEvidence)
+}
+
+func (item Item) renameDestination(path string, t catalog.Track) string {
+	if !item.RenameFiles || t.Skip || item.PreserveFilenameDate(t) {
+		return path
 	}
-	return path
+	name := renameFilename(t.Number, t.Title)
+	if item.IdentifierSafeNames && (catalog.FilenameDirectoryDisc(t.Path) != t.Disc || renameIdentifierLike.MatchString(name)) {
+		// A leading disc+track token takes precedence over description tokens
+		// and keeps a flat multidisc recording identifiable on the next scan.
+		name = renameFilenameWithPrefix(fmt.Sprintf("d%dt%02d ", t.Disc, t.Number), t.Title)
+	}
+	if path == t.Path && norm.NFC.String(name) == norm.NFC.String(filepath.Base(path)) {
+		return path
+	}
+	return filepath.Join(filepath.Dir(path), name)
+}
+
+// ProposedFilename returns a new basename when the plan proposes renaming a track.
+func (item Item) ProposedFilename(t catalog.Track) string {
+	if item.PlaybackOnly || !item.RenameFiles || t.Skip || t.Number < 1 || strings.TrimSpace(t.Title) == "" {
+		return ""
+	}
+	target := item.renameDestination(t.Path, t)
+	if target == t.Path {
+		return ""
+	}
+	return filepath.Base(target)
+}
+
+func renameWouldChange(item Item) bool {
+	for _, t := range item.Tracks {
+		if item.ProposedFilename(t) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func renamePathKey(path string) string {
@@ -64,7 +106,10 @@ func checkRenameManifests(item Item) error {
 		switch strings.ToLower(filepath.Ext(ev.Path)) {
 		case ".txt", ".nfo":
 			data, _, err := readCompanion(ev.Path)
-			if err == nil && embeddedFingerprint.Match(data) {
+			if err != nil {
+				return fmt.Errorf("cannot check %s for fingerprint entries: %w; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path), err)
+			}
+			if embeddedFingerprint.Match(data) {
 				return fmt.Errorf("cannot rename files while %s contains fingerprint entries; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
 			}
 		}
@@ -130,7 +175,10 @@ func (e *Engine) renameOutputs(item Item) ([]renameOutput, bool, error) {
 				return nil, false, err
 			}
 		}
-		target := renameDestination(ordinary, t, item.RenameFiles)
+		target := item.renameDestination(ordinary, t)
+		if item.RenameFiles && item.IdentifierSafeNames && !t.Skip && !item.PreserveFilenameDate(t) && !catalog.MatchesFileNumber(target, t.Disc, t.Number) {
+			return nil, false, fmt.Errorf("generated filename for %s would change its disc or track number in the destination folder; choose a different destination or turn off Rename FLAC files", filepath.Base(t.Path))
+		}
 		changed = changed || target != ordinary || (prior != "" && prior != target)
 		outputs = append(outputs, renameOutput{Source: t.Path, Prior: prior, Target: target})
 	}
@@ -280,6 +328,13 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput) (string, error) 
 		if in.FileHash != sourceHashes[o.Source] {
 			return fmt.Errorf("source changed while staging: %s", o.Source)
 		}
+		if !item.Reviewed && !t.Skip {
+			for key, value := range t.Tags {
+				if old := in.Tags[key]; old != "" && old != value {
+					return fmt.Errorf("existing %s conflicts in %s", key, o.Source)
+				}
+			}
+		}
 		o.Metadata = in.Metadata
 		copySource := o.Source
 		if o.Prior != "" && e.Mode == Copy {
@@ -293,6 +348,14 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput) (string, error) 
 			if prior.AudioHash != in.AudioHash {
 				return fmt.Errorf("source audio differs from the existing copy for %s; use a new destination", o.Source)
 			}
+			if !item.Reviewed && !t.Skip {
+				for key, value := range t.Tags {
+					if old := prior.Tags[key]; old != "" && old != value {
+						return fmt.Errorf("existing %s conflicts in %s; approve a review to replace it", key, o.Prior)
+					}
+				}
+				in = prior
+			}
 			o.Metadata = prior.Metadata
 			copySource = o.Prior
 		}
@@ -304,7 +367,11 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput) (string, error) 
 			}
 			return o.stageCopy(copySource, hash)
 		}
-		out, err := media.StageInspected(o.Source, o.Stage, in, t.Tags, item.Artwork, true)
+		stageSource := o.Source
+		if !item.Reviewed {
+			stageSource = copySource
+		}
+		out, err := media.StageInspected(stageSource, o.Stage, in, t.Tags, item.Artwork, item.Reviewed)
 		o.After = out.FileHash
 		return err
 	})

@@ -118,21 +118,39 @@ func filenameDates(dir string, notes, audio []string) map[string]bool {
 		}
 	}
 	for _, name := range names {
-		for _, span := range basenameISODate.FindAllStringIndex(name, -1) {
-			// Taper names often join the artist/date/track identifier without
-			// punctuation. Only adjacent digits invalidate an ISO date token.
-			prev := span[0] > 0 && name[span[0]-1] >= '0' && name[span[0]-1] <= '9'
-			next := span[1] < len(name) && name[span[1]] >= '0' && name[span[1]] <= '9'
-			if prev || next {
-				continue
-			}
-			date := name[span[0]:span[1]]
-			if ValidateDate(date) == nil {
-				dates[date] = true
-			}
+		for _, date := range basenameDates(name) {
+			dates[date] = true
 		}
 	}
 	return dates
+}
+
+func basenameDates(name string) []string {
+	var dates []string
+	for _, span := range basenameISODate.FindAllStringIndex(name, -1) {
+		// Taper names often join the artist/date/track identifier without
+		// punctuation. Only adjacent digits invalidate an ISO date token.
+		prev := span[0] > 0 && name[span[0]-1] >= '0' && name[span[0]-1] <= '9'
+		next := span[1] < len(name) && name[span[1]] >= '0' && name[span[1]] <= '9'
+		if prev || next {
+			continue
+		}
+		date := name[span[0]:span[1]]
+		if ValidateDate(date) == nil {
+			dates = append(dates, date)
+		}
+	}
+	return dates
+}
+
+// FilenameContainsDate reports whether a path's basename supplies valid ISO date evidence.
+func FilenameContainsDate(path, date string) bool {
+	for _, candidate := range basenameDates(filepath.Base(path)) {
+		if candidate == date {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateDate accepts a concert date without inventing missing months or days.

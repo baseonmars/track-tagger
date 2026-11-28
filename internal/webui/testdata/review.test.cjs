@@ -27,6 +27,15 @@ test('filename preview uses portable names and preserves valid punctuation and U
  assert.equal(proposedFilename('0', 'No mapped song'), '');
  assert.equal(proposedFilename('99', '🎶'.repeat(70)), '99 ' + '🎶'.repeat(61) + '.flac');
 });
+test('filename preview preserves track identifiers when a folder or title could change the mapping', () => {
+ assert.equal(proposedFilename('1', 'First Song', '01', '1'), '01 First Song.flac');
+ assert.equal(proposedFilename('1', 'Second Song', '2', '1'), 'd2t01 Second Song.flac');
+ assert.equal(proposedFilename('1', 'Second Song', '2', '2'), '01 Second Song.flac');
+ assert.equal(proposedFilename('1', 'Song T03 reprise', '1', '1'), 'd1t01 Song T03 reprise.flac');
+ assert.equal(proposedFilename('1', 'gd1977-05-08t02 rehearsal', '1', '1'), 'd1t01 gd1977-05-08t02 rehearsal.flac');
+ assert.equal(proposedFilename('1', 'Song T03 reprise'), '01 Song T03 reprise.flac');
+});
+
 function setup(options={}, fetch) {
  const node = tag => ({tag, disabled:true, textContent:'', events:{}, children:[],
    addEventListener(name,fn){

@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"track-tagger/internal/app"
+	"track-tagger/internal/preferences"
 	"track-tagger/internal/service"
 )
 
@@ -217,7 +218,7 @@ func box(s string) { call(user, "MessageBoxW", win, ptr(s), ptr("Track Tagger"),
 func refresh() {
 	set(20, status)
 	active := session != nil || busy || updates != nil && updates.installing
-	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17} {
+	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18} {
 		v := uintptr(1)
 		if active {
 			v = 0
@@ -293,6 +294,12 @@ func start(openReview bool) {
 	if busy || session != nil || updates != nil && updates.installing {
 		return
 	}
+	renameFLACFiles, err := preferences.RenameFiles()
+	if err != nil {
+		set(21, "Could not load the FLAC renaming preference: "+err.Error())
+		return
+	}
+	check(18, renameFLACFiles)
 	readSettings()
 	if e := config.Validate(); e != nil {
 		box(e.Error())
@@ -313,7 +320,7 @@ func start(openReview bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	startCancel = cancel
 	go func() {
-		started, e := service.Start(ctx, service.Options{Options: app.Options{ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, State: directory, Mode: s.Mode, Settle: 2 * time.Minute}, Poll: s.UsePolling(), FallbackPort: true, NoteSuggestionsPath: pack}, logline)
+		started, e := service.Start(ctx, service.Options{Options: app.Options{KeepFilenames: !renameFLACFiles, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, State: directory, Mode: s.Mode, Settle: 2 * time.Minute}, Poll: s.UsePolling(), FallbackPort: true, NoteSuggestionsPath: pack}, logline)
 		post(func() {
 			busy = false
 			if e != nil {
@@ -540,6 +547,12 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 			if e := Save(directory, config); e != nil {
 				set(21, "Could not save review preferences: "+e.Error())
 			}
+		case 18:
+			renameFLACFiles := checked(18)
+			if err := preferences.SetRenameFiles(renameFLACFiles); err != nil {
+				check(18, !renameFLACFiles)
+				box("Could not save the FLAC renaming preference: " + err.Error())
+			}
 		case 41:
 			if updates != nil {
 				updates.Check()
@@ -679,13 +692,16 @@ func Run(version string, resumeServer bool, packagePath string) {
 	add(31, "STATIC", "Processing mode — choose carefully before starting", 0, 20, 85, 700, 22)
 	add(4, "BUTTON", "Preview — review without changing music", 0x10009, 20, 112, 700, 26)
 	add(5, "BUTTON", "Copy to another folder — sources stay unchanged", 0x10009, 20, 142, 700, 26)
-	add(6, "BUTTON", "Update originals — change metadata in the music folder", 0x10009, 20, 172, 700, 26)
+	add(6, "BUTTON", "Update originals — change files in the music folder", 0x10009, 20, 172, 700, 26)
 	add(32, "STATIC", "Copy destination", 0, 20, 211, 690, 22)
 	add(2, "EDIT", config.Destination, 0x810080, 20, 236, 590, 27)
 	add(8, "BUTTON", "Browse…", 0x10000, 620, 236, 100, 28)
 	add(7, "BUTTON", "Use polling (network shares and mapped drives)", 0x10003, 20, 278, 355, 26)
 	add(9, "BUTTON", "Use US format for ambiguous dates", 0x10003, 385, 278, 340, 26)
-	add(17, "BUTTON", "Offer suggestions from show notes", 0x10003, 20, 307, 700, 26)
+	add(17, "BUTTON", "Offer suggestions from show notes", 0x10003, 20, 307, 355, 26)
+	add(18, "BUTTON", "Rename FLAC files", 0x10003, 385, 307, 340, 26)
+	renameFLACFiles, renameErr := preferences.RenameFiles()
+	check(18, renameErr == nil && renameFLACFiles)
 	check(17, config.NoteSuggestions)
 	check(9, config.USDates)
 	check(7, config.UsePolling())
@@ -737,6 +753,9 @@ func Run(version string, resumeServer bool, packagePath string) {
 		box(fmt.Sprint("Settings could not be loaded; Preview selected. ", e))
 	} else if resumeServer {
 		start(false)
+	}
+	if renameErr != nil {
+		set(21, "Could not load the FLAC renaming preference: "+renameErr.Error())
 	}
 	var message msg
 	for {

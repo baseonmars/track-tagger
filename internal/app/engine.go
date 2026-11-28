@@ -33,11 +33,13 @@ type Options struct {
 	Mode                       Mode
 	Settle                     time.Duration
 	ReviewAmbiguousDates       bool
+	KeepFilenames              bool
 }
 type Item struct {
 	CleanupMD5 bool `json:"cleanup_md5,omitempty"`
 	catalog.Recording
 	Reviewed              bool          `json:"Reviewed"`
+	IdentifierSafeNames   bool          `json:"identifier_safe_names,omitempty"`
 	AddNotesSignature     bool          `json:"add_notes_signature,omitempty"`
 	NotesTarget           string        `json:"notes_target,omitempty"`
 	NotesPreview          *NotesPreview `json:"notes_preview,omitempty"`
@@ -176,7 +178,8 @@ func (e *Engine) scan(browse bool) (Plan, error) {
 
 // decorate uses current saved decisions; callers hold the writer mutex.
 func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
-	item := Item{Recording: r}
+	r.RenameFiles = !e.KeepFilenames && !r.PlaybackOnly
+	item := Item{Recording: r, IdentifierSafeNames: true}
 	if e.store != nil {
 		var saved Item
 		ev, ok, err := e.store.review(r.ID, &saved)
@@ -188,6 +191,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				item = saved
 				item.Evidence = r.Evidence
 				item.Fingerprint = r.Fingerprint
+				item.FilenameDateEvidence = r.FilenameDateEvidence
 			} else {
 				item.ReviewReasons = append(item.ReviewReasons, "saved review is stale: inputs changed")
 				item.Status = "needs-review"
@@ -225,7 +229,13 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	} else {
 		item.Status = "ready"
 	}
-	if item.Status == "ready" && e.store != nil {
+	if item.Status == "ready" && renameWouldChange(item) {
+		if err := checkRenameManifests(item); err != nil {
+			item.Status = "needs-review"
+			item.ReviewReasons = append(item.ReviewReasons, err.Error())
+		}
+	}
+	if item.Status == "ready" && e.store != nil && (e.Mode == Copy || !renameWouldChange(item)) {
 		var done string
 		err := e.store.db.QueryRow("SELECT evidence FROM completions WHERE id=?", e.completionKey(item.ID)).Scan(&done)
 		if err == nil && done == evidence(r) {
@@ -262,7 +272,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				if e.Mode == Copy && item.RenameFiles {
 					for _, t := range item.Tracks {
 						if t.Path == path {
-							target = renameDestination(target, t, true)
+							target = item.renameDestination(target, t)
 							break
 						}
 					}
@@ -299,6 +309,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	}
 	if r.PlaybackOnly {
 		item.PlaybackOnly = true
+		item.RenameFiles = false
 		item.Reviewed = false
 		if !waiting {
 			item.Status = "playback-only"
@@ -490,13 +501,16 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.Evidence, item.Fingerprint = r.Evidence, r.Fingerprint
 	item.Reviewed, item.Status = true, "ready"
 	var previous Item
-	_, existed, err := e.store.review(r.ID, &previous)
+	previousEvidence, existed, err := e.store.review(r.ID, &previous)
 	if err != nil {
 		return err
 	}
-	if !existed {
-		previous = Item{Recording: r}
+	if !existed || previousEvidence != evidence(r) || !sameTrackFiles(previous.Tracks, r.Tracks) {
+		r.RenameFiles = !e.KeepFilenames
+		previous = Item{Recording: r, IdentifierSafeNames: true}
 	}
+	item.IdentifierSafeNames = previous.IdentifierSafeNames
+	item.FilenameDateEvidence = r.FilenameDateEvidence
 	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item))
 }
 
@@ -596,7 +610,9 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 		if base.Status == "waiting" {
 			return ids, errors.New("recording is waiting for local complete files")
 		}
-		if !item.Reviewed && !sameProposal(base, item.Recording) {
+		// A frozen plan keeps its own filename policy.
+		item.FilenameDateEvidence = base.FilenameDateEvidence
+		if !item.Reviewed && !sameTagProposal(base, item.Recording) {
 			return ids, errors.New("edited plans require Reviewed: true")
 		}
 		if !item.Reviewed && len(base.ReviewReasons) > 0 {
@@ -664,11 +680,19 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 		return "", err
 	}
 	if len(rename) > 0 {
-		if !item.Reviewed {
-			return "", errors.New("approve a review before changing filenames")
+		if item.CleanupMD5 {
+			if !item.Reviewed {
+				return "", errors.New("MD5 cleanup requires an approved review")
+			}
+			if item.RenameFiles {
+				return "", errors.New("apply the approved MD5 cleanup with Rename FLAC files unchecked first, then review filename changes; remaining checksum manifests still block renaming")
+			}
+			return "", errors.New("restore original filenames with MD5 cleanup unchecked, then review MD5 cleanup separately")
 		}
-		if err = checkRenameManifests(item); err != nil {
-			return "", err
+		if item.RenameFiles {
+			if err = checkRenameManifests(item); err != nil {
+				return "", err
+			}
 		}
 		return e.applyRename(item, rename)
 	}
@@ -1155,12 +1179,13 @@ func (e *Engine) Undo(job string, write bool) ([]FileJournal, error) {
 // SameInputs also detects newly added files, which validating old evidence alone cannot.
 func SameInputs(a, b catalog.Recording) bool { return reflect.DeepEqual(a.Evidence, b.Evidence) }
 
-func sameProposal(a, b catalog.Recording) bool {
-	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.Artwork == b.Artwork && a.RenameFiles == b.RenameFiles && reflect.DeepEqual(a.Tracks, b.Tracks)
+func sameTagProposal(a, b catalog.Recording) bool {
+	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
 }
 func sameItemProposal(a, b Item) bool {
-	return a.CleanupMD5 == b.CleanupMD5 && sameProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
+	return a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && a.IdentifierSafeNames == b.IdentifierSafeNames && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
 }
+
 func (e *Engine) revalidate(item Item) error {
 	_, err := e.revalidateRecording(item)
 	return err
