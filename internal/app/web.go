@@ -68,18 +68,26 @@ func (w WebBackend) List(ctx context.Context) ([]webui.Recording, error) {
 	return rows, nil
 }
 func webRecord(r Item) webui.Recording {
-	out := webui.Recording{CleanupMD5: r.CleanupMD5, ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, IdentifierSafeNames: r.IdentifierSafeNames, Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
+	out := webui.Recording{ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, IdentifierSafeNames: r.IdentifierSafeNames, Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
 	if err := checkRenameManifests(r); err != nil {
 		out.RenameNotice = err.Error()
 	}
+	md5Paths := md5ManifestPaths(r)
 	for _, ev := range r.Evidence {
-		if strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
-			out.HasMD5 = true
-		}
 		if ev.ModTime > out.LastModified {
 			out.LastModified = ev.ModTime
 		}
 	}
+	out.HasMD5 = len(md5Paths) > 0
+	if out.RenameNotice != "" && out.HasMD5 {
+		// Preview and apply check whether the selected changes invalidate each MD5.
+		// Other manifest formats can still block the rename before submission.
+		if err := checkRenameManifests(r, md5Paths...); err != nil {
+			out.RenameNoticeWithCleanup = err.Error()
+		}
+	}
+	// Default the form only. Cleanup requires a saved, approved review.
+	out.CleanupMD5 = r.CleanupMD5 || (out.HasMD5 && !r.PlaybackOnly && !r.Reviewed && !r.hasSavedReview)
 	out.NotesSignatureEnabled = r.NotesSignatureEnabled
 	out.AddNotesSignature = r.AddNotesSignature
 	out.NotesTarget = r.NotesTarget
@@ -125,6 +133,17 @@ func webRecord(r Item) webui.Recording {
 	}
 	return out
 }
+
+func md5ManifestPaths(r Item) []string {
+	var paths []string
+	for _, ev := range r.Evidence {
+		if strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
+			paths = append(paths, ev.Path)
+		}
+	}
+	return paths
+}
+
 func (w WebBackend) Get(ctx context.Context, id string) (webui.Recording, error) {
 	if err := ctx.Err(); err != nil {
 		return webui.Recording{}, err
@@ -211,6 +230,9 @@ func submittedItem(base catalog.Recording, v webui.Review) (Item, error) {
 }
 func (w WebBackend) Apply(ctx context.Context, id string) error {
 	return w.applySelection(ctx, id, func(r Item) error {
+		if r.renameBlocked != nil {
+			return r.renameBlocked
+		}
 		if r.Status != "ready" {
 			return fmt.Errorf("recording is %s", r.Status)
 		}
@@ -280,8 +302,10 @@ func (w WebBackend) applySubmitted(ctx context.Context, id string, v webui.Revie
 		if v.NotesSignatureEnabled != nil && *v.NotesSignatureEnabled != r.NotesSignatureEnabled {
 			return errors.New("the show-notes setting changed; refresh before applying")
 		}
+		hasMD5 := len(md5ManifestPaths(r)) > 0
+		usesNotes := r.NotesSignatureEnabled || (hasMD5 && r.CleanupMD5)
 		submittedNotes := Item{Recording: r.Recording, NotesTarget: v.NotesTarget}
-		if (r.NotesSignatureEnabled && v.AddNotesSignature != r.AddNotesSignature) || ((r.NotesSignatureEnabled || r.CleanupMD5) && notesTarget(submittedNotes) != notesTarget(r)) {
+		if (r.NotesSignatureEnabled && v.AddNotesSignature != r.AddNotesSignature) || (usesNotes && notesTarget(submittedNotes) != notesTarget(r)) {
 			return errors.New("submitted show-notes choices differ from the saved review; approve and save your edits before applying")
 		}
 		expected := webui.Review{DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.Artwork}
@@ -292,18 +316,21 @@ func (w WebBackend) applySubmitted(ctx context.Context, id string, v webui.Revie
 		for i := range tracks {
 			tracks[i].Artist = strings.TrimSpace(tracks[i].Artist)
 		}
-		if v.CleanupMD5 != r.CleanupMD5 || v.DateUnknown != expected.DateUnknown || v.RenameFiles != expected.RenameFiles || !reflect.DeepEqual(v.Metadata, expected.Metadata) || v.Artwork != expected.Artwork || !reflect.DeepEqual(tracks, expected.Tracks) {
+		if (hasMD5 && v.CleanupMD5 != r.CleanupMD5) || v.DateUnknown != expected.DateUnknown || v.RenameFiles != expected.RenameFiles || !reflect.DeepEqual(v.Metadata, expected.Metadata) || v.Artwork != expected.Artwork || !reflect.DeepEqual(tracks, expected.Tracks) {
 			return errors.New("submitted values differ from the saved review; approve and save your edits before applying")
 		}
 		if r.Status != "ready" && r.Status != "failed" {
+			if r.renameBlocked != nil {
+				return r.renameBlocked
+			}
 			return fmt.Errorf("recording is %s; refresh before applying", r.Status)
 		}
 		return nil
 	})
 }
 
-// PreviewMD5 uses the submitted mapping and artwork so edits to the form are
-// reflected before approval. The preview does not create application storage.
+// PreviewMD5 assesses the submitted metadata, artwork, and filenames without
+// creating application storage.
 func (w WebBackend) PreviewMD5(ctx context.Context, id string, v webui.Review) (string, error) {
 	e := w.E
 	e.validationMu.RLock()
@@ -324,6 +351,12 @@ func (w WebBackend) PreviewMD5(ctx context.Context, id string, v webui.Review) (
 	if err = validateReview(base, &item); err != nil {
 		return "", err
 	}
+	previous, err := e.previousReviewOrDefault(base)
+	if err != nil {
+		return "", err
+	}
+	item.IdentifierSafeNames = previous.IdentifierSafeNames
+	item.FilenameDateEvidence = base.FilenameDateEvidence
 	item.Reviewed = true
 	decisions, err := assessMD5(item)
 	if err != nil {

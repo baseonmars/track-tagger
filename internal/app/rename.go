@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,7 +60,7 @@ func (item Item) renameDestination(path string, t catalog.Track) string {
 		// and keeps a flat multidisc recording identifiable on the next scan.
 		name = renameFilenameWithPrefix(fmt.Sprintf("d%dt%02d ", t.Disc, t.Number), t.Title)
 	}
-	if path == t.Path && norm.NFC.String(name) == norm.NFC.String(filepath.Base(path)) {
+	if norm.NFC.String(name) == norm.NFC.String(filepath.Base(path)) {
 		return path
 	}
 	return filepath.Join(filepath.Dir(path), name)
@@ -92,7 +93,7 @@ func renamePathKey(path string) string {
 
 var embeddedFingerprint = regexp.MustCompile(`(?mi)(?:\.flac[ \t]*[: \t][ \t]*[0-9a-f]{8,128}[ \t]*\r?$|^[0-9a-f]{32,128}[ \t]+\*?.+\.flac[ \t]*\r?$|^MD5 \(.+\.flac\) = [0-9a-f]{32}[ \t]*\r?$)`)
 
-func checkRenameManifests(item Item) error {
+func checkRenameManifests(item Item, removals ...string) error {
 	for _, ev := range item.Evidence {
 		name := strings.TrimSuffix(strings.ToLower(filepath.Base(ev.Path)), ".txt")
 		extension := filepath.Ext(name)
@@ -100,7 +101,15 @@ func checkRenameManifests(item Item) error {
 			extension = "." + name
 		}
 		switch extension {
-		case ".ffp", ".md5", ".sfv", ".sha", ".sha1", ".sha256", ".sha512", ".crc32":
+		case ".md5":
+			if slices.Contains(removals, ev.Path) {
+				continue
+			}
+			if !strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
+				return fmt.Errorf("cannot rename files while checksum manifest %s is present; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
+			}
+			return fmt.Errorf("cannot rename files while checksum manifest %s will remain; approve cleanup of all eligible MD5 manifests or keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
+		case ".ffp", ".sfv", ".sha", ".sha1", ".sha256", ".sha512", ".crc32":
 			return fmt.Errorf("cannot rename files while checksum manifest %s is present; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
 		}
 		switch strings.ToLower(filepath.Ext(ev.Path)) {
@@ -128,6 +137,7 @@ type renameOutput struct {
 	Metadata      []byte
 	AfterEvidence catalog.Evidence
 	Companion     bool
+	Remove        bool
 	FileMode      os.FileMode
 	SourceHash    string
 }
@@ -147,6 +157,15 @@ func (b renameBatch) root() string {
 		return b.Destination
 	}
 	return b.Source
+}
+
+func (b renameBatch) restoresCopyState() bool {
+	for _, o := range b.Outputs {
+		if o.Remove && o.Prior != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) renameMoves(item Item) ([]renameOutput, error) {
@@ -221,9 +240,12 @@ func (b *renameBatch) preflight(s *Store) error {
 			return fmt.Errorf("destination collision between %s and %s: %s", o.Source, other.Source, o.Target)
 		}
 		destinations[key] = *o
+		if o.Prior == "" {
+			continue
+		}
 
 		h, err := renameHash(o.Prior)
-		if err == nil && h == "" && b.Mode == Copy {
+		if err == nil && h == "" && b.Mode == Copy && !b.Undo {
 			o.Prior = ""
 			continue
 		}
@@ -235,10 +257,13 @@ func (b *renameBatch) preflight(s *Store) error {
 			if err != nil {
 				return err
 			}
-			if known == "" || h != known {
+			if h == "" || known == "" || h != known {
 				return fmt.Errorf("destination collision or external edit for %s: %s", o.Source, o.Prior)
 			}
-		} else if h != sources[o.Prior] {
+			if o.Remove && !b.Undo && h != sources[o.Source] {
+				return fmt.Errorf("owned destination manifest differs from the approved source: %s", o.Prior)
+			}
+		} else if h == "" || h != sources[o.Prior] {
 			return fmt.Errorf("source changed before renaming: %s", o.Prior)
 		}
 		key = renamePathKey(o.Prior)
@@ -289,33 +314,86 @@ func reserveRenamePath(dir, kind string) (string, error) {
 	return name, errors.Join(closeErr, os.Remove(name))
 }
 
-func (e *Engine) applyRename(item Item, outputs []renameOutput) (string, error) {
+func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []string) (string, error) {
 	b := renameBatch{Source: e.Source, Destination: e.Destination, Mode: e.Mode, Item: item, Phase: "evacuating", Outputs: outputs}
-	var note notesEdit
-	if item.Reviewed && item.AddNotesSignature && item.NotesSignatureEnabled {
-		note = e.planNotesEdit(item, notesTarget(item), notesSignature)
-		if note.replacement == nil && !note.alreadyPresent {
-			return "", errors.New(note.Reason)
+	for _, source := range removals {
+		target, err := e.destination(source)
+		if err != nil {
+			return "", err
 		}
-		if note.replacement != nil && e.Mode == Write {
-			b.Outputs = append(b.Outputs, renameOutput{Source: note.Source, Prior: note.Target, Target: note.Target})
+		if e.Mode == Write {
+			b.Outputs = append(b.Outputs, renameOutput{Source: source, Prior: target, Target: target, Remove: true})
+		} else {
+			for i := range b.Outputs {
+				if b.Outputs[i].Source == source {
+					b.Outputs[i].Remove = true
+					break
+				}
+			}
 		}
 	}
 	if err := b.preflight(e.store); err != nil {
 		return "", err
 	}
-	tracks := make(map[string]catalog.Track, len(item.Tracks))
-	for _, t := range item.Tracks {
-		tracks[t.Path] = t
-	}
 	sourceHashes := make(map[string]string, len(item.Evidence))
 	for _, ev := range item.Evidence {
 		sourceHashes[ev.Path] = ev.SHA256
 	}
+	var lines []string
+	for i := range b.Outputs {
+		o := &b.Outputs[i]
+		if !o.Remove {
+			continue
+		}
+		if e.Mode == Copy && o.Prior == "" {
+			owned, err := e.store.companionOutput(o.Target, sourceHashes[o.Source], "")
+			if err != nil {
+				return "", err
+			}
+			if owned {
+				continue
+			}
+		}
+		lines = append(lines, renameCleanupLine(item.Path, o.Source))
+	}
+	var note notesEdit
+	if item.Reviewed && item.AddNotesSignature && item.NotesSignatureEnabled {
+		lines = append(lines, notesSignature)
+	}
+	if len(lines) > 0 {
+		note = e.planNotesEdit(item, notesTarget(item), lines...)
+		if note.replacement == nil && !note.alreadyPresent {
+			return "", errors.New(note.Reason)
+		}
+		if note.replacement != nil && e.Mode == Write {
+			b.Outputs = append(b.Outputs, renameOutput{Source: note.Source, Prior: note.Target, Target: note.Target})
+			if err := b.preflight(e.store); err != nil {
+				return "", err
+			}
+		}
+	}
+	tracks := make(map[string]catalog.Track, len(item.Tracks))
+	for _, t := range item.Tracks {
+		tracks[t.Path] = t
+	}
 	err := b.stage(func(o *renameOutput) error {
 		t, audio := tracks[o.Source]
 		if !audio {
-			return e.stageRenameCompanion(o, note, sourceHashes[o.Source])
+			sourceHash := sourceHashes[o.Source]
+			if err := e.stageRenameCompanion(o, note, sourceHash); err != nil {
+				return err
+			}
+			if e.Mode == Copy && b.restoresCopyState() && o.Prior != "" && o.Before != o.After && !o.Companion {
+				data, mode, err := readCompanion(o.Prior)
+				if err != nil {
+					return err
+				}
+				if hashBytes(data) != o.Before {
+					return fmt.Errorf("companion changed before staging: %s", o.Prior)
+				}
+				o.Metadata, o.FileMode, o.Companion, o.SourceHash = data, mode, true, sourceHash
+			}
+			return nil
 		}
 		if t.Skip && e.Mode == Write {
 			o.After = o.Before
@@ -360,7 +438,9 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput) (string, error) 
 			copySource = o.Prior
 		}
 		if t.Skip {
-			o.Metadata = nil
+			if e.Mode != Copy || !b.restoresCopyState() || o.Prior == "" {
+				o.Metadata = nil
+			}
 			hash := in.FileHash
 			if o.Prior != "" {
 				hash = o.Before
@@ -383,6 +463,21 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput) (string, error) 
 }
 
 func (e *Engine) stageRenameCompanion(o *renameOutput, note notesEdit, sourceHash string) error {
+	if o.Remove {
+		o.Companion, o.SourceHash = true, sourceHash
+		if o.Prior == "" {
+			return nil
+		}
+		data, mode, err := readCompanion(o.Prior)
+		if err != nil {
+			return err
+		}
+		if hashBytes(data) != o.Before {
+			return fmt.Errorf("manifest changed before staging: %s", o.Prior)
+		}
+		o.Metadata, o.FileMode = data, mode
+		return nil
+	}
 	if o.Source == note.Source && note.replacement != nil {
 		path := o.Prior
 		if path == "" {
@@ -427,6 +522,19 @@ func (o *renameOutput) stageCopy(path, want string) error {
 func (b *renameBatch) stage(transform func(*renameOutput) error) error {
 	for i := range b.Outputs {
 		o := &b.Outputs[i]
+		if o.Remove {
+			if err := transform(o); err != nil {
+				return err
+			}
+			if o.Prior != "" {
+				var err error
+				o.Backup, err = reserveRenamePath(filepath.Dir(o.Prior), "rename-backup")
+				if err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		dir := filepath.Dir(o.Target)
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return err
@@ -491,6 +599,7 @@ func (e *Engine) startRename(b *renameBatch) (string, error) {
 		b.Key = b.Job
 	}
 	if err := e.store.startRename(b); err != nil {
+		b.removeStages()
 		return "", err
 	}
 	if err := e.commitRename(b); err != nil {
@@ -652,7 +761,12 @@ func (b *renameBatch) checkPaths() error {
 func (b *renameBatch) currentEvidence() (map[string]catalog.Evidence, error) {
 	want := b.originalEvidence()
 	for _, o := range b.Outputs {
-		if o.Stage == "" {
+		if o.Remove && b.Phase == "publishing" {
+			if err := expectRenameHash(o.Target, ""); err != nil {
+				return nil, err
+			}
+		}
+		if o.Stage == "" && !o.Remove {
 			if err := expectRenameHash(o.Target, o.After); err != nil {
 				return nil, err
 			}
@@ -712,6 +826,9 @@ func (b *renameBatch) currentEvidence() (map[string]catalog.Evidence, error) {
 }
 
 func (e *Engine) checkRenameEvidence(b *renameBatch, want map[string]catalog.Evidence) (catalog.Recording, error) {
+	if b.Mode == Copy && b.Undo {
+		return catalog.Recording{}, nil
+	}
 	if err := safePath(b.Source, b.Item.Path); err != nil {
 		return catalog.Recording{}, err
 	}
@@ -814,7 +931,7 @@ func (e *Engine) undoRename(job, source, path string, files []FileJournal) error
 	b := renameBatch{Key: "undo-" + job, Job: job, Source: source, Mode: Write, Undo: true, Item: Item{Recording: base}, Phase: "evacuating"}
 	originals := make(map[string]FileJournal)
 	for _, f := range files {
-		if f.Status != "committed" || len(f.Metadata) == 0 {
+		if f.Status != "committed" || !f.Companion && len(f.Metadata) == 0 {
 			continue
 		}
 		if err := expectRenameHash(f.Target, f.AfterHash); err != nil {
@@ -827,7 +944,11 @@ func (e *Engine) undoRename(job, source, path string, files []FileJournal) error
 		if later {
 			return fmt.Errorf("undo refused: later job changed %s", f.Target)
 		}
-		b.Outputs = append(b.Outputs, renameOutput{Source: f.Target, Prior: f.Target, Target: f.Source})
+		prior := f.Target
+		if f.Companion && f.AfterHash == "" {
+			prior = ""
+		}
+		b.Outputs = append(b.Outputs, renameOutput{Source: f.Target, Prior: prior, Target: f.Source})
 		originals[f.Target] = f
 	}
 	if len(b.Outputs) == 0 {
@@ -836,7 +957,59 @@ func (e *Engine) undoRename(job, source, path string, files []FileJournal) error
 	if err = b.preflight(e.store); err != nil {
 		return err
 	}
-	err = b.stage(func(o *renameOutput) error {
+	return e.stageRenameUndo(&b, originals)
+}
+
+func (e *Engine) undoCopyRename(job, source, destination string, priors map[string]string, files []FileJournal) error {
+	var item Item
+	if err := e.store.db.QueryRow("SELECT recording FROM jobs WHERE id=?", job).Scan(&item.ID); err != nil {
+		return err
+	}
+	b := renameBatch{Key: "undo-" + job, Job: job, Source: source, Destination: destination, Mode: Copy, Undo: true, Item: item, Phase: "evacuating"}
+	originals := make(map[string]FileJournal)
+	for _, f := range files {
+		if f.Status != "committed" {
+			continue
+		}
+		target, ok := priors[f.Target]
+		if !ok {
+			return fmt.Errorf("original copy path missing in history for %s", f.Target)
+		}
+		if err := expectRenameHash(f.Target, f.AfterHash); err != nil {
+			return fmt.Errorf("undo refused: external edit or later job: %w", err)
+		}
+		later, err := e.store.laterOutput(f.Target, f.ID)
+		if err != nil {
+			return err
+		}
+		if later {
+			return fmt.Errorf("undo refused: later job changed %s", f.Target)
+		}
+		current := f.Target
+		if f.AfterHash == "" {
+			current = ""
+		}
+		remove := target == ""
+		if remove {
+			target = f.Target
+		}
+		b.Outputs = append(b.Outputs, renameOutput{Source: f.Source, Prior: current, Target: target, Remove: remove})
+		originals[f.Source] = f
+	}
+	if len(b.Outputs) == 0 {
+		return nil
+	}
+	if err := b.preflight(e.store); err != nil {
+		return err
+	}
+	return e.stageRenameUndo(&b, originals)
+}
+
+func (e *Engine) stageRenameUndo(b *renameBatch, originals map[string]FileJournal) error {
+	err := b.stage(func(o *renameOutput) error {
+		if o.Remove {
+			return nil
+		}
 		f := originals[o.Source]
 		if f.Companion {
 			o.After = hashBytes(f.Metadata)
@@ -845,7 +1018,7 @@ func (e *Engine) undoRename(job, source, path string, files []FileJournal) error
 			}
 			return writeCompanionStage(o.Stage, f.Metadata, f.Mode)
 		}
-		restored, err := media.StageRestore(o.Source, o.Stage, f.Metadata)
+		restored, err := media.StageRestore(o.Prior, o.Stage, f.Metadata)
 		if err != nil {
 			return err
 		}
@@ -859,7 +1032,7 @@ func (e *Engine) undoRename(job, source, path string, files []FileJournal) error
 		b.removeStages()
 		return err
 	}
-	_, err = e.startRename(&b)
+	_, err = e.startRename(b)
 	return err
 }
 

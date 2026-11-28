@@ -45,6 +45,8 @@ type Item struct {
 	NotesPreview          *NotesPreview `json:"notes_preview,omitempty"`
 	NotesSignatureEnabled bool          `json:"-"`
 	notesChoices          []NotesPreview
+	hasSavedReview        bool
+	renameBlocked         error
 }
 type Plan struct {
 	Version    int
@@ -189,6 +191,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		if ok {
 			if ev == evidence(r) && sameTrackFiles(saved.Tracks, r.Tracks) {
 				item = saved
+				item.hasSavedReview = true
 				item.Evidence = r.Evidence
 				item.Fingerprint = r.Fingerprint
 				item.FilenameDateEvidence = r.FilenameDateEvidence
@@ -228,12 +231,6 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		item.Status = "needs-review"
 	} else {
 		item.Status = "ready"
-	}
-	if item.Status == "ready" && renameWouldChange(item) {
-		if err := checkRenameManifests(item); err != nil {
-			item.Status = "needs-review"
-			item.ReviewReasons = append(item.ReviewReasons, err.Error())
-		}
 	}
 	if item.Status == "ready" && e.store != nil && (e.Mode == Copy || !renameWouldChange(item)) {
 		var done string
@@ -297,6 +294,28 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			if unchanged {
 				item.Status = "completed"
 			}
+		}
+	}
+	if item.Status == "ready" && renameWouldChange(item) {
+		var removals []string
+		var err error
+		if browse && item.Reviewed && item.CleanupMD5 {
+			// The browse cache is a preview. Apply evaluates exact eligibility.
+			for _, ev := range item.Evidence {
+				if strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
+					removals = append(removals, ev.Path)
+				}
+			}
+		} else {
+			removals, err = planMD5(item)
+		}
+		if err == nil {
+			err = checkRenameManifests(item, removals...)
+		}
+		if err != nil {
+			item.Status = "needs-review"
+			item.renameBlocked = err
+			item.ReviewReasons = append(item.ReviewReasons, err.Error())
 		}
 	}
 	if e.store != nil && item.Status != "waiting" {
@@ -500,18 +519,28 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.ID, item.Path, item.RelativePath = r.ID, r.Path, r.RelativePath
 	item.Evidence, item.Fingerprint = r.Evidence, r.Fingerprint
 	item.Reviewed, item.Status = true, "ready"
-	var previous Item
-	previousEvidence, existed, err := e.store.review(r.ID, &previous)
+	previous, err := e.previousReviewOrDefault(r)
 	if err != nil {
 		return err
-	}
-	if !existed || previousEvidence != evidence(r) || !sameTrackFiles(previous.Tracks, r.Tracks) {
-		r.RenameFiles = !e.KeepFilenames
-		previous = Item{Recording: r, IdentifierSafeNames: true}
 	}
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.FilenameDateEvidence = r.FilenameDateEvidence
 	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item))
+}
+
+func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
+	if e.store != nil {
+		var previous Item
+		previousEvidence, existed, err := e.store.review(r.ID, &previous)
+		if err != nil {
+			return Item{}, err
+		}
+		if existed && previousEvidence == evidence(r) && sameTrackFiles(previous.Tracks, r.Tracks) {
+			return previous, nil
+		}
+	}
+	r.RenameFiles = !e.KeepFilenames
+	return Item{Recording: r, IdentifierSafeNames: true}, nil
 }
 
 func planIDs(p Plan) []string {
@@ -679,22 +708,17 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 	if err != nil {
 		return "", err
 	}
+	removals, err := planMD5(item)
+	if err != nil {
+		return "", err
+	}
 	if len(rename) > 0 {
-		if item.CleanupMD5 {
-			if !item.Reviewed {
-				return "", errors.New("MD5 cleanup requires an approved review")
-			}
-			if item.RenameFiles {
-				return "", errors.New("apply the approved MD5 cleanup with Rename FLAC files unchecked first, then review filename changes; remaining checksum manifests still block renaming")
-			}
-			return "", errors.New("restore original filenames with MD5 cleanup unchecked, then review MD5 cleanup separately")
-		}
 		if item.RenameFiles {
-			if err = checkRenameManifests(item); err != nil {
+			if err = checkRenameManifests(item, removals...); err != nil {
 				return "", err
 			}
 		}
-		return e.applyRename(item, rename)
+		return e.applyRename(item, rename, removals)
 	}
 	type output struct {
 		src, target string
@@ -704,10 +728,6 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 		skipTags    bool
 	}
 	var outputs []output
-	removals, err := planMD5(item)
-	if err != nil {
-		return "", err
-	}
 	omitted := map[string]bool{}
 	if e.Mode == Copy && item.CleanupMD5 {
 		for _, ev := range item.Evidence {
@@ -1106,6 +1126,13 @@ func (e *Engine) Undo(job string, write bool) ([]FileJournal, error) {
 	}
 	if source != "" {
 		return files, e.undoRename(job, source, path, files)
+	}
+	copySource, copyDestination, priors, err := e.store.copyRenameHistory(job)
+	if err != nil {
+		return files, err
+	}
+	if copySource != "" {
+		return files, e.undoCopyRename(job, copySource, copyDestination, priors, files)
 	}
 	for _, j := range files {
 		if j.Status != "committed" || (!j.Companion && len(j.Metadata) == 0) {

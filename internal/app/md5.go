@@ -2,6 +2,7 @@ package app
 
 import (
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -26,12 +27,16 @@ type manifestDecision struct {
 type trackChecksum struct {
 	md5     string
 	changes bool
+	renames bool
 }
 
 // classifyMD5 accepts only complete, valid whole-file manifests. Paths in
 // manifests are matched against discovered FLACs and never opened directly.
-func classifyMD5(path string, lookup func(string) (trackChecksum, error)) (manifestDecision, error) {
+func classifyMD5(path, expectedHash string, lookup func(string) (trackChecksum, error)) (manifestDecision, error) {
 	d := manifestDecision{Path: path}
+	if err := media.CheckLocal(path); err != nil {
+		return d, err
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return d, err
@@ -46,7 +51,11 @@ func classifyMD5(path string, lookup func(string) (trackChecksum, error)) (manif
 		d.Reason = "Preserve oversized manifest."
 		return d, nil
 	}
+	if hashBytes(b) != expectedHash {
+		return d, fmt.Errorf("manifest changed during validation")
+	}
 	changed, other := 0, 0
+	renamed := false
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		trimmed := strings.TrimSpace(line)
@@ -71,8 +80,9 @@ func classifyMD5(path string, lookup func(string) (trackChecksum, error)) (manif
 		if err != nil {
 			return d, err
 		}
-		if c.changes && strings.EqualFold(sum, c.md5) {
+		if (c.changes || c.renames) && strings.EqualFold(sum, c.md5) {
 			changed++
+			renamed = renamed || c.renames
 		} else {
 			other++
 		}
@@ -81,6 +91,9 @@ func classifyMD5(path string, lookup func(string) (trackChecksum, error)) (manif
 	case changed > 0 && other == 0:
 		d.Remove = true
 		d.Reason = "Tagging changes the whole-file checksums of all listed FLACs."
+		if renamed {
+			d.Reason = "Tagging or renaming makes every listed FLAC entry obsolete."
+		}
 	case changed > 0:
 		d.Reason = "Preserve mixed manifest containing affected and unaffected or unrecognized entries."
 	default:
@@ -97,6 +110,10 @@ func assessMD5(item Item) ([]manifestDecision, error) {
 		}
 	}
 	cache := map[string]trackChecksum{}
+	sourceHashes := make(map[string]string, len(item.Evidence))
+	for _, ev := range item.Evidence {
+		sourceHashes[ev.Path] = ev.SHA256
+	}
 	lookup := func(path string) (trackChecksum, error) {
 		t, ok := tracks[path]
 		if !ok {
@@ -113,17 +130,21 @@ func assessMD5(item Item) ([]manifestDecision, error) {
 		if err != nil {
 			return trackChecksum{}, err
 		}
-		c := trackChecksum{changes: changed}
-		if changed {
+		c := trackChecksum{changes: changed, renames: item.ProposedFilename(t) != ""}
+		if c.changes || c.renames {
 			f, err := os.Open(path)
 			if err != nil {
 				return c, err
 			}
 			h := md5.New()
-			_, err = io.Copy(h, f)
+			hash := sha256.New()
+			_, err = io.Copy(io.MultiWriter(h, hash), f)
 			f.Close()
 			if err != nil {
 				return c, err
+			}
+			if hex.EncodeToString(hash.Sum(nil)) != sourceHashes[path] {
+				return c, fmt.Errorf("source changed during validation: %s", path)
 			}
 			c.md5 = hex.EncodeToString(h.Sum(nil))
 		}
@@ -135,7 +156,7 @@ func assessMD5(item Item) ([]manifestDecision, error) {
 		if !strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
 			continue
 		}
-		d, err := classifyMD5(ev.Path, lookup)
+		d, err := classifyMD5(ev.Path, ev.SHA256, lookup)
 		if err != nil {
 			return nil, fmt.Errorf("check %s: %w", ev.Path, err)
 		}
@@ -172,6 +193,14 @@ func cleanupLine(root, path string) string {
 		name = filepath.Base(path)
 	}
 	return "Removed " + filepath.ToSlash(name) + " after tagging changed the file checksums."
+}
+
+func renameCleanupLine(root, path string) string {
+	name, err := filepath.Rel(root, path)
+	if err != nil {
+		name = filepath.Base(path)
+	}
+	return "Removed " + filepath.ToSlash(name) + " after tagging or renaming invalidated its entries."
 }
 
 func (e *Engine) removeMD5(job string, item *Item, paths []string, skipped map[string]string) error {
