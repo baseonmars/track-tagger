@@ -14,11 +14,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	flac "github.com/go-flac/go-flac/v2"
 	"track-tagger/internal/app"
 	"track-tagger/internal/media"
+	"track-tagger/internal/preferences"
 )
 
 var executable string
@@ -49,6 +51,10 @@ type fixture struct{ source, state, dest string }
 func setup(t *testing.T) fixture {
 	t.Helper()
 	root := t.TempDir()
+	// Keep CLI and desktop preferences inside the disposable fixture on all platforms.
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv("APPDATA", filepath.Join(root, "config"))
 	f := fixture{filepath.Join(root, "source"), filepath.Join(root, "state"), filepath.Join(root, "copies")}
 	show := filepath.Join(f.source, "show")
 	if err := os.MkdirAll(show, 0755); err != nil {
@@ -150,7 +156,7 @@ func jobs(t *testing.T, state string) []app.Job {
 func TestPreviewAndModeExclusivity(t *testing.T) {
 	f := setup(t)
 	before := snapshot(t, f.source)
-	out := run(t, true, "scan", f.source, "--json", "--state", f.state, "--settle", "0s")
+	out := run(t, true, "scan", f.source, "--json", "--state", f.state, "--settle", "0s", "--rename-files=false")
 	var p app.Plan
 	if err := json.Unmarshal(out, &p); err != nil {
 		t.Fatalf("JSON plan: %v\n%s", err, out)
@@ -171,7 +177,7 @@ func TestPreviewAndModeExclusivity(t *testing.T) {
 func TestCopySourceIdentityCollisionsAndIdempotence(t *testing.T) {
 	f := setup(t)
 	before := snapshot(t, f.source)
-	args := []string{"scan", f.source, "--copy", f.dest, "--state", f.state, "--settle", "0s"}
+	args := []string{"scan", f.source, "--copy", f.dest, "--state", f.state, "--settle", "0s", "--rename-files=false"}
 	run(t, true, args...)
 	unchanged(t, f.source, before)
 	for _, name := range []string{"notes.txt", "checksums.md5"} {
@@ -214,7 +220,7 @@ func TestCopySourceIdentityCollisionsAndIdempotence(t *testing.T) {
 		}
 		write(t, filepath.Join(g.dest, "show", "t01.flac"), []byte("unrelated"))
 		orig := snapshot(t, g.dest)
-		run(t, false, "scan", g.source, "--copy", g.dest, "--state", g.state, "--settle", "0s")
+		run(t, false, "scan", g.source, "--copy", g.dest, "--state", g.state, "--settle", "0s", "--rename-files=false")
 		unchanged(t, g.dest, orig)
 	})
 }
@@ -222,7 +228,7 @@ func TestCopySourceIdentityCollisionsAndIdempotence(t *testing.T) {
 func TestWriteUndoRestoresOriginalMetadata(t *testing.T) {
 	f := setup(t)
 	before := snapshot(t, f.source)
-	run(t, true, "scan", f.source, "--write", "--state", f.state, "--settle", "0s")
+	run(t, true, "scan", f.source, "--write", "--state", f.state, "--settle", "0s", "--rename-files=false")
 	if reflect.DeepEqual(before, snapshot(t, f.source)) {
 		t.Fatal("write did not tag files")
 	}
@@ -239,7 +245,7 @@ func TestWriteUndoRestoresOriginalMetadata(t *testing.T) {
 
 func TestUndoRefusesExternalChanges(t *testing.T) {
 	f := setup(t)
-	run(t, true, "scan", f.source, "--write", "--state", f.state, "--settle", "0s")
+	run(t, true, "scan", f.source, "--write", "--state", f.state, "--settle", "0s", "--rename-files=false")
 	j := jobs(t, f.state)
 	if len(j) != 1 {
 		t.Fatalf("jobs: %+v", j)
@@ -262,7 +268,7 @@ func TestUndoRefusesExternalChanges(t *testing.T) {
 func TestCopyUndoRestoresMetadataAndKeepsCopies(t *testing.T) {
 	f := setup(t)
 	before := snapshot(t, f.source)
-	run(t, true, "scan", f.source, "--copy", f.dest, "--state", f.state, "--settle", "0s")
+	run(t, true, "scan", f.source, "--copy", f.dest, "--state", f.state, "--settle", "0s", "--rename-files=false")
 	j := jobs(t, f.state)
 	if len(j) != 1 {
 		t.Fatalf("jobs: %+v", j)
@@ -285,13 +291,119 @@ func TestSavedPlanRequiresModeAndRejectsStaleInputs(t *testing.T) {
 	f := setup(t)
 	before := snapshot(t, f.source)
 	plan := filepath.Join(t.TempDir(), "plan.json")
-	run(t, true, "scan", f.source, "--plan", plan, "--state", f.state, "--settle", "0s")
+	run(t, true, "scan", f.source, "--plan", plan, "--state", f.state, "--settle", "0s", "--rename-files=false")
 	run(t, true, "apply", plan, "--state", f.state, "--settle", "0s")
 	unchanged(t, f.source, before)
 	write(t, filepath.Join(f.source, "show", "late.txt"), []byte("late arrival"))
 	changed := snapshot(t, f.source)
 	run(t, false, "apply", plan, "--write", "--state", f.state, "--settle", "0s")
 	unchanged(t, f.source, changed)
+}
+
+func TestRenamePreferenceAndCLIOverride(t *testing.T) {
+	for _, tc := range []struct {
+		name, flag         string
+		keep, copy, rename bool
+	}{
+		{name: "default write through saved plan", rename: true},
+		{name: "default copy", copy: true, rename: true},
+		{name: "saved keep preference", keep: true},
+		{name: "explicit keep", flag: "--rename-files=false"},
+		{name: "explicit rename overrides preference", flag: "--rename-files=true", keep: true, rename: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			if err := os.Remove(filepath.Join(f.source, "show", "checksums.md5")); err != nil {
+				t.Fatal(err)
+			}
+			if tc.keep {
+				if err := preferences.SetRenameFiles(false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := snapshot(t, f.source)
+			original, err := media.Inspect(filepath.Join(f.source, "show", "t01.flac"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			common := []string{"--state", f.state, "--settle", "0s"}
+			planPath := filepath.Join(t.TempDir(), "plan.json")
+			scan := append([]string{"scan", f.source, "--json", "--plan", planPath}, common...)
+			if tc.flag != "" {
+				scan = append(scan, tc.flag)
+			}
+			var plan app.Plan
+			if err := json.Unmarshal(run(t, true, scan...), &plan); err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.Recordings) != 1 || plan.Recordings[0].Status != "ready" || plan.Recordings[0].RenameFiles != tc.rename {
+				t.Fatalf("unexpected plan: %+v", plan.Recordings)
+			}
+			textScan := append([]string{"scan", f.source}, common...)
+			if tc.flag != "" {
+				textScan = append(textScan, tc.flag)
+			}
+			preview := string(run(t, true, textScan...))
+			if shown := strings.Contains(preview, `proposed filename "01 Opening [intro].flac"`); shown != tc.rename {
+				t.Fatalf("unexpected text preview: %s", preview)
+			}
+			unchanged(t, f.source, before)
+			root := f.source
+			if tc.copy {
+				run(t, true, append([]string{"scan", f.source, "--copy", f.dest}, common...)...)
+				unchanged(t, f.source, before)
+				root = f.dest
+			} else {
+				// Applying a saved plan uses its filename setting even if the preference changed.
+				if err := preferences.SetRenameFiles(!tc.rename); err != nil {
+					t.Fatal(err)
+				}
+				run(t, true, append([]string{"apply", planPath, "--write"}, common...)...)
+			}
+			kept := filepath.Join(root, "show", "t01.flac")
+			renamed := filepath.Join(root, "show", "01 Opening [intro].flac")
+			target, absent := kept, renamed
+			if tc.rename {
+				target, absent = renamed, kept
+			}
+			missing(t, absent)
+			tagged, err := media.Inspect(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tagged.Tags["TITLE"] != "Opening [intro]" || tagged.AudioHash != original.AudioHash {
+				t.Fatalf("unexpected output metadata or audio hash: %+v", tagged)
+			}
+			if tc.copy {
+				copied := snapshot(t, f.dest)
+				run(t, true, append([]string{"scan", f.source, "--copy", f.dest}, common...)...)
+				unchanged(t, f.dest, copied)
+				unchanged(t, f.source, before)
+			}
+			if tc.rename && !tc.copy {
+				history := jobs(t, f.state)
+				if len(history) != 1 {
+					t.Fatalf("expected one tagging job: %+v", history)
+				}
+				run(t, true, "undo", history[0].ID, "--write", "--state", f.state)
+				unchanged(t, f.source, before)
+			}
+		})
+	}
+}
+
+func TestDefaultRenameRequiresReviewWithChecksumManifest(t *testing.T) {
+	f := setup(t)
+	before := snapshot(t, f.source)
+	var plan app.Plan
+	if err := json.Unmarshal(run(t, true, "scan", f.source, "--json", "--state", f.state, "--settle", "0s"), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Recordings) != 1 || plan.Recordings[0].Status != "needs-review" || !plan.Recordings[0].RenameFiles {
+		t.Fatalf("unexpected plan: %+v", plan.Recordings)
+	}
+	run(t, true, "scan", f.source, "--write", "--state", f.state, "--settle", "0s")
+	unchanged(t, f.source, before)
 }
 
 func TestRenameCLIResumesWithoutVisibleAudio(t *testing.T) {
@@ -364,7 +476,7 @@ func TestAmbiguousDateOption(t *testing.T) {
 	write(t, filepath.Join(show, "notes.txt"), []byte("Artist: Trio\nDate: 03/04/1970\nVenue: Hall\nCity: London\n01. Opening\n02. Finale\n"))
 	before := snapshot(t, f.source)
 	for _, tc := range []struct{ flag, status string }{{"", "ready"}, {"--us-dates=false", "needs-review"}} {
-		args := []string{"scan", f.source, "--json", "--state", f.state, "--settle", "0s"}
+		args := []string{"scan", f.source, "--json", "--state", f.state, "--settle", "0s", "--rename-files=false"}
 		if tc.flag != "" {
 			args = append(args, tc.flag)
 		}

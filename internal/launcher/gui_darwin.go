@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"track-tagger/internal/app"
+	"track-tagger/internal/preferences"
 	"track-tagger/internal/service"
 )
 
@@ -60,8 +61,31 @@ func macUpdate(state int, url, message string) {
 	C.ttUpdate(C.int(state), cURL, cMessage)
 }
 
+//export ttReadRenamePreference
+func ttReadRenamePreference() C.int {
+	renameFLACFiles, err := preferences.RenameFiles()
+	if err != nil {
+		macUpdate(C.TTStopped, "", "Could not load the FLAC renaming preference: "+err.Error())
+		return -1
+	}
+	if renameFLACFiles {
+		return 1
+	}
+	return 0
+}
+
+//export ttSaveRenamePreference
+func ttSaveRenamePreference(enabled C.int) C.int {
+	if err := preferences.SetRenameFiles(enabled != 0); err != nil {
+		macUpdate(C.TTStopped, "", "Could not save the FLAC renaming preference: "+err.Error())
+		return 0
+	}
+	macUpdate(C.TTStopped, "", "")
+	return 1
+}
+
 //export ttStart
-func ttStart(src, dst *C.char, selectedMode, usDates, noteSuggestions C.int) {
+func ttStart(src, dst *C.char, selectedMode, usDates, noteSuggestions, renameFLACFiles C.int) {
 	if macLauncher.state != C.TTStopped || macLauncher.quitting {
 		return
 	}
@@ -82,7 +106,7 @@ func ttStart(src, dst *C.char, selectedMode, usDates, noteSuggestions C.int) {
 	macUpdate(C.TTStarting, "", "")
 	noteSuggestionsPath := resolveNoteSuggestionsPath(macLauncher.noteSuggestionsPath, s.NoteSuggestions)
 	go func() {
-		session, err := startMacSession(ctx, s, noteSuggestionsPath)
+		session, err := startMacSession(ctx, s, renameFLACFiles != 0, noteSuggestionsPath)
 		if err != nil {
 			macPost(func() { macFinished(err, ctx.Err() != nil) })
 			return
@@ -103,7 +127,7 @@ func ttStart(src, dst *C.char, selectedMode, usDates, noteSuggestions C.int) {
 	}()
 }
 
-func startMacSession(ctx context.Context, s Settings, noteSuggestionsPath string) (*service.Session, error) {
+func startMacSession(ctx context.Context, s Settings, renameFLACFiles bool, noteSuggestionsPath string) (*service.Session, error) {
 	if err := checkMacFolder(s.Source, s.Mode == app.Write); err != nil {
 		if s.Mode == app.Write {
 			return nil, fmt.Errorf("cannot use music folder: %w. Choose a readable, writable music folder", err)
@@ -116,7 +140,7 @@ func startMacSession(ctx context.Context, s Settings, noteSuggestionsPath string
 		}
 	}
 	session, err := service.Start(ctx, service.Options{
-		Options:             app.Options{ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, Mode: s.Mode, Settle: 2 * time.Minute},
+		Options:             app.Options{KeepFilenames: !renameFLACFiles, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, Mode: s.Mode, Settle: 2 * time.Minute},
 		FallbackPort:        true,
 		NoteSuggestionsPath: noteSuggestionsPath,
 	}, func(line string) { fmt.Fprintln(os.Stderr, line) })

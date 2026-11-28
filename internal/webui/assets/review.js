@@ -31,23 +31,34 @@
     else if (approved) help = "Save your review, or save it and apply now.";
     return { save, apply, label: !approved && saved ? "Apply saved review" : "Save and apply", help };
   }
-  // Match the portable component used by renameFilename in internal/app/rename.go.
-  function proposedFilename(number, title) {
+  // Match the portable component and identifier policy in internal/app/rename.go.
+  const filenameIdentifier = /[^a-z0-9](?:(?:d|disc|cd|s|set)[ _-]*\d+[ _.-]*t?\d+|t\d+)|\d{4}-\d{2}-\d{2}(?:[sd]\d+)?t\d+/iu;
+  function proposedFilename(number, title, disc, directoryDisc) {
     const digits = String(number).replace(/^0+(?=\d)/, "");
     const clean = title
       .replace(/^[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g, "")
       .replace(/[\x00-\x1f<>:"/\\|?*]/g, "_");
     if (!/^[1-9]\d*$/.test(digits) || !clean) return "";
-    const prefix = digits.padStart(2, "0") + " ";
-    let remaining = 255 - prefix.length - ".flac".length;
-    let fitting = "";
-    for (const char of clean) {
-      const point = char.codePointAt(0);
-      remaining -= point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
-      if (remaining < 0) break;
-      fitting += char;
+    const track = digits.padStart(2, "0");
+    function render(prefix) {
+      let remaining = 255 - prefix.length - ".flac".length;
+      let fitting = "";
+      for (const char of clean) {
+        const point = char.codePointAt(0);
+        remaining -= point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+        if (remaining < 0) break;
+        fitting += char;
+      }
+      return prefix + fitting + ".flac";
     }
-    return prefix + fitting + ".flac";
+    const candidate = render(track + " ");
+    if (disc === undefined) return candidate;
+    const discDigits = String(disc).replace(/^0+(?=\d)/, "");
+    if (!/^[1-9]\d*$/.test(discDigits)) return "";
+    if (discDigits !== directoryDisc || filenameIdentifier.test(candidate)) {
+      return render("d" + discDigits + "t" + track + " ");
+    }
+    return candidate;
   }
   function suggestionEdit(proposal, draft, selected) {
     const locations = proposal.field === "VENUE" || proposal.field === "CITY";
@@ -290,7 +301,9 @@
       const name = files[i].closest("td");
       const preview = name.querySelector(".proposed-filename");
       const original = preview.dataset.original;
-      const proposed = el.checked ? original : proposedFilename(numbers[i].value, titles[i].value);
+      const identifierSafe = form.dataset.identifierSafeNames === "true";
+      const proposed = el.checked ? original : proposedFilename(numbers[i].value, titles[i].value,
+        identifierSafe ? discs[i].value : undefined, preview.dataset.directoryDisc);
       preview.hidden = !rename.checked;
       preview.textContent = proposed ? "Proposed: " + proposed : "Enter a track number and title";
       movesFile ||= Boolean(proposed && proposed !== original);

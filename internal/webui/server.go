@@ -36,6 +36,7 @@ type Recording struct {
 	PlaybackOnly          bool
 	DateUnknown           bool
 	RenameFiles           bool
+	IdentifierSafeNames   bool
 	RenameNotice          string
 	LastModified          int64 // Unix nanoseconds from cached file evidence; zero when unavailable.
 	ID, Path, Status      string
@@ -57,10 +58,11 @@ type Note struct{ Path, Text string }
 type NotesPreview struct{ Source, Label, Target, Addition, Reason string }
 
 type Track struct {
-	PlaybackID          string
-	File, Title, Artist string
-	Track, Disc         int
-	Skip                bool
+	PlaybackID            string
+	File, Title, Artist   string
+	Track, Disc           int
+	FilenameDirectoryDisc int
+	Skip                  bool
 }
 type Review struct {
 	CleanupMD5            bool

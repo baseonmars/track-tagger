@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"track-tagger/internal/app"
+	"track-tagger/internal/preferences"
 	"track-tagger/internal/service"
 )
 
@@ -35,6 +36,7 @@ func usage() {
   track-tagger undo JOB_ID [--write] [--state DIR]
 
 Common: --state DIR --settle 2m --reconcile 5m --us-dates=false
+Scan, watch, serve use the saved filename preference. Override it with --rename-files=true or --rename-files=false.
 Remote UI: --remote --addr 0.0.0.0:8787 and TRACK_TAGGER_TOKEN (16+ characters).
 Preview is the default. Select --write or --copy DEST to apply tags.`)
 }
@@ -61,6 +63,11 @@ func run(args []string) error {
 	settle := f.Duration("settle", 2*time.Minute, "quiet interval")
 	reconcile := f.Duration("reconcile", 5*time.Minute, "full reconciliation interval")
 	usDates := f.Bool("us-dates", true, "use month/day/year for ambiguous numeric concert dates")
+	renameFiles := true
+	canSetRenameFiles := cmd == "scan" || cmd == "watch" || cmd == "serve"
+	if canSetRenameFiles {
+		f.BoolVar(&renameFiles, "rename-files", true, "rename FLAC files using track numbers and titles")
+	}
 	poll := f.Bool("poll", false, "use polling for network shares")
 	addr := f.String("addr", "127.0.0.1:8787", "web listen address")
 	remote := f.Bool("remote", false, "enable authenticated remote access")
@@ -95,6 +102,7 @@ func run(args []string) error {
 	}
 	modes := 0
 	mode := app.DryRun
+	renameFilesSet := false
 	f.Visit(func(v *flag.Flag) {
 		switch v.Name {
 		case "write":
@@ -107,6 +115,8 @@ func run(args []string) error {
 		case "copy":
 			modes++
 			mode = app.Copy
+		case "rename-files":
+			renameFilesSet = true
 		}
 	})
 	if modes > 1 {
@@ -120,6 +130,13 @@ func run(args []string) error {
 	}
 	if cmd == "undo" && mode == app.Copy {
 		return errors.New("undo accepts --dry-run or --write")
+	}
+	if canSetRenameFiles && !renameFilesSet {
+		var err error
+		renameFiles, err = preferences.RenameFiles()
+		if err != nil {
+			return fmt.Errorf("read filename preference: %w", err)
+		}
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -165,7 +182,7 @@ func run(args []string) error {
 		}
 		source = p.Source
 	}
-	opts := app.Options{ReviewAmbiguousDates: !*usDates, Source: source, Destination: *dest, State: *state, Mode: mode, Settle: *settle}
+	opts := app.Options{ReviewAmbiguousDates: !*usDates, KeepFilenames: !renameFiles, Source: source, Destination: *dest, State: *state, Mode: mode, Settle: *settle}
 	if cmd == "serve" {
 		s, err := service.Start(ctx, service.Options{Options: opts, Addr: *addr, Remote: *remote, Token: os.Getenv("TRACK_TAGGER_TOKEN"), NoteSuggestionsPath: noteSuggestions, Poll: *poll, Reconcile: *reconcile}, func(s string) { fmt.Fprintln(os.Stderr, s) })
 		if err != nil {
@@ -230,7 +247,11 @@ func printPlan(p app.Plan) {
 	for _, r := range p.Recordings {
 		fmt.Printf("\n[%s] %s\n  %s — %s\n", r.Status, r.Path, r.Artist, r.Album)
 		for _, t := range r.Tracks {
-			fmt.Printf("  disc %d track %d: %s → %s\n", t.Disc, t.Number, filepath.Base(t.Path), t.Title)
+			fmt.Printf("  disc %d track %d: %s → %s", t.Disc, t.Number, filepath.Base(t.Path), t.Title)
+			if target := r.ProposedFilename(t); target != "" {
+				fmt.Printf(" (proposed filename %q)", target)
+			}
+			fmt.Println()
 		}
 		if r.Artwork != "" {
 			fmt.Println("  artwork:", r.Artwork)

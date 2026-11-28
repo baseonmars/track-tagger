@@ -443,12 +443,25 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 	return r, nil
 }
 
+// MatchesFileNumber reports whether discovery would resolve path to the given
+// disc and track numbers.
+func MatchesFileNumber(path string, disc, track int) bool {
+	d, n := fileNumber(path)
+	return d == disc && n == track
+}
+
+// FilenameDirectoryDisc returns the disc inferred from the file's parent.
+func FilenameDirectoryDisc(path string) int {
+	if m := discDir.FindStringSubmatch(filepath.Base(filepath.Dir(path))); m != nil {
+		d, _ := strconv.Atoi(m[1])
+		return d
+	}
+	return 1
+}
+
 func fileNumber(path string) (int, int) {
 	base := filepath.Base(path)
-	d := 1
-	if m := discDir.FindStringSubmatch(filepath.Base(filepath.Dir(path))); m != nil {
-		d, _ = strconv.Atoi(m[1])
-	}
+	d := FilenameDirectoryDisc(path)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
 	dated := datedFileIdentifier.FindStringSubmatch(stem)
 	numberedPart := base

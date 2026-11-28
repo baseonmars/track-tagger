@@ -15,6 +15,7 @@
 @property(nonatomic, strong) NSButton *review;
 @property(nonatomic, strong) NSButton *usDates;
 @property(nonatomic, strong) NSButton *noteSuggestions;
+@property(nonatomic, strong) NSButton *renameFLACFiles;
 @property(nonatomic, strong) NSTextField *status;
 @property(nonatomic, strong) NSTextField *details;
 @property(nonatomic, strong) NSTextField *reviewURL;
@@ -41,7 +42,7 @@ static TTLauncher *launcher;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 340)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 374)
                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                                backing:NSBackingStoreBuffered
                                                  defer:NO];
@@ -71,6 +72,7 @@ static TTLauncher *launcher;
     self.usDates.state = [NSUserDefaults.standardUserDefaults boolForKey:@"USDates"] ? NSControlStateValueOn : NSControlStateValueOff;
     self.noteSuggestions = [NSButton checkboxWithTitle:@"Offer suggestions from show notes" target:self action:@selector(changeNoteSuggestionPreference:)];
     self.noteSuggestions.state = [NSUserDefaults.standardUserDefaults boolForKey:@"NoteSuggestions"] ? NSControlStateValueOn : NSControlStateValueOff;
+    self.renameFLACFiles = [NSButton checkboxWithTitle:@"Rename FLAC files" target:self action:@selector(changeRenamePreference:)];
     NSGridView *folders = [NSGridView gridViewWithViews:@[
         @[[NSTextField labelWithString:@"Music folder"], self.source, self.chooseSource],
         @[[NSTextField labelWithString:@"Copy destination"], self.destination, self.chooseDestination],
@@ -102,7 +104,7 @@ static TTLauncher *launcher;
     self.details.textColor = NSColor.secondaryLabelColor;
     self.details.selectable = YES;
 
-    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, actions, state, self.details]];
+    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, actions, state, self.details]];
     layout.orientation = NSUserInterfaceLayoutOrientationVertical;
     layout.alignment = NSLayoutAttributeLeading;
     layout.spacing = 14;
@@ -118,6 +120,7 @@ static TTLauncher *launcher;
     ]];
 
     [self showState:TTStopped url:@"" message:@""];
+    self.renameFLACFiles.state = ttReadRenamePreference() > 0 ? NSControlStateValueOn : NSControlStateValueOff;
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     if (@available(macOS 14.0, *)) {
@@ -137,6 +140,7 @@ static TTLauncher *launcher;
     BOOL canChooseDestination = stopped && self.mode.indexOfSelectedItem == TTCopy;
     self.usDates.enabled = stopped;
     self.noteSuggestions.enabled = stopped;
+    self.renameFLACFiles.enabled = stopped;
     self.mode.enabled = stopped;
     self.source.enabled = stopped;
     self.chooseSource.enabled = stopped;
@@ -153,6 +157,13 @@ static TTLauncher *launcher;
 
 - (void)changeNoteSuggestionPreference:(id)sender {
     [NSUserDefaults.standardUserDefaults setBool:self.noteSuggestions.state == NSControlStateValueOn forKey:@"NoteSuggestions"];
+}
+
+- (void)changeRenamePreference:(id)sender {
+    BOOL enabled = self.renameFLACFiles.state == NSControlStateValueOn;
+    if (!ttSaveRenamePreference(enabled)) {
+        self.renameFLACFiles.state = enabled ? NSControlStateValueOff : NSControlStateValueOn;
+    }
 }
 
 - (void)modeChanged:(id)sender {
@@ -188,12 +199,18 @@ static TTLauncher *launcher;
 }
 
 - (void)startService:(id)sender {
+    int renameFLACFiles = ttReadRenamePreference();
+    if (renameFLACFiles < 0) {
+        return;
+    }
+    self.renameFLACFiles.state = renameFLACFiles ? NSControlStateValueOn : NSControlStateValueOff;
     NSString *source = self.source.stringValue;
     NSString *destination = self.destination.stringValue;
     ttStart((char *)(source.length ? source.fileSystemRepresentation : ""),
             (char *)(destination.length ? destination.fileSystemRepresentation : ""),
             (int)self.mode.indexOfSelectedItem, self.usDates.state == NSControlStateValueOn,
-            self.noteSuggestions.state == NSControlStateValueOn);
+            self.noteSuggestions.state == NSControlStateValueOn,
+            renameFLACFiles);
 }
 
 - (void)stopService:(id)sender { ttStop(); }
