@@ -87,6 +87,11 @@ func VerifyPCMChecksum(path string, expected [md5.Size]byte, expectedSHA256 stri
 		if err := decodePCMFrame(next); err != nil {
 			return fmt.Errorf("decode FLAC frame %d: %w", frames, err)
 		}
+		for _, channel := range next.Subframes {
+			if channel == nil || len(channel.Samples) != int(size) {
+				return fmt.Errorf("incomplete FLAC samples in frame %d", frames)
+			}
+		}
 		interleaved = interleaved[:0]
 		limit := int32(1) << (bits - 1)
 		for i := range int(size) {
