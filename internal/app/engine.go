@@ -307,7 +307,9 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				}
 			}
 		} else {
-			removals, err = planMD5(item)
+			var decisions []manifestDecision
+			decisions, err = planMD5(item)
+			removals = md5RemovalPaths(decisions)
 		}
 		if err == nil {
 			err = checkRenameManifests(item, removals...)
@@ -714,7 +716,7 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 	}
 	if len(rename) > 0 {
 		if item.RenameFiles {
-			if err = checkRenameManifests(item, removals...); err != nil {
+			if err = checkRenameManifests(item, md5RemovalPaths(removals)...); err != nil {
 				return "", err
 			}
 		}
@@ -770,10 +772,10 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 			}
 		}
 	}
-	removals = slices.DeleteFunc(removals, func(path string) bool { return omitted[path] })
+	removals = slices.DeleteFunc(removals, func(removal manifestDecision) bool { return omitted[removal.Path] })
 	var lines []string
-	for _, path := range removals {
-		lines = append(lines, cleanupLine(item.Path, path))
+	for _, removal := range removals {
+		lines = append(lines, removal.cleanupLine(item.Path, false))
 	}
 	var note notesEdit
 	if item.Reviewed && item.AddNotesSignature && item.NotesSignatureEnabled {
@@ -830,8 +832,8 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 	summary := "Metadata update."
 	if len(removals) > 0 {
 		names := make([]string, 0, len(removals))
-		for _, path := range removals {
-			name, err := filepath.Rel(item.Path, path)
+		for _, removal := range removals {
+			name, err := filepath.Rel(item.Path, removal.Path)
 			if err != nil {
 				return "", err
 			}
@@ -1152,6 +1154,23 @@ func (e *Engine) Undo(job string, write bool) ([]FileJournal, error) {
 	}
 	if copySource != "" {
 		return files, e.undoCopyRename(job, copySource, copyDestination, priors, files)
+	}
+	if slices.ContainsFunc(files, func(j FileJournal) bool {
+		return j.Status == "committed" && j.Companion && j.AfterHash == "" && strings.EqualFold(filepath.Ext(j.Target), ".md5")
+	}) {
+		inputs, err := e.store.manifestUndoInputs(job)
+		if err != nil {
+			return files, err
+		}
+		for path, hash := range inputs {
+			real, err := canonical(path)
+			if err != nil || real != path {
+				return files, fmt.Errorf("undo refused: path referenced by a checksum manifest changed: %s", path)
+			}
+			if err := expectRenameHash(path, hash); err != nil {
+				return files, fmt.Errorf("undo refused: file referenced by a checksum manifest changed: %w", err)
+			}
+		}
 	}
 	for _, j := range files {
 		if j.Status != "committed" || (!j.Companion && len(j.Metadata) == 0) {

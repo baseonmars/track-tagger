@@ -42,8 +42,8 @@ func TestAssessMD5ChecksExactTagChangeAndOriginalChecksum(t *testing.T) {
 		}
 		for _, d := range decisions {
 			name := filepath.Base(d.Path)
-			want := wantAffected && (name == "all.md5" || name == "bsd.md5")
-			if d.Remove != want || d.Reason == "" {
+			want := wantAffected && (name == "all.md5" || name == "bsd.md5" || name == "already-stale.md5")
+			if d.Remove != want || d.Stale != (want && name == "already-stale.md5") || d.Reason == "" {
 				t.Fatalf("%s: %+v", name, d)
 			}
 		}
@@ -66,6 +66,11 @@ func TestMD5CleanupApplyAndUndo(t *testing.T) {
 			e, audio := engineFixture(t, mode)
 			source, err := os.ReadFile(audio)
 			if err != nil {
+				t.Fatal(err)
+			}
+			stale := filepath.Join(e.Source, "stale.md5")
+			staleChecksum := []byte("0123456789abcdef0123456789abcdef *t01.flac\r\n")
+			if err := os.WriteFile(stale, staleChecksum, 0644); err != nil {
 				t.Fatal(err)
 			}
 			manifest := filepath.Join(e.Source, "show.md5")
@@ -115,11 +120,12 @@ func TestMD5CleanupApplyAndUndo(t *testing.T) {
 			if _, err = os.Lstat(output(manifest)); !os.IsNotExist(err) {
 				t.Fatalf("removed output: %v", err)
 			}
+			requireAbsent(t, output(stale))
 			assertBytes(output(ffp), fingerprint)
-			want := append(bytes.Clone(prior), []byte("Removed show.md5 after tagging changed the file checksums.\n")...)
+			want := append(bytes.Clone(prior), []byte("Removed show.md5 after tagging changed the file checksums.\nRemoved stale.md5 because it already contained a mismatched file checksum.\n")...)
 			assertBytes(output(notes), want)
 			history, err := e.store.History()
-			if err != nil || !strings.Contains(history[0].Summary, "Removed show.md5") {
+			if err != nil || !strings.Contains(history[0].Summary, "Removed stale.md5 because it already contained a mismatched file checksum.") {
 				t.Fatalf("history: %+v, %v", history, err)
 			}
 			if mode == Copy {
@@ -146,6 +152,7 @@ func TestMD5CleanupApplyAndUndo(t *testing.T) {
 			}
 			assertBytes(output(notes), prior)
 			assertBytes(output(manifest), checksum)
+			assertBytes(output(stale), staleChecksum)
 			assertBytes(output(audio), source)
 		})
 	}
@@ -353,5 +360,136 @@ func TestApplySavedReviewWithNoMD5Fields(t *testing.T) {
 	s.request(http.MethodPost, "/apply", form, http.StatusSeeOther)
 	if checkedHash(t, audio) == before {
 		t.Fatal("apply did not update the file")
+	}
+}
+
+func TestMD5CleanupWithUnchangedPretaggedFLAC(t *testing.T) {
+	for _, test := range []struct {
+		mode                   Mode
+		rename, validUnchanged bool
+	}{
+		{Write, true, false},
+		{Write, true, true},
+		{Write, false, false},
+		{Copy, false, false},
+		{Copy, true, false},
+	} {
+		t.Run(fmt.Sprintf("%s rename=%t valid unchanged=%t", test.mode, test.rename, test.validUnchanged), func(t *testing.T) {
+			e, audio := engineFixture(t, test.mode)
+			first := filepath.Join(e.Source, "01 First Song.flac")
+			if err := os.Rename(audio, first); err != nil {
+				t.Fatal(err)
+			}
+			second := filepath.Join(e.Source, "t02.flac")
+			renameFixtureAudio(t, second, 2)
+			notes := filepath.Join(e.Source, "notes.txt")
+			prior := []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. First Song\n02. Second Song\n")
+			if err := os.WriteFile(notes, prior, 0644); err != nil {
+				t.Fatal(err)
+			}
+			for _, track := range fixturePlan(t, e).Recordings[0].Tracks {
+				if test.rename || track.Path == first {
+					alreadyTagged(t, track.Path, track.Tags, "")
+				}
+			}
+			firstChecksum := "0123456789abcdef0123456789abcdef"
+			if test.validUnchanged {
+				data, err := os.ReadFile(first)
+				if err != nil {
+					t.Fatal(err)
+				}
+				firstChecksum = fmt.Sprintf("%x", md5.Sum(data))
+			}
+			const stale = "0123456789abcdef0123456789abcdef"
+			checksums := []byte(firstChecksum + " *01 First Song.flac\r\n" + stale + " *t02.flac\r\n")
+			manifest := filepath.Join(e.Source, "show.md5")
+			if err := os.WriteFile(manifest, checksums, 0644); err != nil {
+				t.Fatal(err)
+			}
+			if test.mode == Copy {
+				if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+					t.Fatal(err)
+				}
+				if !test.rename {
+					// Revise only track two so the first destination FLAC stays intact.
+					prior = bytes.Replace(prior, []byte("Second Song"), []byte("Updated Song"), 1)
+					if err := os.WriteFile(notes, prior, 0644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			plan, err := e.Scan()
+			if err != nil || len(plan.Recordings) != 1 {
+				t.Fatalf("scan: %+v, %v", plan, err)
+			}
+			item := plan.Recordings[0]
+			item.Reviewed, item.RenameFiles, item.CleanupMD5 = true, test.rename, true
+			if test.rename && (item.ProposedFilename(item.Tracks[0]) != "" || item.ProposedFilename(item.Tracks[1]) != "02 Second Song.flac") {
+				t.Fatalf("unexpected filenames: %+v", item.Tracks)
+			}
+			decisions, err := assessMD5(item)
+			if err != nil || len(decisions) != 1 || decisions[0].Remove == test.validUnchanged {
+				t.Fatalf("decisions: %+v, %v", decisions, err)
+			}
+			preview, err := e.previewChecksumChanges(item)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.validUnchanged {
+				if !strings.Contains(preview.Changes, "Keep show.md5.") || preview.Blocker == "" {
+					t.Fatalf("preview: %+v", preview)
+				}
+				return
+			}
+			if !strings.Contains(preview.Changes, "Remove show.md5. The manifest already contains a mismatched checksum.") || preview.Blocker != "" {
+				t.Fatalf("preview: %+v", preview)
+			}
+			const noteLine = "Removed show.md5 because it already contained a mismatched file checksum."
+			if err := e.SaveReview(item.ID, item); err != nil {
+				t.Fatal(err)
+			}
+			jobs, err := e.Apply(fixturePlan(t, e))
+			if err != nil || len(jobs) != 1 {
+				t.Fatalf("apply: %v, %v", jobs, err)
+			}
+			output := func(src string) string {
+				t.Helper()
+				dst, err := e.destination(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return dst
+			}
+			if test.rename {
+				requireAbsent(t, output(second))
+			}
+			requireAbsent(t, output(manifest))
+			checkNotesBytes(t, output(notes), append(bytes.Clone(prior), []byte(noteLine+"\n")...))
+			history, err := e.store.History()
+			if err != nil || len(history) == 0 || history[0].ID != jobs[0] || !strings.Contains(history[0].Summary, noteLine) {
+				t.Fatalf("history: %+v, %v", history, err)
+			}
+			firstBytes, err := os.ReadFile(output(first))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(output(first), append(bytes.Clone(firstBytes), 0), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Undo(jobs[0], true); err == nil || !strings.Contains(err.Error(), "file referenced by a checksum manifest changed") {
+				t.Fatalf("undo with externally modified unchanged FLAC: %v", err)
+			}
+			requireAbsent(t, output(manifest))
+			if err := os.WriteFile(output(first), firstBytes, 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Undo(jobs[0], true); err != nil {
+				t.Fatal(err)
+			}
+			checkNotesBytes(t, output(manifest), checksums)
+			if test.mode == Write {
+				checkNotesBytes(t, notes, prior)
+			}
+		})
 	}
 }
