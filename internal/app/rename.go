@@ -422,8 +422,6 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 		}
 		if e.Mode == Write {
 			b.Outputs = append(b.Outputs, renameOutput{Source: ev.Path, Prior: ev.Path, Target: ev.Path})
-		} else {
-			b.RestoreCopy = true
 		}
 	}
 	// Whole-file checksums describe the staged audio and companion outputs.
@@ -481,6 +479,20 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 	for _, t := range item.Tracks {
 		tracks[t.Path] = t
 	}
+	// Capture prior copy bytes while staging because the mixed MD5 output is
+	// computed last and can make the batch eligible for whole-copy Undo.
+	captureCopyState := e.Mode == Copy && (b.restoresCopyState() || len(fingerprints) > 0 || len(checksums) > 0)
+	var copyStateOnly []*renameOutput
+	stageManifest := func(o *renameOutput, replacement []byte, sourceHash string) error {
+		priorHash := o.Before
+		if o.Prior == "" {
+			priorHash = sourceHash
+		}
+		if e.Mode == Copy && hashBytes(replacement) != priorHash {
+			b.RestoreCopy = true
+		}
+		return stageRenameManifest(o, replacement, sourceHash)
+	}
 	err := b.stage(func(o *renameOutput) error {
 		t, audio := tracks[o.Source]
 		if !audio {
@@ -489,7 +501,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 				if !item.Reviewed && hashBytes(replacement) != o.Before {
 					return fmt.Errorf("updating FLAC fingerprints in %s requires approval; save and apply a review for the requested filenames", filepath.Base(o.Source))
 				}
-				return stageRenameManifest(o, replacement, sourceHash)
+				return stageManifest(o, replacement, sourceHash)
 			}
 			if manifest := checksums[o.Source]; manifest != nil {
 				replacement, err := manifest.replacement(b.Outputs)
@@ -499,12 +511,12 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 				if (!item.Reviewed || !item.CleanupMD5) && hashBytes(replacement) != o.Before {
 					return fmt.Errorf("updating the reviewed manifest %s requires approval; select Clean up MD5 manifests and save the review", filepath.Base(o.Source))
 				}
-				return stageRenameManifest(o, replacement, sourceHash)
+				return stageManifest(o, replacement, sourceHash)
 			}
 			if err := e.stageRenameCompanion(o, note, sourceHash); err != nil {
 				return err
 			}
-			if e.Mode == Copy && b.restoresCopyState() && o.Prior != "" && o.Before != o.After && !o.Companion {
+			if captureCopyState && o.Prior != "" && o.Before != o.After && !o.Companion {
 				data, mode, err := readCompanion(o.Prior)
 				if err != nil {
 					return err
@@ -513,6 +525,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 					return fmt.Errorf("companion changed before staging: %s", o.Prior)
 				}
 				o.Metadata, o.FileMode, o.Companion, o.SourceHash = data, mode, true, sourceHash
+				copyStateOnly = append(copyStateOnly, o)
 			}
 			return nil
 		}
@@ -559,8 +572,10 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 			copySource = o.Prior
 		}
 		if t.Skip {
-			if e.Mode != Copy || !b.restoresCopyState() || o.Prior == "" {
+			if !captureCopyState || o.Prior == "" {
 				o.Metadata = nil
+			} else {
+				copyStateOnly = append(copyStateOnly, o)
 			}
 			hash := in.FileHash
 			if o.Prior != "" {
@@ -580,6 +595,11 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 		b.removeStages()
 		return "", err
 	}
+	if !b.restoresCopyState() {
+		for _, o := range copyStateOnly {
+			o.Metadata, o.FileMode, o.Companion, o.SourceHash = nil, 0, false, ""
+		}
+	}
 	return e.startRename(&b)
 }
 
@@ -587,6 +607,9 @@ func stageRenameManifest(o *renameOutput, replacement []byte, sourceHash string)
 	path, want := o.Prior, o.Before
 	if path == "" {
 		path, want = o.Source, sourceHash
+		if hashBytes(replacement) == want {
+			return o.stageCopy(path, want)
+		}
 	}
 	original, mode, err := readCompanion(path)
 	if err != nil {
