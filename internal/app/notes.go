@@ -11,7 +11,7 @@ import (
 )
 
 const notesSignatureSetting = "show_notes_signature"
-const notesReportTargetReview = "the saved show-notes file is a technical report; choose another file or clear the requested show-notes changes"
+const notesReportTargetReview = "the saved show-notes file is a technical report. Choose another file or clear the requested show-notes changes"
 const notesSignature = "Tagged with Track Tagger"
 
 type NotesPreview struct {
