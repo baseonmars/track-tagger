@@ -46,6 +46,7 @@ type Item struct {
 	NotesTarget           string        `json:"notes_target,omitempty"`
 	NotesPreview          *NotesPreview `json:"notes_preview,omitempty"`
 	NotesSignatureEnabled bool          `json:"-"`
+	NoShowNotes           bool          `json:"no_show_notes,omitempty"`
 	notesChoices          []NotesPreview
 	hasSavedReview        bool
 	renameBlocked         error
@@ -186,6 +187,7 @@ func (e *Engine) scan(browse bool) (Plan, error) {
 func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	r.RenameFiles = !e.KeepFilenames && !r.PlaybackOnly
 	item := Item{Recording: r, IdentifierSafeNames: true}
+	staleReview := false
 	if e.store != nil {
 		var saved Item
 		ev, ok, err := e.store.review(r.ID, &saved)
@@ -195,8 +197,10 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		if ok {
 			if ev == evidence(r) && sameTrackFiles(saved.Tracks, r.Tracks) {
 				item = saved
+				item.NoShowNotes = false
 				item.hasSavedReview = true
 				item.Evidence = r.Evidence
+				item.Notes = r.Notes
 				item.TechnicalReports = r.TechnicalReports
 				item.Fingerprint = r.Fingerprint
 				item.FilenameDateEvidence = r.FilenameDateEvidence
@@ -204,6 +208,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 					item.ReviewReasons = r.ReviewReasons
 				}
 			} else {
+				staleReview = true
 				item.ReviewReasons = append(item.ReviewReasons, "saved review is stale: inputs changed")
 				item.Status = "needs-review"
 			}
@@ -353,6 +358,13 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			item.Status = "ready"
 		}
 	}
+	if !waiting && !settling && !r.PlaybackOnly && !item.Reviewed && !staleReview && len(notes) == 0 && !slices.Contains(r.ReviewReasons, catalog.SymlinkReviewReason) {
+		item.NoShowNotes = true
+		item.Status = "completed"
+		item.ReviewReasons = nil
+		item.RenameFiles = false
+		item.Artwork = ""
+	}
 	renaming := renameWouldChange(item)
 	if item.Status == "ready" && (renaming || (item.AutomaticChecksums && len(md5ManifestPaths(item)) > 0)) {
 		var removals []string
@@ -385,6 +397,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	if e.store != nil && item.Status != "waiting" {
 		var hold string
 		if e.store.db.QueryRow("SELECT id FROM holds WHERE id=?", item.ID).Scan(&hold) == nil {
+			item.NoShowNotes = false
 			item.Status = "needs-review"
 			item.Reviewed = false
 			item.ReviewReasons = append(item.ReviewReasons, "metadata was undone; review to resume tagging")
@@ -568,6 +581,7 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.ID, item.Path, item.RelativePath = r.ID, r.Path, r.RelativePath
 	item.Evidence, item.Fingerprint = r.Evidence, r.Fingerprint
 	item.Reviewed, item.Status = true, "ready"
+	item.NoShowNotes = false
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.FilenameDateEvidence = r.FilenameDateEvidence
 	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item))
@@ -670,6 +684,9 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 		}
 		if item.Path != base.Path {
 			return ids, errors.New("plan path changed")
+		}
+		if !item.Reviewed && len(showNotes(Item{Recording: base})) == 0 {
+			return ids, errors.New("recording has no show notes; approve a manual review to apply")
 		}
 		if err = validateReview(base, &item); err != nil {
 			return ids, err

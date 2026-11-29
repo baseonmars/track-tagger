@@ -17,13 +17,13 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 3
+const completedPreviewVersion = 4
 
 type completedPreviewState struct {
-	Evidence       string
-	ReviewEvidence string
-	Review         [32]byte
-	NotesEnabled   bool
+	CompletionEvidence string `json:"Evidence"`
+	ReviewEvidence     string
+	Review             [32]byte
+	NotesEnabled       bool
 }
 
 type completedPreview struct {
@@ -50,11 +50,13 @@ func (e *Engine) completedState(id string) (completedPreviewState, bool) {
 	}
 	var review []byte
 	err := e.store.db.QueryRow(`
-		SELECT c.evidence, COALESCE(r.evidence, ''), r.plan, COALESCE((SELECT value FROM settings WHERE name = ?), 0)
-		FROM completions c
-		LEFT JOIN reviews r ON r.id = ?
-		WHERE c.id = ? AND NOT EXISTS (SELECT 1 FROM holds WHERE id = ?)
-	`, notesSignatureSetting, id, e.completionKey(id), id).Scan(&state.Evidence, &state.ReviewEvidence, &review, &state.NotesEnabled)
+		SELECT COALESCE((SELECT evidence FROM completions WHERE id = ?), ''),
+		       COALESCE(r.evidence, ''), r.plan,
+		       COALESCE((SELECT value FROM settings WHERE name = ?), 0)
+		FROM (SELECT ? AS id) AS recording
+		LEFT JOIN reviews r ON r.id = recording.id
+		WHERE NOT EXISTS (SELECT 1 FROM holds WHERE id = recording.id)
+	`, e.completionKey(id), notesSignatureSetting, id).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled)
 	state.Review = sha256.Sum256(review)
 	return state, err == nil
 }
@@ -64,7 +66,14 @@ func (e *Engine) completedInputs(dir string) map[string]media.FileStamp {
 		return nil
 	}
 	paths, symlinks, err := catalog.RecordingFiles(dir)
-	if err != nil || symlinks || len(paths) == 0 {
+	if err != nil {
+		return nil
+	}
+	return completedInputStamps(paths, symlinks)
+}
+
+func completedInputStamps(paths []string, symlinks bool) map[string]media.FileStamp {
+	if symlinks || len(paths) == 0 {
 		return nil
 	}
 	stamps := make(map[string]media.FileStamp, len(paths))
@@ -78,16 +87,24 @@ func (e *Engine) completedInputs(dir string) map[string]media.FileStamp {
 	return stamps
 }
 
-func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewState, inputs map[string]media.FileStamp) (Item, webui.Recording, bool) {
-	var snapshot completedPreview
+// Callers hold mu when retrieving a snapshot from storage.
+func (e *Engine) loadCompletedPreview(id string) []byte {
 	var raw []byte
-	err := e.store.db.QueryRow("SELECT snapshot FROM completed_previews WHERE id = ?", e.completionKey(d.ID)).Scan(&raw)
-	if err != nil || json.Unmarshal(raw, &snapshot) != nil ||
-		snapshot.Version != completedPreviewVersion || snapshot.Source != e.Source || snapshot.Policy != e.DatePolicy() ||
+	_ = e.store.db.QueryRow("SELECT snapshot FROM completed_previews WHERE id = ?", e.completionKey(id)).Scan(&raw)
+	return raw
+}
+
+func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewState, raw []byte) (Item, webui.Recording, bool) {
+	var snapshot completedPreview
+	if len(raw) == 0 || json.Unmarshal(raw, &snapshot) != nil ||
+		!snapshot.currentVersion() || snapshot.Source != e.Source || snapshot.Policy != e.DatePolicy() ||
 		snapshot.KeepFilenames != e.KeepFilenames || snapshot.DisableAutomaticChecksums != e.DisableAutomaticChecksums ||
 		snapshot.Settle != e.Settle ||
 		snapshot.State != state || snapshot.Item.ID != d.ID || snapshot.Item.Path != d.Path ||
-		snapshot.Item.RelativePath != d.RelativePath || snapshot.Item.Status != "completed" || !maps.Equal(snapshot.Inputs, inputs) {
+		snapshot.Item.RelativePath != d.RelativePath || snapshot.Item.Status != "completed" {
+		return Item{}, webui.Recording{}, false
+	}
+	if inputs := e.completedInputs(d.Path); inputs == nil || !maps.Equal(snapshot.Inputs, inputs) {
 		return Item{}, webui.Recording{}, false
 	}
 	if e.Mode == Copy {
@@ -110,10 +127,19 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	return snapshot.Item, snapshot.Row, true
 }
 
+func (p completedPreview) currentVersion() bool {
+	// Version 3 predates pass-through completions. Previously reviewed
+	// recordings and recordings with show notes retain their completion.
+	return p.Version == completedPreviewVersion || (p.Version == 3 && (p.Item.Reviewed || len(showNotes(p.Item)) > 0))
+}
+
 // rememberCompleted runs only after parsing against stamp-validated input
 // evidence. Stamps bracket the parse so a concurrent edit cannot seed the cache.
 func (e *Engine) rememberCompleted(ctx context.Context, state completedPreviewState, inputs map[string]media.FileStamp, item Item, row webui.Recording) {
-	if ctx.Err() != nil || item.Status != "completed" || len(inputs) != len(item.Evidence) || evidence(item.Recording) != state.Evidence {
+	if ctx.Err() != nil || item.Status != "completed" || len(inputs) != len(item.Evidence) {
+		return
+	}
+	if !item.NoShowNotes && evidence(item.Recording) != state.CompletionEvidence {
 		return
 	}
 	for _, ev := range item.Evidence {
@@ -141,7 +167,7 @@ func (e *Engine) rememberCompleted(ctx context.Context, state completedPreviewSt
 
 func (e *Engine) completedOutputs(ctx context.Context, item Item) map[string]media.FileStamp {
 	stamps := make(map[string]media.FileStamp)
-	if e.Mode != Copy {
+	if e.Mode != Copy || item.NoShowNotes {
 		return stamps
 	}
 	renamed := make(map[string]catalog.Track)

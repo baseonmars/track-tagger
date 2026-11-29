@@ -252,11 +252,17 @@ func TestStopBrowsingCancelsAndWaitsForWorker(t *testing.T) {
 
 func TestLibraryValidationFailureIsolatedToOneRecording(t *testing.T) {
 	e, ds := libraryFixture(t, 2)
+	notes := filepath.Join(ds[1].Path, "notes.txt")
+	if err := os.WriteFile(notes, []byte("Synthetic show notes"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	e.library.validate = func(ctx context.Context, d catalog.Discovery) (catalog.Recording, error) {
 		if d.ID == ds[0].ID {
 			return catalog.Recording{}, fmt.Errorf("synthetic validation failure")
 		}
-		return libraryRecording(d, "second-ready"), nil
+		r := libraryRecording(d, "second-ready")
+		r.Notes = []string{notes}
+		return r, nil
 	}
 	w := WebBackend{E: e}
 	s := awaitLibraryStatus(t, w, func(s webui.Status) bool { return s.Phase == "ready" })

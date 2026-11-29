@@ -196,21 +196,27 @@ func Validate(source string, d Discovery, fingerprint func(string) (Evidence, er
 }
 
 func (policy DatePolicy) Validate(source string, d Discovery, fingerprint func(string) (Evidence, error)) (Recording, error) {
-	return policy.scanRecording(source, d.Path, fingerprint, false)
+	return policy.ValidateWithInventory(source, d, fingerprint, nil)
+}
+
+// ValidateWithInventory observes the file inventory before parsing any contents.
+// The observer may collect stamps for preview caching.
+func (policy DatePolicy) ValidateWithInventory(source string, d Discovery, fingerprint func(string) (Evidence, error), observe func([]string, bool)) (Recording, error) {
+	return policy.scanRecording(source, d.Path, fingerprint, false, observe)
 }
 
 // ValidateRenameInputs also fingerprints a recording while its audio files are
 // in journaled temporary paths and therefore absent from discovery.
 func (policy DatePolicy) ValidateRenameInputs(source, dir string, fingerprint func(string) (Evidence, error)) (Recording, error) {
-	return policy.scanRecording(source, dir, fingerprint, true)
+	return policy.scanRecording(source, dir, fingerprint, true, nil)
 }
 
 // ScanRecording freshly discovers and validates one recording, retaining paths
 // relative to the original collection. Independent nested recordings are skipped.
 func ScanRecording(source, dir string) (Recording, error) {
-	return AssumeUS.scanRecording(source, dir, Fingerprint, false)
+	return AssumeUS.scanRecording(source, dir, Fingerprint, false, nil)
 }
-func (policy DatePolicy) scanRecording(source, dir string, fingerprint func(string) (Evidence, error), allowEmpty bool) (Recording, error) {
+func (policy DatePolicy) scanRecording(source, dir string, fingerprint func(string) (Evidence, error), allowEmpty bool, observe func([]string, bool)) (Recording, error) {
 	root, err := filepath.Abs(source)
 	if err != nil {
 		return Recording{}, err
@@ -222,21 +228,13 @@ func (policy DatePolicy) scanRecording(source, dir string, fingerprint func(stri
 	if !within(root, dir) {
 		return Recording{}, fmt.Errorf("recording is outside source")
 	}
+	paths, symlinks, err := RecordingFiles(dir)
+	if err != nil {
+		return Recording{}, err
+	}
 	var files []string
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		if d.IsDir() {
-			if path != dir && !discDir.MatchString(d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasPrefix(d.Name(), ReservedFilePrefix) && IsAudio(path) {
+	for _, path := range paths {
+		if IsAudio(path) {
 			owner := filepath.Dir(path)
 			if owner != root && discDir.MatchString(filepath.Base(owner)) {
 				owner = filepath.Dir(owner)
@@ -245,15 +243,14 @@ func (policy DatePolicy) scanRecording(source, dir string, fingerprint func(stri
 				files = append(files, path)
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return Recording{}, err
 	}
 	if len(files) == 0 && !allowEmpty {
 		return Recording{}, fmt.Errorf("recording disappeared")
 	}
-	return policy.build(root, dir, files, fingerprint)
+	if observe != nil {
+		observe(paths, symlinks)
+	}
+	return policy.build(root, dir, files, paths, symlinks, fingerprint)
 }
 func reason(r *Recording, s string) {
 	for _, v := range r.ReviewReasons {
@@ -297,16 +294,14 @@ func RecordingFiles(dir string) ([]string, bool, error) {
 	return paths, symlinks, err
 }
 
-func (policy DatePolicy) build(root, dir string, files []string, fingerprint func(string) (Evidence, error)) (Recording, error) {
+const SymlinkReviewReason = "symbolic links require review"
+
+func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks bool, fingerprint func(string) (Evidence, error)) (Recording, error) {
 	rel, _ := filepath.Rel(root, dir)
 	id := sha256.Sum256([]byte(dir))
 	r := Recording{ID: hex.EncodeToString(id[:12]), Path: dir, RelativePath: rel, Status: "ready"}
-	paths, symlinks, err := RecordingFiles(dir)
-	if err != nil {
-		return r, err
-	}
 	if symlinks {
-		reason(&r, "symbolic links require review")
+		reason(&r, SymlinkReviewReason)
 	}
 	titles := map[string]string{}
 	listedTitles := 0

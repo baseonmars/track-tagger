@@ -12,7 +12,7 @@
     }
     return true;
   }
-  function actionState({ reviewed, writable, status, changed, approved, valid, submitting, validated = true }) {
+  function actionState({ reviewed, writable, status, changed, approved, valid, submitting, validated = true, noShowNotes = false }) {
     const saved = reviewed && !changed;
     const eligible = status === "ready" || status === "failed" ||
       (approved && changed && (status === "completed" || status === "needs-review")) ||
@@ -22,6 +22,7 @@
     let help = "Check the approval box to save your review.";
     if (submitting) help = "Submitting review; please wait.";
     else if (!validated) help = "Library validation is still running. Refresh this recording when it completes before saving or applying.";
+    else if (noShowNotes && !changed) help = "Enter and approve tags to apply changes manually.";
     else if (!valid) help = "Complete the required fields, a valid date or Date unknown, and unique positive disc/track numbers.";
     else if (!writable) help = "Preview mode: you can save an approved review. Restart in write or copy mode to apply it.";
     else if (status === "waiting") help = "Files are waiting to settle or become locally available. You can save a review; refresh before applying.";
@@ -393,7 +394,7 @@
     const draft = snapshot();
     const validated = form.dataset.validated !== "false";
     if (checksumResult) scheduleChecksumPreview(validated && formValid ? draft : null, refreshCompanions);
-    const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== baseline, approved: approve.checked, valid: formValid, submitting, validated });
+    const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== baseline, approved: approve.checked, valid: formValid, submitting, validated, noShowNotes: form.dataset.noShowNotes === "true" });
     if (state.apply && previewPending) {
       state.apply = false;
       state.help = "Checking companion files before applying…";

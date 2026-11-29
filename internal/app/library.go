@@ -283,34 +283,39 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 		var row webui.Recording
 		var inputs map[string]media.FileStamp
 		var state completedPreviewState
-		var cached bool
+		var canCache, cached bool
 		if ctx.Err() == nil {
 			e.mu.Lock()
-			if stored, ok := e.completedState(d.ID); ok {
-				state = stored
-				inputs = e.completedInputs(d.Path)
-				if inputs != nil {
-					item, row, cached = e.cachedCompleted(d, state, inputs)
-					if !cached {
-						item = items[i]
-					}
-				}
+			state, canCache = e.completedState(d.ID)
+			var raw []byte
+			if canCache {
+				raw = e.loadCompletedPreview(d.ID)
 			}
 			e.mu.Unlock()
+			if hit, cachedRow, ok := e.cachedCompleted(d, state, raw); ok {
+				item, row, cached = hit, cachedRow, true
+			}
 		}
 		var r catalog.Recording
 		if !cached && ctx.Err() == nil {
 			if hook != nil {
 				r, err = hook(ctx, d)
 			} else if err = safePath(e.Source, d.Path); err == nil {
-				r, err = e.DatePolicy().Validate(e.Source, d, func(path string) (catalog.Evidence, error) {
+				fingerprint := func(path string) (catalog.Evidence, error) {
 					e.previewMu.Lock()
 					defer e.previewMu.Unlock()
 					if stamp, ok := inputs[path]; ok {
 						return e.browseCache.FingerprintStampedContext(ctx, path, stamp)
 					}
 					return e.browseCache.FingerprintContext(ctx, path)
-				})
+				}
+				var observe func([]string, bool)
+				if canCache {
+					observe = func(paths []string, symlinks bool) {
+						inputs = completedInputStamps(paths, symlinks)
+					}
+				}
+				r, err = e.DatePolicy().ValidateWithInventory(e.Source, d, fingerprint, observe)
 			}
 		}
 		failedJob := false

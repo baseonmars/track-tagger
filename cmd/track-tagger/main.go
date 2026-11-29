@@ -259,7 +259,12 @@ func run(args []string) error {
 func printPlan(p app.Plan) {
 	fmt.Println("Whole-file checksums change when metadata changes; audio payload fingerprints are preserved.")
 	for _, r := range p.Recordings {
-		fmt.Printf("\n[%s] %s\n  %s — %s\n", r.Status, r.Path, r.Artist, r.Album)
+		fmt.Printf("\n[%s] %s\n", r.Status, r.Path)
+		if r.NoShowNotes {
+			fmt.Println("  No show notes found. Recording left untouched.")
+			continue
+		}
+		fmt.Printf("  %s — %s\n", r.Artist, r.Album)
 		for _, t := range r.Tracks {
 			fmt.Printf("  disc %d track %d: %s → %s", t.Disc, t.Number, filepath.Base(t.Path), t.Title)
 			if target := r.ProposedFilename(t); target != "" {
