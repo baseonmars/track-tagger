@@ -12,11 +12,15 @@ import (
 
 var concertDate = regexp.MustCompile(`^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?$`)
 var unknownDayDate = regexp.MustCompile(`(?i)\b(\d{1,2})[/-]xx[/-](\d{4})\b`)
+var abbreviatedMonthPeriod = regexp.MustCompile(`(?i)\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.`)
+var tapeDateLabel = regexp.MustCompile(`(?i)(?:^|[.!?]\s+)\s*(the (?:first|second|third|fourth) (?:tape|cassette)(?:\s*\(?tracks?\s+\d+(?:\s*[-–]\s*\d+)?\)?)?(?:,\s*however,)?\s+(?:is|was)\s+(?:clearly\s+)?(?:marked|labeled|labelled)\s+)(\d{1,2}/\d{1,2}/(?:\d{4}|\d{2}))\b`)
 var basenameISODate = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
 
 type noteDateCandidate struct {
-	text    string
-	options []string
+	text      string
+	options   []string
+	tapeLabel bool
+	shortYear bool
 }
 
 // Keep alternatives until every notes file has been read. Filename evidence
@@ -51,7 +55,8 @@ func (c *noteDateCandidates) collect(line string) {
 		add(m[0], fmt.Sprintf("%04d-%02d", y, month))
 	}
 	for _, text := range namedDate.FindAllString(line, -1) {
-		v := ordinalDay.ReplaceAllString(text, "${1}${2}")
+		v := abbreviatedMonthPeriod.ReplaceAllString(text, "$1")
+		v = ordinalDay.ReplaceAllString(v, "${1}${2}")
 		date := ""
 		for _, layout := range []string{"2 January 2006", "2 Jan 2006", "January 2, 2006", "Jan 2, 2006", "January 2 2006", "Jan 2 2006"} {
 			if t, err := time.Parse(layout, v); err == nil {
@@ -61,6 +66,41 @@ func (c *noteDateCandidates) collect(line string) {
 		}
 		add(text, date)
 	}
+}
+
+// Tape labels can contradict a concert header, but do not establish when
+// the show took place. A two-digit year compares only to the header's suffix.
+func (c *noteDateCandidates) collectTapeLabels(line string) {
+	for _, m := range tapeDateLabel.FindAllStringSubmatch(line, -1) {
+		value := m[2]
+		candidate := noteDateCandidate{text: m[1] + value, tapeLabel: true}
+		layouts := []string{"1/2/2006", "2/1/2006"}
+		if len(value[strings.LastIndexByte(value, '/')+1:]) == 2 {
+			candidate.shortYear = true
+			layouts = []string{"1/2/06", "2/1/06"}
+		}
+		for _, layout := range layouts {
+			if date, err := time.Parse(layout, value); err == nil {
+				candidate.options = append(candidate.options, date.Format("2006-01-02"))
+			}
+		}
+		if len(candidate.options) > 0 {
+			*c = append(*c, candidate)
+		}
+	}
+}
+
+func (candidate noteDateCandidate) matchesTapeDate(date string) bool {
+	for _, option := range candidate.options {
+		if candidate.shortYear {
+			if strings.HasPrefix(option[2:], date[2:]) {
+				return true
+			}
+		} else if strings.HasPrefix(option, date) {
+			return true
+		}
+	}
+	return false
 }
 
 // DatePolicy controls numeric concert dates left ambiguous by the recording evidence.
@@ -74,6 +114,9 @@ const (
 func (policy DatePolicy) resolve(c noteDateCandidates, r *Recording, dates, filenames map[string]bool) bool {
 	resolved := true
 	for _, candidate := range c {
+		if candidate.tapeLabel {
+			continue
+		}
 		switch len(candidate.options) {
 		case 0:
 			reason(r, "invalid concert date: "+candidate.text)
@@ -103,6 +146,15 @@ func (policy DatePolicy) resolve(c noteDateCandidates, r *Recording, dates, file
 			}
 			if len(filenames) > 0 {
 				reason(r, "conflicting filename evidence for concert date")
+			}
+		}
+	}
+	for _, candidate := range c {
+		if candidate.tapeLabel && len(dates) == 1 {
+			for date := range dates {
+				if !candidate.matchesTapeDate(date) {
+					reason(r, "conflicting concert dates in tape labels: "+candidate.text)
+				}
 			}
 		}
 	}

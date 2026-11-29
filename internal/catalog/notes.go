@@ -29,9 +29,10 @@ type noteLine struct {
 	kind         noteKind
 	disc, number int
 	title        string
+	isSet        bool
 }
 
-var notesSection = regexp.MustCompile(`(?i)^-*(?:disc|disk|cd|set)\s*(\d+|one|two|three|four|five|six|seven|eight|nine|ten|I|II|III|IV|V|VI|VII|VIII|IX|X)\s*(?:[:.-]|\(\d+:\d{2}\)|-\s*\d+:\d{2})?\s*-*$`)
+var notesSection = regexp.MustCompile(`(?i)^-*(disc|disk|cd|set)\s*(\d+|one|two|three|four|five|six|seven|eight|nine|ten|I|II|III|IV|V|VI|VII|VIII|IX|X)\s*(?:[:.-]|\(\d+:\d{2}\)|-\s*\d+:\d{2})?\s*-*$`)
 var notesSectionStart = regexp.MustCompile(`(?i)^-*(?:disc|disk|cd|set)\b`)
 var notesChecksum = regexp.MustCompile(`(?i)^(?:.+\.[a-z0-9]{1,8}:\s*(?:[a-f0-9]{32}|[a-f0-9]{40}|[a-f0-9]{64})|(?:[a-f0-9]{32}|[a-f0-9]{40}|[a-f0-9]{64})\s+\*?.+\.[a-z0-9]{1,8}|.+\.[a-z0-9]{1,8}\s+[a-f0-9]{8})$`)
 
@@ -56,7 +57,9 @@ func classifyNoteLine(raw string, number int) noteLine {
 		line.kind = noteBlank
 	case notesSection.MatchString(line.text):
 		line.kind = noteSection
-		token := notesSection.FindStringSubmatch(line.text)[1]
+		match := notesSection.FindStringSubmatch(line.text)
+		line.isSet = strings.EqualFold(match[1], "set")
+		token := match[2]
 		line.disc, _ = strconv.Atoi(token)
 		if line.disc == 0 {
 			line.disc = noteDiscToken(token)
@@ -144,12 +147,12 @@ func noteSegue(s string) bool {
 
 func parseNotes(r *Recording, s string, titles map[string]string, dates, artists map[string]bool) int {
 	var candidates noteDateCandidates
-	count := parseNotesCandidates(r, s, titles, &candidates, artists)
+	count := parseNotesCandidates(r, s, titles, &candidates, artists, nil)
 	AssumeUS.resolve(candidates, r, dates, nil)
 	return count
 }
 
-func parseNotesCandidates(r *Recording, s string, titles map[string]string, dates *noteDateCandidates, artists map[string]bool) int {
+func parseNotesCandidates(r *Recording, s string, titles map[string]string, dates *noteDateCandidates, artists map[string]bool, numbering *[]noteLine) int {
 	// Preserve line boundaries and indentation; header inference looks at
 	// the first five nonempty lines of this same classified representation.
 	lines := make([]noteLine, 0, strings.Count(s, "\n")+1)
@@ -161,8 +164,14 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 	disc, count := 1, 0
 	header, blocked := true, false
 	continuationReview, sectionReview := false, false
+	generalNotes := false
 	var pending *noteLine
 	var parts []string
+	recordNumbering := func(line noteLine) {
+		if numbering != nil {
+			*numbering = append(*numbering, line)
+		}
+	}
 	flush := func() {
 		if pending != nil {
 			count++
@@ -174,6 +183,12 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 	for i := range lines {
 		line := &lines[i]
 		lower := strings.ToLower(line.text)
+		if lower == "notes" || lower == "notes:" {
+			generalNotes = true
+		}
+		if !header && (generalNotes || !blocked) && line.kind == noteText {
+			dates.collectTapeLabels(line.text)
+		}
 		// Date-only lines can resemble whitespace-numbered tracks. After the
 		// opening header, require another track block so trailing production
 		// dates cannot become concert metadata. Numbered song titles never qualify.
@@ -190,6 +205,7 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 			continue
 		case noteSection:
 			flush()
+			recordNumbering(*line)
 			disc = line.disc
 			header = false
 			blocked = false
@@ -200,6 +216,7 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 			blocked = false
 			continue
 		case noteTechnicalSection:
+			generalNotes = false
 			flush()
 			blocked = true
 			continue
@@ -211,6 +228,7 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 			continue
 		case noteAmbiguousSection:
 			flush()
+			recordNumbering(*line)
 			if !sectionReview {
 				reason(r, fmt.Sprintf("ambiguous notes section at line %d: %s", line.line, line.text))
 				sectionReview = true
@@ -228,6 +246,7 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 		}
 		if line.kind == noteEntry || line.kind == noteExplicitEntry {
 			flush()
+			recordNumbering(*line)
 			copy := *line
 			copy.disc = disc
 			pending = &copy

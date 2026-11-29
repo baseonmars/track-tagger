@@ -76,6 +76,7 @@ var weekdayPrefix = regexp.MustCompile(`(?i)^(?:Monday|Tuesday|Wednesday|Thursda
 var weekdaySuffix = regexp.MustCompile(`(?i)^(?:,?\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)|\s*\((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\))$`)
 var otherPerformer = regexp.MustCompile(`(?i)\b(?:opening|support)\s+set\b`)
 var leadingT = regexp.MustCompile(`^(\d+)[ ._-]`)
+var canonicalSingleDiscFile = regexp.MustCompile(`^d1t(?:0[1-9]|[1-9]\d{1,2}) \S`)
 var suffixedT = regexp.MustCompile(`^[a-zA-Z]+[-_](\d{2,3})$`)
 var noteT = regexp.MustCompile(`^\s*(\d{1,3})\s*[.):_-]\s*(.+)$`)
 var noteSpaceT = regexp.MustCompile(`^\s*(\d{1,3})[ \t]+(\S.*)$`)
@@ -83,7 +84,7 @@ var reportDuration = regexp.MustCompile(`^\d+:\d{2}(?:[.:]\d+)?\s`)
 var noteDT = regexp.MustCompile(`(?i)^\s*(?:d|s)(\d+)t(\d+)\s*[ .):_-]*\s*(.+)$`)
 var isoDate = regexp.MustCompile(`\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b`)
 var numericDate = regexp.MustCompile(`\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b`)
-var namedDate = regexp.MustCompile(`(?i)\b(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{4}|(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})\b`)
+var namedDate = regexp.MustCompile(`(?i)\b(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+\d{4}|(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})\b`)
 var ordinalDay = regexp.MustCompile(`(?i)(\d{1,2})(?:st|nd|rd|th)([,\s])`)
 var labelledTransfer = regexp.MustCompile(`^(?:original|first|second|third|final)\s+transfer\s*(?::|$)`)
 
@@ -293,6 +294,7 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 	}
 	titles := map[string]string{}
 	listedTitles := 0
+	var noteNumbering []noteLine
 	dates := map[string]bool{}
 	var candidates noteDateCandidates
 	artists := map[string]bool{}
@@ -330,7 +332,7 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 			if artist := firstLineArtist(s); artist != "" {
 				fallbackArtists[artist] = true
 			}
-			listedTitles += parseNotesCandidates(&r, s, titles, &candidates, artists)
+			listedTitles += parseNotesCandidates(&r, s, titles, &candidates, artists, &noteNumbering)
 		case ".jpg", ".jpeg", ".png":
 			r.ArtworkCandidates = append(r.ArtworkCandidates, p)
 		case ".part", ".partial", ".tmp", ".download", ".icloud":
@@ -367,7 +369,7 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 	// numeric date which has two valid calendar interpretations.
 	if filenameEvidence[r.Date] && !filenameDates(dir, r.Notes, nil)[r.Date] {
 		for _, candidate := range candidates {
-			if len(candidate.options) > 1 && slices.Contains(candidate.options, r.Date) {
+			if !candidate.tapeLabel && len(candidate.options) > 1 && slices.Contains(candidate.options, r.Date) {
 				r.FilenameDateEvidence = r.Date
 				break
 			}
@@ -392,6 +394,9 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 	}
 	if len(r.Notes) == 0 {
 		reason(&r, "no local concert notes")
+	}
+	if len(r.Notes) == 1 {
+		titles = reconcileContinuousSets(dir, files, noteNumbering, titles)
 	}
 	seen := map[string]bool{}
 	for _, p := range files {
@@ -461,6 +466,55 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 func MatchesFileNumber(path string, disc, track int) bool {
 	d, n := fileNumber(path)
 	return d == disc && n == track
+}
+
+// A numbered Set can mark a performance break rather than a physical disc.
+// Use one disc only when chronologically numbered sets share a complete,
+// continuous sequence and the flat files independently have those same IDs.
+func reconcileContinuousSets(dir string, files []string, numbering []noteLine, titles map[string]string) map[string]string {
+	set, previousNumber := 0, 0
+	emptySet := false
+	flatTitles := make(map[string]string, len(titles))
+	for _, line := range numbering {
+		switch line.kind {
+		case noteSection:
+			if !line.isSet || line.disc != set+1 || emptySet {
+				return titles
+			}
+			set = line.disc
+			emptySet = true
+		case noteEntry:
+			if set == 0 || line.number != previousNumber+1 {
+				return titles
+			}
+			previousNumber = line.number
+			emptySet = false
+			flatTitles[fmt.Sprintf("1:%d", line.number)] = titles[fmt.Sprintf("%d:%d", set, line.number)]
+		default:
+			return titles
+		}
+	}
+	if set < 2 || emptySet || len(flatTitles) != len(files) || len(flatTitles) != len(titles) ||
+		discDir.MatchString(filepath.Base(dir)) {
+		return titles
+	}
+	seen := make(map[int]bool, len(files))
+	for _, path := range files {
+		base := filepath.Base(path)
+		plain := leadingT.MatchString(base) && !fileDT.MatchString(base) && !fileNumericDT.MatchString(base) &&
+			!fileT.MatchString(base) && !datedFileIdentifier.MatchString(base)
+		// The leading d1t identifier is also used for identifier-safe
+		// renames when the title itself contains identifier-like text.
+		if filepath.Dir(path) != dir || (!plain && !canonicalSingleDiscFile.MatchString(base)) {
+			return titles
+		}
+		disc, number := fileNumber(path)
+		if disc != 1 || number < 1 || number > previousNumber || seen[number] {
+			return titles
+		}
+		seen[number] = true
+	}
+	return flatTitles
 }
 
 // FilenameDirectoryDisc returns the disc inferred from the file's parent.

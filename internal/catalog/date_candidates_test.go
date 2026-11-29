@@ -314,3 +314,30 @@ func TestUSDateDefaultAndReviewOptOut(t *testing.T) {
 		})
 	}
 }
+
+func TestTapeLabelDateConflictRetainsHeaderProposal(t *testing.T) {
+	notes := "Example Band\nExample Hall\nExample City, Ala.\nJan. 28, 1994\n\n01. Song\n"
+	for _, tc := range []struct {
+		name, tail string
+		conflict   bool
+	}{
+		{"different tape date", "Transfer notes:\nTransfer chain\n\nNotes\nThe first tape Tracks 1-16) is clearly marked 1/28/94. The second tape, however, is marked 1/29/94 #2. The live CD was recorded elsewhere on Jan. 29, 1994.\n", true},
+		{"matching tape date", "The first tape is marked 1/28/94.\nThe second tape was labeled 28/1/1994.\n", false},
+		{"unrelated dates", "The live CD was recorded elsewhere on Jan. 29, 1994. Transferred in 2026.\n", false},
+		{"technical context", "Transfer notes:\nThe first tape is marked 1/29/94.\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := dateFixture(t, "show1994-01-28", map[string]string{"notes.txt": notes + tc.tail}, "band1994-01-28t01.flac")
+			if r.Date != "1994-01-28" || hasReason(r, "conflicting concert dates in tape labels") != tc.conflict {
+				t.Fatalf("date=%q, reasons=%v", r.Date, r.ReviewReasons)
+			}
+			if tc.conflict && (r.Status != "needs-review" || !hasReason(r, "The second tape, however, is marked 1/29/94")) {
+				t.Fatalf("tape date evidence missing from review: %s, %v", r.Status, r.ReviewReasons)
+			}
+		})
+	}
+	r := dateFixture(t, "show", map[string]string{"notes.txt": "01. Song\nThe first tape is marked 1/28/94.\n"}, "t01.flac")
+	if r.Date != "" {
+		t.Fatalf("tape label supplied a concert date: %q", r.Date)
+	}
+}
