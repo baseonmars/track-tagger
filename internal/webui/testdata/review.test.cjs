@@ -36,7 +36,7 @@ test('filename preview preserves track identifiers when a folder or title could 
  assert.equal(proposedFilename('1', 'Song T03 reprise'), '01 Song T03 reprise.flac');
 });
 
-function setup(options={}, fetch, checksumPreview=false) {
+function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
  const node = tag => ({tag, disabled:true, textContent:'', events:{}, children:[],
    addEventListener(name,fn){
     const earlier=this.events[name];
@@ -51,6 +51,15 @@ function setup(options={}, fetch, checksumPreview=false) {
  fields.namedItem = name => fields.find(f=>f.name===name);
  const form = Object.assign(node(),{elements:fields,dataset:{reviewed:'true',writable:'true',status:'ready',...options},checkValidity:()=>true});
  const nodes = {'review-form':form,'save-review':node(),'apply-review':node(),'review-help':node()};
+ if (initialArtwork) {
+  const {option, image} = initialArtwork;
+  fields.push({...input('artwork',option.value),selectedOptions:[option]});
+  const preview = nodes['artwork-preview'] = node();
+  nodes['artwork-preview-status'] = node();
+  if (image) preview.append(Object.assign(node('img'), image));
+  preview.querySelector = () => preview.children[0];
+  preview.replaceChildren = (...children) => { preview.children = children; };
+ }
  if (checksumPreview) {
   for (const id of ['refresh-checksum-preview','checksum-preview']) nodes[id]=node();
   fields.push(
@@ -144,6 +153,44 @@ test('DOM invalid dates, blank titles, and approval block forged submits',()=>{
   assert.equal(nodes['save-review'].disabled,true,name); field.value=old;
  }
  form.events.input(); assert.equal(nodes['save-review'].disabled,false);
+});
+test('artwork preview follows the selection and ignores late image events', () => {
+ const first = {value:'a.jpg',textContent:'a.jpg',dataset:{previewUrl:'/artwork?candidate=a'}};
+ const next = {value:'b.png',textContent:'b.png',dataset:{previewUrl:'/artwork?candidate=b'}};
+ const none = {value:'',textContent:'Keep existing artwork',dataset:{}};
+ const {form,fields,nodes} = setup({}, undefined, false, {option:first,image:{
+  getAttribute:() => first.dataset.previewUrl, complete:true,naturalWidth:400,
+ }});
+ const artwork=fields.namedItem('artwork');
+ const preview=nodes['artwork-preview'], status=nodes['artwork-preview-status'];
+ const original=preview.children[0];
+ assert.equal(original.hidden,false);
+ assert.equal(original.alt,'Artwork preview for a.jpg');
+ assert.equal(status.textContent,'');
+ function select(option) {
+  artwork.value=option.value;
+  artwork.selectedOptions=[option];
+  form.events.input({target:artwork});
+  form.events.change({target:artwork});
+ }
+ select(next);
+ const second=preview.children[0];
+ assert.notEqual(second,original);
+ assert.equal(second.src,next.dataset.previewUrl);
+ assert.equal(second.hidden,true);
+ original.events.error();
+ assert.match(status.textContent,/Loading/);
+ second.events.load();
+ assert.equal(second.hidden,false);
+ select(none);
+ second.events.error();
+ assert.deepEqual(preview.children,[]);
+ assert.equal(status.textContent,'');
+ select(first);
+ const failed=preview.children[0];
+ failed.events.error();
+ assert.equal(failed.hidden,true);
+ assert.match(status.textContent,/Could not load/);
 });
 test('companion preview checks the draft automatically and replaces stale results', async () => {
  const blocker = 'This manifest blocks renaming';

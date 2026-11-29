@@ -240,6 +240,46 @@
   const apply = document.getElementById("apply-review");
   const help = document.getElementById("review-help");
   const approve = form.elements.namedItem("approve");
+  const artwork = form.elements.namedItem("artwork");
+  const artworkPreview = document.getElementById("artwork-preview");
+  const artworkStatus = document.getElementById("artwork-preview-status");
+  let previewImage = artworkPreview?.querySelector("img");
+  let previewedArtwork;
+  function updateArtworkPreview() {
+    if (!artworkPreview) return;
+    const option = artwork.selectedOptions[0];
+    const selection = option?.value || "";
+    if (selection === previewedArtwork) return;
+    previewedArtwork = selection;
+    const url = option?.dataset.previewUrl;
+    if (!url) {
+      previewImage = null;
+      artworkPreview.replaceChildren();
+      artworkStatus.textContent = selection ? "Artwork preview unavailable." : "";
+      return;
+    }
+    const initial = previewImage?.getAttribute("src") === url;
+    const image = initial ? previewImage : document.createElement("img");
+    previewImage = image;
+    image.alt = "Artwork preview for " + option.textContent;
+    function loaded(success) {
+      if (image !== previewImage) return;
+      image.hidden = !success;
+      artworkStatus.textContent = success ? "" : "Could not load this artwork preview.";
+    }
+    image.addEventListener("load", () => loaded(true));
+    image.addEventListener("error", () => loaded(false));
+    if (initial && image.complete) {
+      loaded(image.naturalWidth > 0);
+    } else {
+      image.hidden = true;
+      artworkStatus.textContent = "Loading artwork preview…";
+      if (!initial) {
+        artworkPreview.replaceChildren(image);
+        image.src = url;
+      }
+    }
+  }
   const notesSignature = form.elements.namedItem("notes_signature");
   const notesTarget = form.elements.namedItem("notes_target");
   function updateNotesPreview() {
@@ -330,6 +370,7 @@
     return keys.size > 0 && form.checkValidity();
   }
   function update(refreshCompanions = false) {
+    updateArtworkPreview();
     updateNotesPreview();
     skips.forEach((el, i) => {
       for (const field of [titles[i], discs[i], numbers[i]]) {
