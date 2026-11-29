@@ -22,6 +22,20 @@ func (s *Store) copyTarget(completion, source, ordinary string) (string, error) 
 	return target, err
 }
 
+// rewrittenManifest checks whether an owned output contains a derived manifest.
+func (s *Store) rewrittenManifest(target string) (bool, error) {
+	hash, err := s.known(target)
+	if err != nil || hash == "" {
+		return false, err
+	}
+	var rewritten bool
+	err = s.db.QueryRow(`SELECT coalesce((SELECT source_hash<>? AND after_hash=? AND file_id IS NOT NULL
+		FROM files LEFT JOIN companion_details ON file_id=id
+		WHERE target=? AND status IN ('committed','undo') ORDER BY id DESC LIMIT 1),0)`,
+		hash, hash, target).Scan(&rewritten)
+	return rewritten, err
+}
+
 func (s *Store) startRename(b *renameBatch) error {
 	data, err := json.Marshal(b)
 	if err != nil {
@@ -89,6 +103,20 @@ func (s *Store) renamePending(source, recording string) (bool, error) {
 	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
 		WHERE source=? AND recording=?)`, source, recording).Scan(&pending)
 	return pending, err
+}
+
+func (s *Store) manifestUndoInputs(job string) (map[string]string, error) {
+	var data []byte
+	err := s.db.QueryRow("SELECT inputs FROM manifest_undo_inputs WHERE job=?", job).Scan(&data)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var inputs map[string]string
+	err = json.Unmarshal(data, &inputs)
+	return inputs, err
 }
 
 func (s *Store) renameLocation(job string) (string, string, error) {
@@ -174,6 +202,15 @@ func (s *Store) finishRename(b *renameBatch, fresh catalog.Recording) error {
 }
 
 func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Recording) error {
+	if len(b.ManifestUndoInputs) > 0 {
+		data, err := json.Marshal(b.ManifestUndoInputs)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO manifest_undo_inputs VALUES(?,?)", b.Job, data); err != nil {
+			return err
+		}
+	}
 	item := b.Item
 	completion := string(b.Mode) + "|" + b.Destination + "|" + item.ID
 	actualPaths := make(map[string]string)

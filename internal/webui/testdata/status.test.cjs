@@ -80,15 +80,15 @@ test('progress poll leaves a detail form alone and slows after validation', asyn
   assert.equal(form.unchanged, 'user edits');
 });
 
-test('ready recording prompts refresh before the rest of the library finishes', async () => {
+test('validated recording can still need review', async () => {
   const timers=[];
   const progress={textContent:'',hidden:false};
   const main={dataset:{phase:'validating',validated:'false',generation:'0',recordingId:'one',recordingReady:'false'}};
   const document={querySelector:()=>main,getElementById:id=>({'scan-progress':progress})[id]||null};
-  const fetch=async()=>({ok:true,json:async()=>({phase:'validating',validated:false,generation:1,scanned:1,total:4,recordings:[{id:'one',ready:true}]})});
+  const fetch=async()=>({ok:true,json:async()=>({phase:'validating',validated:false,generation:1,scanned:1,total:4,recordings:[{id:'one',ready:true,statusCode:'needs-review'}]})});
   runInNewContext(code,{document,window:{setTimeout:(fn,delay)=>timers.push({fn,delay})},fetch});
   await timers.shift().fn();
-  assert.match(progress.textContent,/This recording is ready/);
+  assert.match(progress.textContent,/Recording details are available/);
   assert.equal(progress.hidden,false);
   assert.equal(timers[0].delay,1000);
 });

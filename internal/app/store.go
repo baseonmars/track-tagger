@@ -48,6 +48,7 @@ func OpenStore(path string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS companion_details(file_id INTEGER PRIMARY KEY,mode INTEGER NOT NULL,source_hash TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,evidence TEXT NOT NULL,plan BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS rename_batches(id TEXT PRIMARY KEY,job TEXT NOT NULL,source TEXT NOT NULL,destination TEXT NOT NULL,mode TEXT NOT NULL,plan BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS manifest_undo_inputs(job TEXT PRIMARY KEY,inputs BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS rename_history(job TEXT PRIMARY KEY,source TEXT NOT NULL,path TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS rename_copy_history(job TEXT PRIMARY KEY,source TEXT NOT NULL,destination TEXT NOT NULL,priors BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS copy_targets(completion TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(completion,source));`)
