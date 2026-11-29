@@ -11,6 +11,7 @@ import (
 )
 
 const notesSignatureSetting = "show_notes_signature"
+const notesReportTargetReview = "the saved show-notes file is a technical report; choose another file or clear the requested show-notes changes"
 const notesSignature = "Tagged with Track Tagger"
 
 type NotesPreview struct {
@@ -57,9 +58,23 @@ func notesTarget(item Item) string {
 	return ""
 }
 
+func (item Item) notesReportTargetNeedsReview() bool {
+	return (item.AddNotesSignature || item.CleanupMD5) && slices.Contains(item.TechnicalReports, item.NotesTarget)
+}
+
+func (item *Item) clearUnusedReportTarget() {
+	if !item.AddNotesSignature && !item.CleanupMD5 && slices.Contains(item.TechnicalReports, item.NotesTarget) {
+		item.NotesTarget = ""
+	}
+}
+
 func validateNotesTarget(item *Item, discovered catalog.Recording) error {
 	item.Notes = discovered.Notes
 	item.TechnicalReports = discovered.TechnicalReports
+	item.clearUnusedReportTarget()
+	if item.notesReportTargetNeedsReview() {
+		return errors.New(notesReportTargetReview)
+	}
 	if item.NotesTarget != "" && !slices.Contains(showNotes(*item), item.NotesTarget) {
 		return errors.New("select a discovered show-notes file")
 	}

@@ -162,6 +162,8 @@ func issueSummary(r Recording) []string {
 			label = "Add local concert notes or enter the details below."
 		case reason == "choose which show-notes file to sign":
 			label = "Choose which show-notes file to sign, or clear the signature checkbox."
+		case strings.HasPrefix(reason, "the saved show-notes file is a technical report;"):
+			label = "The saved show-notes file is a technical report. Choose another file or clear the requested show-notes changes."
 		case strings.Contains(reason, "stale"):
 			label = "Files have changed; check your saved review again."
 		default:

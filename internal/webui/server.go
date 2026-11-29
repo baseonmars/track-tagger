@@ -31,29 +31,30 @@ type Config struct {
 }
 
 type Recording struct {
-	HasMD5, HasChecksums  bool
-	CleanupMD5            bool
-	AutomaticChecksums    bool
-	Reviewed              bool
-	PlaybackOnly          bool
-	DateUnknown           bool
-	RenameFiles           bool
-	IdentifierSafeNames   bool
-	LastModified          int64 // Unix nanoseconds from cached file evidence; zero when unavailable.
-	ID, Path, Status      string
-	RelativePath          string
-	Fingerprint           string
-	Metadata              map[string]string
-	Tracks                []Track
-	Artwork               []string
-	SelectedArtwork       string
-	Reasons, Evidence     []string
-	Notes                 []Note
-	NotesSignatureEnabled bool
-	AddNotesSignature     bool
-	NotesTarget           string
-	NotesPreview          NotesPreview
-	NotesChoices          []NotesPreview
+	HasMD5, HasChecksums   bool
+	CleanupMD5             bool
+	AutomaticChecksums     bool
+	Reviewed               bool
+	PlaybackOnly           bool
+	DateUnknown            bool
+	RenameFiles            bool
+	IdentifierSafeNames    bool
+	LastModified           int64 // Unix nanoseconds from cached file evidence; zero when unavailable.
+	ID, Path, Status       string
+	RelativePath           string
+	Fingerprint            string
+	Metadata               map[string]string
+	Tracks                 []Track
+	Artwork                []string
+	SelectedArtwork        string
+	Reasons, Evidence      []string
+	Notes                  []Note
+	NotesSignatureEnabled  bool
+	AddNotesSignature      bool
+	NotesTarget            string
+	NotesTargetNeedsReview bool
+	NotesPreview           NotesPreview
+	NotesChoices           []NotesPreview
 }
 type Note struct{ Path, Text string }
 type ChecksumPreview struct {

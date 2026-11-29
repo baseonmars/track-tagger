@@ -38,7 +38,7 @@
 {{if or $r.NotesSignatureEnabled $r.HasMD5}}<fieldset class="notes-edit">
 <legend>Show notes</legend>
 {{if $r.NotesSignatureEnabled}}<label class="date-unknown"><input type="checkbox" name="notes_signature" value="yes" {{if $r.AddNotesSignature}}checked{{end}}> Add ‘Tagged with Track Tagger’ to show notes</label>{{end}}
-{{if $r.NotesChoices}}<label for="notes-target">Show-notes file<select id="notes-target" name="notes_target">{{if gt (len $r.NotesChoices) 1}}<option value="">Choose a file</option>{{end}}{{range $r.NotesChoices}}<option value="{{.Source}}" data-target="{{.Target}}" data-addition="{{.Addition}}" data-reason="{{.Reason}}" {{if eq .Source $r.NotesTarget}}selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
+{{if $r.NotesChoices}}<label for="notes-target">Show-notes file<select id="notes-target" name="notes_target">{{if or $r.NotesTargetNeedsReview (gt (len $r.NotesChoices) 1)}}<option value="">Choose a file</option>{{end}}{{range $r.NotesChoices}}<option value="{{.Source}}" data-target="{{.Target}}" data-addition="{{.Addition}}" data-reason="{{.Reason}}" {{if eq .Source $r.NotesTarget}}selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
 <div id="notes-signature-preview" {{if not $r.AddNotesSignature}}hidden{{end}}>
 <div aria-live="polite"><p id="notes-preview-target" {{if not $r.NotesPreview.Addition}}hidden{{end}}>Append to <code>{{$r.NotesPreview.Target}}</code></p>
 <pre id="notes-preview-addition" {{if not $r.NotesPreview.Addition}}hidden{{end}}>{{$r.NotesPreview.Addition}}</pre>

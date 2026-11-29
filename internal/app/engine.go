@@ -320,6 +320,11 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		return Item{}, err
 	}
 	item.NotesPreview = nil
+	item.clearUnusedReportTarget()
+	if item.notesReportTargetNeedsReview() && item.Status != "waiting" {
+		item.Status = "needs-review"
+		item.ReviewReasons = append(item.ReviewReasons, notesReportTargetReview)
+	}
 	notes := showNotes(item)
 	automaticSignature := item.NotesSignatureEnabled && !item.hasSavedReview && !item.PlaybackOnly
 	if automaticSignature {
@@ -541,6 +546,14 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	if err := validateReview(r, &item); err != nil {
 		return err
 	}
+	previous, err := e.previousReviewOrDefault(r)
+	if err != nil {
+		return err
+	}
+	previous.TechnicalReports = r.TechnicalReports
+	if item.NotesTarget == "" && (item.AddNotesSignature || item.CleanupMD5) && previous.notesReportTargetNeedsReview() {
+		return errors.New(notesReportTargetReview)
+	}
 	if err := validateNotesTarget(&item, r); err != nil {
 		return err
 	}
@@ -555,10 +568,6 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.ID, item.Path, item.RelativePath = r.ID, r.Path, r.RelativePath
 	item.Evidence, item.Fingerprint = r.Evidence, r.Fingerprint
 	item.Reviewed, item.Status = true, "ready"
-	previous, err := e.previousReviewOrDefault(r)
-	if err != nil {
-		return err
-	}
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.FilenameDateEvidence = r.FilenameDateEvidence
 	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item))

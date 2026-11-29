@@ -355,3 +355,81 @@ func TestShowNotesSavedOptOut(t *testing.T) {
 	}
 	checkNotesBytes(t, source, original)
 }
+
+func TestLegacyReviewTargetingTechnicalReport(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		signature bool
+		cleanup   bool
+	}{
+		{name: "unused target"},
+		{name: "signature", signature: true},
+		{name: "cleanup", cleanup: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			e, audio := engineFixture(t, Write)
+			report := filepath.Join(e.Source, ".shntool_len.txt")
+			if err := os.WriteFile(report, []byte(shntoolReport), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if test.cleanup {
+				e.DisableAutomaticChecksums = true
+				writeRenameManifest(t, audio, "show.md5", "%x *%s\n")
+			}
+			if err := (WebBackend{E: e}).SaveShowNotesSignature(t.Context(), !test.cleanup); err != nil {
+				t.Fatal(err)
+			}
+			notes := filepath.Join(e.Source, "notes.txt")
+			original, err := os.ReadFile(notes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			legacy := notesItem(t, e)
+			legacy.TechnicalReports = nil
+			legacy.NotesTarget = report
+			legacy.AddNotesSignature = test.signature
+			legacy.CleanupMD5 = test.cleanup
+			legacy.Reviewed = true
+			if err := e.store.saveReview(legacy.ID, evidence(legacy.Recording), legacy); err != nil {
+				t.Fatal(err)
+			}
+
+			current := notesItem(t, e)
+			if test.signature || test.cleanup {
+				form := webRecord(current)
+				if current.Status != "needs-review" || !form.NotesTargetNeedsReview || len(form.NotesChoices) != 1 || form.NotesChoices[0].Source != notes {
+					t.Fatalf("expected a review with the eligible replacement: %+v", form)
+				}
+				frozen := Plan{Version: 1, Source: e.Source, Recordings: []Item{legacy}}
+				if jobs, err := e.Apply(frozen); err == nil || len(jobs) != 0 {
+					t.Fatalf("legacy plan applied to a technical report: %v, %v", jobs, err)
+				}
+				current.NotesTarget = ""
+				if err := e.SaveReview(current.ID, current); err == nil {
+					t.Fatal("missing replacement silently selected the only eligible notes file")
+				}
+				current.NotesTarget = notes
+				if err := e.SaveReview(current.ID, current); err != nil {
+					t.Fatal(err)
+				}
+			} else if current.Status != "ready" || !current.Reviewed || current.AddNotesSignature || current.NotesTarget != "" {
+				t.Fatalf("unused target blocked or changed the prior review: %+v", current)
+			}
+			if jobs, err := e.Apply(fixturePlan(t, e)); err != nil || len(jobs) != 1 {
+				t.Fatalf("apply: %v, %v", jobs, err)
+			}
+			checkNotesBytes(t, report, []byte(shntoolReport))
+			switch {
+			case test.signature:
+				checkNotesBytes(t, notes, append(original, notesSignature+"\n"...))
+			case test.cleanup:
+				data, err := os.ReadFile(notes)
+				if err != nil || !bytes.Contains(data, []byte("show.md5")) {
+					t.Fatalf("missing cleanup entry: %q, %v", data, err)
+				}
+			default:
+				checkNotesBytes(t, notes, original)
+			}
+		})
+	}
+}

@@ -87,6 +87,7 @@ func webRecord(r Item) webui.Recording {
 	out.NotesSignatureEnabled = r.NotesSignatureEnabled
 	out.AddNotesSignature = r.AddNotesSignature
 	out.NotesTarget = r.NotesTarget
+	out.NotesTargetNeedsReview = r.notesReportTargetNeedsReview()
 	toPreview := func(note NotesPreview) webui.NotesPreview {
 		label, _ := filepath.Rel(r.Path, note.Source)
 		return webui.NotesPreview{Source: note.Source, Label: label, Target: note.Target, Addition: note.Addition, Reason: note.Reason}
