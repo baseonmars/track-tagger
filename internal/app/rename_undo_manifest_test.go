@@ -88,3 +88,47 @@ func TestRenameUndoChecksUnmodifiedManifestReferences(t *testing.T) {
 		})
 	}
 }
+
+func TestRenameUndoChecksUnchangedFingerprintTrack(t *testing.T) {
+	e, audio := engineFixture(t, Write)
+	data, err := os.ReadFile(audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm := [16]byte{1, 2, 3}
+	copy(data[26:42], pcm[:])
+	write := func(path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(audio, data)
+	second := filepath.Join(e.Source, "t02.flac")
+	write(second, data)
+	notes := filepath.Join(e.Source, "notes.txt")
+	write(notes, []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. First Song\n02. Second Song\n"))
+	fingerprint := filepath.Join(e.Source, "show.ffp")
+	original := []byte(fmt.Sprintf("t01.flac:%x\nt02.flac:%x\n", pcm, pcm))
+	write(fingerprint, original)
+
+	item := fixturePlan(t, e).Recordings[0]
+	item.RenameFiles = true
+	item.Tracks[1].Skip = true
+	if err = e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := e.Apply(fixturePlan(t, e))
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("apply: %v, %v", jobs, err)
+	}
+	write(second, append(append([]byte(nil), data...), 0))
+	if _, err = e.Undo(jobs[0], true); err == nil || !strings.Contains(err.Error(), "file referenced by a checksum manifest changed") {
+		t.Fatalf("expected refusal to restore a fingerprint for an edited track: %v", err)
+	}
+	write(second, data)
+	if _, err = e.Undo(jobs[0], true); err != nil {
+		t.Fatal(err)
+	}
+	checkNotesBytes(t, fingerprint, original)
+}

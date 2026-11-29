@@ -616,7 +616,7 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 	priors := make(map[string]renameOutput, len(b.Outputs))
 	for _, o := range b.Outputs {
 		if o.Prior != "" {
-			priors[renamePathKey(o.Prior)] = o
+			priors[norm.NFC.String(o.Prior)] = o
 		}
 	}
 	sourceEvidence := b.originalEvidence()
@@ -651,7 +651,7 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 				continue
 			}
 			hash := ""
-			if prior, found := priors[renamePathKey(path)]; found {
+			if prior, found := priors[norm.NFC.String(path)]; found {
 				if prior.Stage != "" || prior.Remove {
 					continue
 				}
