@@ -47,7 +47,7 @@ func TestAppendNotesLinesPreservesBytesAndLineEndings(t *testing.T) {
 	}
 }
 
-func TestShowNotesSettingAndReviewedWrite(t *testing.T) {
+func TestShowNotesSettingSchedulesCompletedWrite(t *testing.T) {
 	ctx := context.Background()
 	e, _ := engineFixture(t, Write)
 	w := WebBackend{E: e}
@@ -64,6 +64,9 @@ func TestShowNotesSettingAndReviewedWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkNotesBytes(t, source, original)
+	if item := notesItem(t, e); item.Status != "completed" {
+		t.Fatalf("unsigned recording should be complete before enabling signature: %+v", item)
+	}
 	if err := w.SaveShowNotesSignature(ctx, true); err != nil {
 		t.Fatal(err)
 	}
@@ -76,23 +79,10 @@ func TestShowNotesSettingAndReviewedWrite(t *testing.T) {
 		t.Fatalf("reopened setting: %t, %v", on, err)
 	}
 	item := notesItem(t, e)
-	if item.NotesPreview == nil || item.NotesPreview.Target != source || item.NotesPreview.Addition != "\r\n"+notesSignature || item.Reviewed {
+	if item.Status != "ready" || item.NotesPreview == nil || item.NotesPreview.Target != source || item.NotesPreview.Addition != "\r\n"+notesSignature || item.Reviewed {
 		t.Fatalf("unexpected proposal: %+v", item)
 	}
-	item.AddNotesSignature = true
-	if err = e.SaveReview(item.ID, item); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.SaveShowNotesSignature(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = e.Apply(fixturePlan(t, e)); err != nil {
-		t.Fatal(err)
-	}
 	checkNotesBytes(t, source, original)
-	if err := w.SaveShowNotesSignature(ctx, true); err != nil {
-		t.Fatal(err)
-	}
 	jobs, err := e.Apply(fixturePlan(t, e))
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("apply: %v, %v", jobs, err)
@@ -114,7 +104,7 @@ func TestShowNotesSettingAndReviewedWrite(t *testing.T) {
 	checkNotesBytes(t, source, original)
 }
 
-func TestShowNotesCopyUndoGuardsExternalEdit(t *testing.T) {
+func TestShowNotesAutomaticCopyUndoGuardsExternalEdit(t *testing.T) {
 	ctx := context.Background()
 	e, _ := engineFixture(t, Copy)
 	source := filepath.Join(e.Source, "notes.txt")
@@ -128,11 +118,8 @@ func TestShowNotesCopyUndoGuardsExternalEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := notesItem(t, e)
-	if item.NotesPreview == nil || item.NotesPreview.Target != destination || item.NotesPreview.Addition != notesSignature+"\n" || item.Status != "needs-review" {
+	if item.NotesPreview == nil || item.NotesPreview.Target != destination || item.NotesPreview.Addition != notesSignature+"\n" || item.Status != "ready" || item.Reviewed {
 		t.Fatalf("unexpected copy preview: %+v", item)
-	}
-	if err = e.SaveReview(item.ID, item); err != nil {
-		t.Fatal(err)
 	}
 	jobs, err := e.Apply(fixturePlan(t, e))
 	if err != nil || len(jobs) != 1 {
@@ -194,6 +181,18 @@ func TestShowNotesReviewSelectsOnlyOneFile(t *testing.T) {
 	form := renderedForm(t, settings, "/settings")
 	form.Set("notes_signature", "yes")
 	web.request(http.MethodPost, "/settings", form, http.StatusSeeOther)
+	ambiguous, err := e.Scan()
+	if err != nil || len(ambiguous.Recordings) != 1 || ambiguous.Recordings[0].Status != "needs-review" {
+		t.Fatalf("ambiguous notes must require review: %+v, %v", ambiguous, err)
+	}
+	if jobs, err := e.Apply(ambiguous); err != nil || len(jobs) != 0 {
+		t.Fatalf("unattended apply touched a recording with ambiguous notes: %v, %v", jobs, err)
+	}
+	ambiguous.Recordings[0].Status = "ready"
+	ambiguous.Recordings[0].NotesTarget = selected
+	if jobs, err := e.Apply(ambiguous); err == nil || len(jobs) != 0 {
+		t.Fatalf("unreviewed manual target bypassed the ambiguity check: %v, %v", jobs, err)
+	}
 	_, page := web.recordingPage()
 	if !strings.Contains(page, "Choose which show-notes file to edit.") || !strings.Contains(page, "credits.nfo") {
 		t.Fatal("missing preview for ambiguous notes file")
@@ -229,14 +228,45 @@ func TestShowNotesReviewSelectsOnlyOneFile(t *testing.T) {
 	checkNotesBytes(t, unsafe, binary)
 }
 
-func TestWatcherAppliesSavedShowNotesChoice(t *testing.T) {
+const shntoolReport = "length expanded size cdr WAVE problems fmt ratio filename\n" +
+	"  0:38.053 7306284 B cxx -- ---xx flac 0.4895 t01.flac\n" +
+	"  0:38.053 7306284 B 0.4895 (1 file)\n"
+
+func TestShowNotesDoesNotSelectStandaloneShntoolReport(t *testing.T) {
+	e, _ := engineFixture(t, Write)
+	if err := os.Remove(filepath.Join(e.Source, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(e.Source, ".shntool_len.txt")
+	if err := os.WriteFile(report, []byte(shntoolReport), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (WebBackend{E: e}).SaveShowNotesSignature(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	item := notesItem(t, e)
+	if item.AddNotesSignature || item.NotesTarget != "" || item.Status != "needs-review" {
+		t.Fatalf("standalone report should supply neither a signature target nor a setlist: %+v", item)
+	}
+	checkNotesBytes(t, report, []byte(shntoolReport))
+}
+
+func TestWatcherAppliesShowNotesSignatureWithoutReview(t *testing.T) {
 	e, audio := engineFixture(t, Write)
 	notes := filepath.Join(e.Source, "notes.txt")
+	original, err := os.ReadFile(notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(e.Source, ".shntool_len.txt")
+	if err := os.WriteFile(report, []byte(shntoolReport), 0644); err != nil {
+		t.Fatal(err)
+	}
 	// The files have settled by mtime, but the watcher must observe them
-	// unchanged across two observations before applying the review.
+	// unchanged across two observations before applying.
 	e.Settle = 50 * time.Millisecond
 	past := time.Now().Add(-time.Minute)
-	for _, file := range []string{audio, notes} {
+	for _, file := range []string{audio, notes, report} {
 		if err := os.Chtimes(file, past, past); err != nil {
 			t.Fatal(err)
 		}
@@ -245,11 +275,8 @@ func TestWatcherAppliesSavedShowNotesChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := notesItem(t, e)
-	if item.Status != "needs-review" || item.NotesPreview == nil || item.NotesPreview.Addition == "" {
-		t.Fatalf("unapproved signature must await review: %+v", item)
-	}
-	if err := e.SaveReview(item.ID, item); err != nil {
-		t.Fatal(err)
+	if item.Status != "ready" || item.Reviewed || item.NotesPreview == nil || item.NotesPreview.Addition == "" {
+		t.Fatalf("a sole show-notes file alongside a report should be ready: %+v", item)
 	}
 	awaitWebLibrary(t, e)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -267,10 +294,37 @@ func TestWatcherAppliesSavedShowNotesChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !completed {
-		t.Fatalf("watcher did not complete the saved review: %v", ctx.Err())
+		t.Fatalf("watcher did not complete automatic tagging: %v", ctx.Err())
 	}
-	data, err := os.ReadFile(notes)
-	if err != nil || !bytes.HasSuffix(data, []byte(notesSignature+"\n")) {
-		t.Fatalf("watcher did not use approved signature: %q, %v", data, err)
+	checkNotesBytes(t, notes, append(bytes.Clone(original), notesSignature+"\n"...))
+	checkNotesBytes(t, report, []byte(shntoolReport))
+}
+
+func TestShowNotesSavedOptOut(t *testing.T) {
+	e, _ := engineFixture(t, Write)
+	source := filepath.Join(e.Source, "notes.txt")
+	original, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
 	}
+	w := WebBackend{E: e}
+	if err = w.SaveShowNotesSignature(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	item := notesItem(t, e)
+	if !item.AddNotesSignature {
+		t.Fatalf("expected signature by default: %+v", item)
+	}
+	item.AddNotesSignature = false
+	if err = e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	plan := fixturePlan(t, e)
+	if !plan.Recordings[0].Reviewed || plan.Recordings[0].AddNotesSignature {
+		t.Fatalf("saved opt-out was lost: %+v", plan.Recordings[0])
+	}
+	if jobs, err := e.Apply(plan); err != nil || len(jobs) != 1 {
+		t.Fatalf("apply: %v, %v", jobs, err)
+	}
+	checkNotesBytes(t, source, original)
 }

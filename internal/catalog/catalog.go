@@ -63,6 +63,7 @@ type Recording struct {
 	ArtworkCandidates    []string   `json:"artwork_candidates"`
 	Artwork              string     `json:"artwork"`
 	Notes                []string   `json:"notes"`
+	TechnicalReports     []string   `json:"technical_reports,omitempty"`
 	Evidence             []Evidence `json:"evidence"`
 	ReviewReasons        []string   `json:"review_reasons"`
 }
@@ -324,6 +325,10 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 		switch ext {
 		case ".txt", ".nfo":
 			r.Notes = append(r.Notes, p)
+			namedReport := strings.EqualFold(strings.TrimPrefix(filepath.Base(p), "."), "shntool_len.txt")
+			if namedReport {
+				r.TechnicalReports = append(r.TechnicalReports, p)
+			}
 			st, err := os.Stat(p)
 			if err != nil {
 				return r, err
@@ -343,6 +348,9 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 			s := string(b)
 			if !utf8.Valid(b) {
 				s, _ = charmap.Windows1252.NewDecoder().String(s)
+			}
+			if !namedReport && technicalNotesReport(s) {
+				r.TechnicalReports = append(r.TechnicalReports, p)
 			}
 			if artist := firstLineArtist(s); artist != "" {
 				fallbackArtists[artist] = true

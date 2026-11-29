@@ -42,7 +42,7 @@ func (e *Engine) automaticTagMD5(item Item, removals []string) (map[string]*rena
 }
 
 func (e *Engine) tagMD5InputsChange(item Item) (bool, error) {
-	if item.Reviewed && item.AddNotesSignature && item.NotesSignatureEnabled {
+	if item.NotesSignatureEnabled && item.AddNotesSignature {
 		note := e.planNotesEdit(item, notesTarget(item), notesSignature)
 		if note.replacement != nil {
 			return true, nil

@@ -507,7 +507,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 		lines = append(lines, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, true))
 	}
 	var note notesEdit
-	if item.Reviewed && item.AddNotesSignature && item.NotesSignatureEnabled {
+	if item.NotesSignatureEnabled && item.AddNotesSignature {
 		lines = append(lines, notesSignature)
 	}
 	if replacement, ok := fingerprints[notesTarget(item)]; len(lines) > 0 && ok {

@@ -128,6 +128,22 @@ func technicalSection(s string) bool {
 	return strings.HasPrefix(s, "length expanded size") || strings.HasPrefix(s, "length     expanded size")
 }
 
+// technicalNotesReport recognizes standalone checksum and duration reports.
+func technicalNotesReport(text string) bool {
+	hasReportRow := false
+	for raw := range strings.SplitSeq(text, "\n") {
+		line := classifyNoteLine(strings.Join(strings.Fields(raw), " "), 0)
+		switch line.kind {
+		case noteBlank, noteTechnicalSection:
+		case noteTechnicalRow:
+			hasReportRow = hasReportRow || reportDuration.MatchString(line.text) || notesChecksum.MatchString(line.text)
+		default:
+			return false
+		}
+	}
+	return hasReportRow
+}
+
 func noteTitleWithoutDuration(title string, singleSpaceColumn bool) string {
 	match := noteDurationSuffix.FindStringSubmatchIndex(title)
 	if match == nil || match[0] == 0 {
