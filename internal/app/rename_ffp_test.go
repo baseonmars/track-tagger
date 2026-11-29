@@ -37,6 +37,7 @@ func TestReviewedFFPRenameAndUndo(t *testing.T) {
 	for _, mode := range []Mode{Write, Copy} {
 		t.Run(string(mode), func(t *testing.T) {
 			e, source := engineFixture(t, mode)
+			e.DisableAutomaticChecksums = true
 			manifestText := "\ufeff; Keep this comment\r\n\t./t01.flac \t:  " + fixtureFFPChecksum + "\t\r\n# End"
 			manifest := writeFFPFixture(t, source, manifestText)
 			before, err := media.Inspect(source)

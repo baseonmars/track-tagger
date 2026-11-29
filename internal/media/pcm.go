@@ -1,0 +1,140 @@
+package media
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/mewkiz/flac/frame"
+)
+
+// VerifyPCMChecksum checks a local FLAC against an independent audio fingerprint
+// and proves that the exact encoded file decoded here matches the scan evidence.
+func VerifyPCMChecksum(path string, expected [md5.Size]byte, expectedSHA256 string) error {
+	if expected == ([md5.Size]byte{}) || expectedSHA256 == "" {
+		return errors.New("missing FLAC verification evidence")
+	}
+	if err := CheckLocal(path); err != nil {
+		return err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	encoded := sha256.New()
+	reader := bufio.NewReaderSize(io.TeeReader(f, encoded), 64*1024)
+	blocks, _, err := readMetadata(reader)
+	if err != nil {
+		return fmt.Errorf("read FLAC metadata: %w", err)
+	}
+	info := blocks[0].Data
+	if !bytes.Equal(info[18:34], expected[:]) {
+		return errors.New("FLAC STREAMINFO checksum differs from the independent fingerprint")
+	}
+
+	minBlock := uint64(binary.BigEndian.Uint16(info[:2]))
+	maxBlock := uint64(binary.BigEndian.Uint16(info[2:4]))
+	parameters := binary.BigEndian.Uint64(info[10:18])
+	rate := uint32(parameters >> 44)
+	channels := int((parameters>>41)&7) + 1
+	bits := uint8((parameters>>36)&31) + 1
+	total := parameters & ((1 << 36) - 1)
+	if minBlock < 16 || maxBlock < minBlock || rate == 0 || total == 0 {
+		return errors.New("invalid or incomplete FLAC STREAMINFO parameters")
+	}
+	if bits < 4 || bits > 24 {
+		return fmt.Errorf("automatic FLAC verification does not support %d-bit audio", bits)
+	}
+
+	pcm := md5.New()
+	var fixed bool
+	var count, frames uint64
+	sampleBytes := (int(bits) + 7) / 8
+	interleaved := make([]byte, 0, int(maxBlock)*channels*sampleBytes)
+	for count < total {
+		next, err := frame.New(reader)
+		if err != nil {
+			return fmt.Errorf("read FLAC frame %d: %w", frames, err)
+		}
+		size := uint64(next.BlockSize)
+		if size == 0 || size > maxBlock || size > total-count ||
+			(size < minBlock && count+size != total) ||
+			next.Channels.Count() != channels ||
+			(next.SampleRate != 0 && next.SampleRate != rate) ||
+			(next.BitsPerSample != 0 && next.BitsPerSample != bits) {
+			return fmt.Errorf("FLAC frame %d disagrees with STREAMINFO", frames)
+		}
+		if frames == 0 {
+			fixed = next.HasFixedBlockSize
+		}
+		index := count
+		if fixed {
+			index = frames
+		}
+		if next.HasFixedBlockSize != fixed || next.Num != index || (fixed && minBlock != maxBlock) ||
+			(fixed && size != maxBlock && count+size != total) {
+			return fmt.Errorf("invalid FLAC frame sequence at frame %d", frames)
+		}
+		next.BitsPerSample = bits
+		if err := decodePCMFrame(next); err != nil {
+			return fmt.Errorf("decode FLAC frame %d: %w", frames, err)
+		}
+		for _, channel := range next.Subframes {
+			if channel == nil || len(channel.Samples) != int(size) {
+				return fmt.Errorf("incomplete FLAC samples in frame %d", frames)
+			}
+		}
+		interleaved = interleaved[:0]
+		limit := int32(1) << (bits - 1)
+		for i := range int(size) {
+			for _, channel := range next.Subframes {
+				sample := channel.Samples[i]
+				if sample < -limit || sample >= limit {
+					return fmt.Errorf("out-of-range FLAC sample in frame %d", frames)
+				}
+				interleaved = append(interleaved, byte(sample))
+				if sampleBytes >= 2 {
+					interleaved = append(interleaved, byte(sample>>8))
+				}
+				if sampleBytes == 3 {
+					interleaved = append(interleaved, byte(sample>>16))
+				}
+			}
+		}
+		pcm.Write(interleaved)
+		count += size
+		frames++
+	}
+
+	if _, err := reader.ReadByte(); err != io.EOF {
+		if err != nil {
+			return fmt.Errorf("check FLAC stream end: %w", err)
+		}
+		return errors.New("unexpected data after final FLAC frame")
+	}
+	if hex.EncodeToString(encoded.Sum(nil)) != expectedSHA256 {
+		return errors.New("encoded FLAC changed since scan")
+	}
+	if !bytes.Equal(pcm.Sum(nil), expected[:]) {
+		return errors.New("decoded FLAC checksum differs from the independent fingerprint")
+	}
+	return nil
+}
+
+// A failure inside the third-party decoder leaves this recording in review.
+func decodePCMFrame(next *frame.Frame) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("FLAC frame decoder failed on malformed input")
+		}
+	}()
+	return next.Parse()
+}

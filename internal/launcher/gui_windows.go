@@ -150,9 +150,9 @@ func toggleDetails() {
 	set(15, title)
 	var bounds rect
 	call(user, "GetWindowRect", win, unsafe.Pointer(&bounds))
-	height := int(680 * scale)
+	height := int(710 * scale)
 	if details {
-		height = int(810 * scale)
+		height = int(840 * scale)
 	}
 	available := int(call(user, "GetSystemMetrics", 1)) - 60
 	if height > available {
@@ -168,9 +168,9 @@ func toggleDetails() {
 	call(user, "SetWindowPos", win, 0, int(bounds.left), y, int(bounds.right-bounds.left), height, 0x14)
 	var client rect
 	call(user, "GetClientRect", win, unsafe.Pointer(&client))
-	content := 635
+	content := 665
 	if details {
-		content = 760
+		content = 790
 	}
 	scrollMaximum = int(float64(content)*scale) - int(client.bottom)
 	if scrollMaximum < 0 {
@@ -218,7 +218,7 @@ func box(s string) { call(user, "MessageBoxW", win, ptr(s), ptr("Track Tagger"),
 func refresh() {
 	set(20, status)
 	active := session != nil || busy || updates != nil && updates.installing
-	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18} {
+	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19} {
 		v := uintptr(1)
 		if active {
 			v = 0
@@ -300,6 +300,12 @@ func start(openReview bool) {
 		return
 	}
 	check(18, renameFLACFiles)
+	updateChecksums, err := preferences.AutomaticChecksums()
+	if err != nil {
+		set(21, "Could not load the automatic checksum preference: "+err.Error())
+		return
+	}
+	check(19, updateChecksums)
 	readSettings()
 	if e := config.Validate(); e != nil {
 		box(e.Error())
@@ -320,7 +326,7 @@ func start(openReview bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	startCancel = cancel
 	go func() {
-		started, e := service.Start(ctx, service.Options{Options: app.Options{KeepFilenames: !renameFLACFiles, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, State: directory, Mode: s.Mode, Settle: 2 * time.Minute}, Poll: s.UsePolling(), FallbackPort: true, NoteSuggestionsPath: pack}, logline)
+		started, e := service.Start(ctx, service.Options{Options: app.Options{KeepFilenames: !renameFLACFiles, DisableAutomaticChecksums: !updateChecksums, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, State: directory, Mode: s.Mode, Settle: 2 * time.Minute}, Poll: s.UsePolling(), FallbackPort: true, NoteSuggestionsPath: pack}, logline)
 		post(func() {
 			busy = false
 			if e != nil {
@@ -553,6 +559,12 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 				check(18, !renameFLACFiles)
 				box("Could not save the FLAC renaming preference: " + err.Error())
 			}
+		case 19:
+			updateChecksums := checked(19)
+			if err := preferences.SetAutomaticChecksums(updateChecksums); err != nil {
+				check(19, !updateChecksums)
+				box("Could not save the automatic checksum preference: " + err.Error())
+			}
 		case 41:
 			if updates != nil {
 				updates.Check()
@@ -659,7 +671,7 @@ func Run(version string, resumeServer bool, packagePath string) {
 	scale = float64(call(gdi, "GetDeviceCaps", dc, 88)) / 96
 	call(user, "ReleaseDC", 0, dc)
 	px := func(n int) uintptr { return uintptr(float64(n) * scale) }
-	height := px(680)
+	height := px(710)
 	screen := call(user, "GetSystemMetrics", 1)
 	if height > screen-60 {
 		height = screen - 60
@@ -702,6 +714,9 @@ func Run(version string, resumeServer bool, packagePath string) {
 	add(18, "BUTTON", "Rename FLAC files", 0x10003, 385, 307, 340, 26)
 	renameFLACFiles, renameErr := preferences.RenameFiles()
 	check(18, renameErr == nil && renameFLACFiles)
+	add(19, "BUTTON", "Automatically update verified checksums", 0x10003, 20, 337, 355, 26)
+	updateChecksums, checksumErr := preferences.AutomaticChecksums()
+	check(19, checksumErr == nil && updateChecksums)
 	check(17, config.NoteSuggestions)
 	check(9, config.USDates)
 	check(7, config.UsePolling())
@@ -713,7 +728,7 @@ func Run(version string, resumeServer bool, packagePath string) {
 		id = 6
 	}
 	check(id, true)
-	add(33, "STATIC", "Copy and Update automatically process eligible recordings after they settle.\r\nConflicting evidence requires review. Start is required on ordinary launches.", 0, 20, 343, 700, 44)
+	add(33, "STATIC", "Copy and Update automatically process eligible recordings after they settle.\r\nConflicting evidence requires review. Start is required on ordinary launches.", 0, 20, 373, 700, 44)
 	label := "Start preview"
 	if id == 5 {
 		label = "Start copying eligible recordings"
@@ -721,21 +736,21 @@ func Run(version string, resumeServer bool, packagePath string) {
 	if id == 6 {
 		label = "Start updating originals"
 	}
-	add(10, "BUTTON", label, 0x10001, 20, 402, 350, 32)
-	add(11, "BUTTON", "Stop", 0x10000, 380, 402, 90, 32)
-	add(12, "BUTTON", "Open browser", 0x10000, 480, 402, 140, 32)
-	add(14, "BUTTON", "Quit", 0x10000, 630, 402, 90, 32)
-	add(20, "STATIC", "Stopped", 0, 20, 448, 700, 24)
-	add(21, "EDIT", "Choose folders and click Start.", 0x808080, 20, 477, 700, 36)
-	add(15, "BUTTON", "Show details", 0x10000, 20, 522, 140, 28)
-	add(16, "BUTTON", "Help", 0x10000, 170, 522, 100, 28)
-	add(22, "EDIT", "", 0xa10844, 20, 560, 700, 65)
-	add(13, "BUTTON", "Copy details", 0x10000, 580, 633, 140, 28)
+	add(10, "BUTTON", label, 0x10001, 20, 432, 350, 32)
+	add(11, "BUTTON", "Stop", 0x10000, 380, 432, 90, 32)
+	add(12, "BUTTON", "Open browser", 0x10000, 480, 432, 140, 32)
+	add(14, "BUTTON", "Quit", 0x10000, 630, 432, 90, 32)
+	add(20, "STATIC", "Stopped", 0, 20, 478, 700, 24)
+	add(21, "EDIT", "Choose folders and click Start.", 0x808080, 20, 507, 700, 36)
+	add(15, "BUTTON", "Show details", 0x10000, 20, 552, 140, 28)
+	add(16, "BUTTON", "Help", 0x10000, 170, 552, 100, 28)
+	add(22, "EDIT", "", 0xa10844, 20, 590, 700, 65)
+	add(13, "BUTTON", "Copy details", 0x10000, 580, 663, 140, 28)
 	call(user, "ShowWindow", controls[22], 0)
 	call(user, "ShowWindow", controls[13], 0)
 	var client rect
 	call(user, "GetClientRect", win, unsafe.Pointer(&client))
-	scrollMaximum = int(px(635)) - int(client.bottom)
+	scrollMaximum = int(px(665)) - int(client.bottom)
 	if scrollMaximum < 0 {
 		scrollMaximum = 0
 	}
@@ -756,6 +771,8 @@ func Run(version string, resumeServer bool, packagePath string) {
 	}
 	if renameErr != nil {
 		set(21, "Could not load the FLAC renaming preference: "+renameErr.Error())
+	} else if checksumErr != nil {
+		set(21, "Could not load the automatic checksum preference: "+checksumErr.Error())
 	}
 	var message msg
 	for {

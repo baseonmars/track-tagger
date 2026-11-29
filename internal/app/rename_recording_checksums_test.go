@@ -14,6 +14,7 @@ import (
 // are still valid. The cleanup log goes into the note with the fingerprints.
 func TestRenamePreviouslyTaggedRecordingWithDuplicatedFingerprintList(t *testing.T) {
 	e, first := engineFixture(t, Write)
+	e.DisableAutomaticChecksums = true
 	audio, err := os.ReadFile(first)
 	if err != nil {
 		t.Fatal(err)

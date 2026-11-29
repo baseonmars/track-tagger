@@ -23,6 +23,8 @@ The app checks GitHub for the latest stable release at startup when **Check auto
 
 **Rename FLAC files** defaults on for eligible recordings. Clear it before Start to keep original filenames across folders. The CLI uses this preference, and the track list lets you override it for an individual recording.
 
+**Automatically update verified checksums** defaults on. Track Tagger updates supported whole-file MD5 manifests when tags or filenames change. It can refresh a stale MD5 when an independent FLAC fingerprint matches the decoded audio. Clear the checkbox before Start to review checksum changes manually. The CLI shares this preference.
+
 **Use US format for ambiguous dates** defaults on. Clear it before Start to require review when the notes and filenames leave both readings possible. Select **Offer suggestions from show notes** for optional offline assistance in the browser review.
 
 Copy keeps source files unchanged and writes owned outputs to the destination. Update originals changes metadata in the source music folder. Both modes automatically process eligible recordings after they settle. Conflicting evidence and other review issues hold a recording for approval. The browser opens to the local review page when the service starts. Closing the browser leaves processing active.

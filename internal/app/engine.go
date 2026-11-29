@@ -34,10 +34,12 @@ type Options struct {
 	Settle                     time.Duration
 	ReviewAmbiguousDates       bool
 	KeepFilenames              bool
+	DisableAutomaticChecksums  bool
 }
 type Item struct {
 	CleanupMD5 bool `json:"cleanup_md5,omitempty"`
 	catalog.Recording
+	AutomaticChecksums    bool          `json:"-"` // Use the current setting when applying a saved plan.
 	Reviewed              bool          `json:"Reviewed"`
 	IdentifierSafeNames   bool          `json:"identifier_safe_names,omitempty"`
 	AddNotesSignature     bool          `json:"add_notes_signature,omitempty"`
@@ -47,6 +49,7 @@ type Item struct {
 	notesChoices          []NotesPreview
 	hasSavedReview        bool
 	renameBlocked         error
+	pcmProofs             *pcmVerificationCache
 }
 type Plan struct {
 	Version    int
@@ -59,6 +62,7 @@ type Engine struct {
 	strictFingerprint    func(string) (catalog.Evidence, error)
 	Options
 	store        *Store
+	pcmProofs    pcmVerificationCache
 	streams      map[string]playbackFile
 	browseCache  catalog.BrowseCache
 	outputCache  catalog.BrowseCache
@@ -204,6 +208,8 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			}
 		}
 	}
+	item.AutomaticChecksums = !e.DisableAutomaticChecksums
+	item.pcmProofs = &e.pcmProofs
 	waiting := r.Status == "waiting"
 	settling := false
 	for _, ev := range r.Evidence {
@@ -307,10 +313,16 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		waiting = true
 		item.Status = "waiting"
 	}
-	if item.Status == "ready" && renameWouldChange(item) {
+	var err error
+	item.NotesSignatureEnabled, err = e.showNotesSignature()
+	if err != nil {
+		return Item{}, err
+	}
+	renaming := renameWouldChange(item)
+	if item.Status == "ready" && (renaming || (item.AutomaticChecksums && len(md5ManifestPaths(item)) > 0)) {
 		var removals []string
 		var err error
-		if browse && item.Reviewed && item.CleanupMD5 {
+		if browse && renaming && item.Reviewed && item.CleanupMD5 {
 			// The browse cache is a preview. Apply evaluates exact eligibility.
 			for _, ev := range item.Evidence {
 				if strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
@@ -323,7 +335,11 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			removals = md5RemovalPaths(decisions)
 		}
 		if err == nil {
-			err = checkRenameManifests(item, removals...)
+			if renaming {
+				err = checkRenameManifests(item, removals...)
+			} else {
+				_, err = e.automaticTagMD5(item, removals)
+			}
 		}
 		if err != nil {
 			item.Status = "needs-review"
@@ -346,11 +362,6 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		if !waiting {
 			item.Status = "playback-only"
 		}
-	}
-	var err error
-	item.NotesSignatureEnabled, err = e.showNotesSignature()
-	if err != nil {
-		return Item{}, err
 	}
 	item.NotesPreview = nil
 	if item.NotesSignatureEnabled && !item.Reviewed {
@@ -658,6 +669,8 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 		}
 		// A frozen plan keeps its own filename policy.
 		item.FilenameDateEvidence = base.FilenameDateEvidence
+		item.AutomaticChecksums = !e.DisableAutomaticChecksums
+		item.pcmProofs = &e.pcmProofs
 		if !item.Reviewed && !sameTagProposal(base, item.Recording) {
 			return ids, errors.New("edited plans require Reviewed: true")
 		}
@@ -729,13 +742,25 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 	if err != nil {
 		return "", err
 	}
-	if len(rename) > 0 {
-		if item.RenameFiles {
-			if err = checkRenameManifests(item, md5RemovalPaths(removals)...); err != nil {
-				return "", err
-			}
+	var verifiedMD5 map[string]*renameMD5
+	removePaths := md5RemovalPaths(removals)
+	if len(rename) > 0 && item.RenameFiles && renameMovesAudio(item, rename) {
+		verifiedMD5 = make(map[string]*renameMD5)
+		if err = validateRenameManifests(item, verifiedMD5, removePaths...); err != nil {
+			return "", err
 		}
-		return e.applyRename(item, rename, removals)
+	} else if verifiedMD5, err = e.automaticTagMD5(item, removePaths); err != nil {
+		return "", err
+	}
+	if len(rename) > 0 {
+		return e.applyRename(item, rename, removals, verifiedMD5)
+	}
+	if len(verifiedMD5) > 0 {
+		outputs, _, err := e.renameOutputs(item, true)
+		if err != nil {
+			return "", err
+		}
+		return e.applyRename(item, outputs, removals, verifiedMD5)
 	}
 	if e.Mode == Write {
 		for _, ev := range item.Evidence {
@@ -748,11 +773,11 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 			}
 			if managed {
 				// Stage the related files together even when the filenames will stay the same.
-				outputs, _, err := e.renameOutputs(item)
+				outputs, _, err := e.renameOutputs(item, false)
 				if err != nil {
 					return "", err
 				}
-				return e.applyRename(item, outputs, removals)
+				return e.applyRename(item, outputs, removals, nil)
 			}
 		}
 	}

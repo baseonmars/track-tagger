@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 1
+const completedPreviewVersion = 2
 
 type completedPreviewState struct {
 	Evidence       string
@@ -27,18 +27,19 @@ type completedPreviewState struct {
 }
 
 type completedPreview struct {
-	Version       int
-	Source        string
-	Policy        catalog.DatePolicy
-	KeepFilenames bool
-	Settle        time.Duration
-	State         completedPreviewState
-	Inputs        map[string]media.FileStamp
-	Outputs       map[string]media.FileStamp // A zero stamp represents a removed copy-side MD5.
-	Item          Item
-	Row           webui.Recording
-	HasReview     bool
-	NotesChoices  []NotesPreview
+	Version                   int
+	Source                    string
+	Policy                    catalog.DatePolicy
+	KeepFilenames             bool
+	DisableAutomaticChecksums bool
+	Settle                    time.Duration
+	State                     completedPreviewState
+	Inputs                    map[string]media.FileStamp
+	Outputs                   map[string]media.FileStamp // A zero stamp represents a removed copy-side MD5.
+	Item                      Item
+	Row                       webui.Recording
+	HasReview                 bool
+	NotesChoices              []NotesPreview
 }
 
 // Callers hold mu for reads and writes of preview state.
@@ -83,7 +84,8 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	err := e.store.db.QueryRow("SELECT snapshot FROM completed_previews WHERE id = ?", e.completionKey(d.ID)).Scan(&raw)
 	if err != nil || json.Unmarshal(raw, &snapshot) != nil ||
 		snapshot.Version != completedPreviewVersion || snapshot.Source != e.Source || snapshot.Policy != e.DatePolicy() ||
-		snapshot.KeepFilenames != e.KeepFilenames || snapshot.Settle != e.Settle ||
+		snapshot.KeepFilenames != e.KeepFilenames || snapshot.DisableAutomaticChecksums != e.DisableAutomaticChecksums ||
+		snapshot.Settle != e.Settle ||
 		snapshot.State != state || snapshot.Item.ID != d.ID || snapshot.Item.Path != d.Path ||
 		snapshot.Item.RelativePath != d.RelativePath || snapshot.Item.Status != "completed" || !maps.Equal(snapshot.Inputs, inputs) {
 		return Item{}, webui.Recording{}, false
@@ -129,7 +131,7 @@ func (e *Engine) rememberCompleted(ctx context.Context, state completedPreviewSt
 	}
 	raw, err := json.Marshal(completedPreview{
 		Version: completedPreviewVersion, Source: e.Source, Policy: e.DatePolicy(), KeepFilenames: e.KeepFilenames,
-		Settle: e.Settle, State: state, Inputs: inputs, Outputs: outputs,
+		DisableAutomaticChecksums: e.DisableAutomaticChecksums, Settle: e.Settle, State: state, Inputs: inputs, Outputs: outputs,
 		Item: item, Row: row, HasReview: item.hasSavedReview, NotesChoices: item.notesChoices,
 	})
 	if err == nil {

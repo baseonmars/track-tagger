@@ -2,9 +2,91 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"track-tagger/internal/catalog"
+	"track-tagger/internal/media"
 )
+
+func (e *Engine) automaticTagMD5(item Item, removals []string) (map[string]*renameMD5, error) {
+	if !item.AutomaticChecksums {
+		return nil, nil
+	}
+	var paths []string
+	for _, path := range md5ManifestPaths(item) {
+		if !slices.Contains(removals, path) {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	if len(removals) == 0 {
+		changed, err := e.tagMD5InputsChange(item)
+		if err != nil || !changed {
+			return nil, err
+		}
+	}
+	plans := make(map[string]*renameMD5, len(paths))
+	for _, path := range paths {
+		plan, err := planRenameMD5(item, path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot update checksum manifest %s: %w", filepath.Base(path), err)
+		}
+		plans[path] = plan
+	}
+	return plans, nil
+}
+
+func (e *Engine) tagMD5InputsChange(item Item) (bool, error) {
+	if item.Reviewed && item.AddNotesSignature && item.NotesSignatureEnabled {
+		note := e.planNotesEdit(item, notesTarget(item), notesSignature)
+		if note.replacement != nil {
+			return true, nil
+		}
+	}
+	for _, t := range item.Tracks {
+		if t.Skip {
+			continue
+		}
+		info, err := media.InspectMetadata(t.Path)
+		if err != nil {
+			return false, err
+		}
+		changed, err := media.MetadataWillChange(info, t.Tags, item.Artwork, item.Reviewed)
+		if changed || err != nil {
+			return changed, err
+		}
+	}
+	if e.Mode == Copy {
+		return e.copyHasPriorChecksumInputs(item)
+	}
+	return false, nil
+}
+
+// An existing destination can contain different bytes even if the source tags
+// already match. Validate the manifest before using the existing copy.
+func (e *Engine) copyHasPriorChecksumInputs(item Item) (bool, error) {
+	for _, ev := range item.Evidence {
+		target, err := e.destination(ev.Path)
+		if err != nil {
+			return false, err
+		}
+		if _, err := os.Lstat(target); !os.IsNotExist(err) {
+			return err == nil, err
+		}
+		if e.store != nil && catalog.CanTag(ev.Path) {
+			prior, err := e.store.copyTarget(e.completionKey(item.ID), ev.Path, target)
+			if prior != "" || err != nil {
+				return prior != "", err
+			}
+		}
+	}
+	return false, nil
+}
 
 type renameMD5 struct {
 	path    string
@@ -14,13 +96,17 @@ type renameMD5 struct {
 
 type renameMD5Entry struct {
 	source, sourceHash string
+	sourceDigest       string
 	nameStart, nameEnd int
 	sumStart, sumEnd   int
 }
 
-// planRenameMD5 validates the whole manifest against approved source evidence.
+// planRenameMD5 validates the whole manifest against current source evidence.
 // Only paths present in that evidence may be opened.
 func planRenameMD5(item Item, path string) (*renameMD5, error) {
+	if err := safePath(item.Path, path); err != nil {
+		return nil, err
+	}
 	sources := make(map[string]string, len(item.Evidence))
 	aliases := make(map[string]int, len(item.Evidence))
 	for _, ev := range item.Evidence {
@@ -36,6 +122,7 @@ func planRenameMD5(item Item, path string) (*renameMD5, error) {
 	}
 	m := &renameMD5{path: path, data: string(data)}
 	seen := make(map[string]bool)
+	var fingerprints map[string][16]byte
 	offset := 0
 	for i, raw := range strings.Split(m.data, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
@@ -55,20 +142,47 @@ func planRenameMD5(item Item, path string) (*renameMD5, error) {
 			return nil, fmt.Errorf("%s line %d has an unsupported, unresolved, or duplicate path %q", filepath.Base(path), i+1, name)
 		}
 		seen[key] = true
+		if err := safePath(item.Path, source); err != nil {
+			return nil, err
+		}
 		sum, err := approvedMD5(source, sources[source])
 		if err != nil {
 			return nil, err
 		}
 		if !strings.EqualFold(sum, line[sumStart:sumEnd]) {
-			return nil, fmt.Errorf("%s line %d has an incorrect checksum for %s", filepath.Base(path), i+1, name)
+			if !item.AutomaticChecksums {
+				return nil, fmt.Errorf("%s line %d has an incorrect checksum for %s", filepath.Base(path), i+1, name)
+			}
+			if err := verifyStaleFLAC(item, source, sources[source], &fingerprints); err != nil {
+				return nil, fmt.Errorf("%s line %d has an incorrect checksum for %s: %w", filepath.Base(path), i+1, name, err)
+			}
 		}
 		m.entries = append(m.entries, renameMD5Entry{
-			source: source, sourceHash: sources[source],
+			source: source, sourceHash: sources[source], sourceDigest: sum,
 			nameStart: n + nameStart, nameEnd: n + nameEnd,
 			sumStart: n + sumStart, sumEnd: n + sumEnd,
 		})
 	}
+	if len(m.entries) == 0 && item.AutomaticChecksums {
+		return nil, fmt.Errorf("%s has no MD5 entries", filepath.Base(path))
+	}
 	return m, nil
+}
+
+// checkRenamedPaths checks the rewritten references before output digests exist.
+func (m *renameMD5) checkRenamedPaths(item Item) error {
+	tracks := make(map[string]catalog.Track, len(item.Tracks))
+	for _, t := range item.Tracks {
+		tracks[t.Path] = t
+	}
+	outputs := []renameOutput{{Source: m.path, Target: m.path}}
+	for _, entry := range m.entries {
+		if track, ok := tracks[entry.source]; ok {
+			outputs = append(outputs, renameOutput{Source: entry.source, Target: item.renameDestination(entry.source, track), Before: entry.sourceHash})
+		}
+	}
+	_, err := m.replacement(outputs)
+	return err
 }
 
 func md5EntrySpans(line string) (nameStart, nameEnd, sumStart, sumEnd int, ok bool) {
@@ -130,17 +244,19 @@ func (m *renameMD5) replacement(outputs []renameOutput) ([]byte, error) {
 			return nil, fmt.Errorf("%s cannot represent the output for %s unambiguously", m.path, entry.source)
 		}
 		seen[renamePathKey(next)] = true
+		digest := entry.sourceDigest
 		if want != entry.sourceHash {
-			digest, err := approvedMD5(path, want)
+			var err error
+			digest, err = approvedMD5(path, want)
 			if err != nil {
 				return nil, err
 			}
-			if !strings.EqualFold(digest, sum) {
-				if sum == strings.ToUpper(sum) {
-					digest = strings.ToUpper(digest)
-				}
-				sum = digest
+		}
+		if !strings.EqualFold(digest, sum) {
+			if sum == strings.ToUpper(sum) {
+				digest = strings.ToUpper(digest)
 			}
+			sum = digest
 		}
 		end := max(entry.nameEnd, entry.sumEnd)
 		size := end - prev + len(name) - (entry.nameEnd - entry.nameStart)
