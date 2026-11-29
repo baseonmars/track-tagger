@@ -186,8 +186,9 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 		if lower == "notes" || lower == "notes:" {
 			generalNotes = true
 		}
-		if !header && (generalNotes || !blocked) && line.kind == noteText {
-			dates.collectTapeLabels(line.text)
+		dateText := line.text
+		if (generalNotes || !blocked) && (line.kind == noteText || line.kind == noteHeading) {
+			dateText = dates.collectTapeLabels(line.text)
 		}
 		// Date-only lines can resemble whitespace-numbered tracks. After the
 		// opening header, require another track block so trailing production
@@ -195,7 +196,7 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 		if !blocked && standaloneNoteDate(line.text) {
 			flush()
 			if header || concertTracksFollow(lines[i+1:]) {
-				dates.collect(line.text)
+				dates.collect(dateText)
 			}
 			continue
 		}
@@ -283,7 +284,7 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 			setLocation(r, "city", &r.City, strings.TrimSpace(line.text[5:]))
 		}
 		if header || strings.HasPrefix(lower, "date:") || strings.HasPrefix(lower, "concert date:") {
-			dates.collect(line.text)
+			dates.collect(dateText)
 		}
 	}
 	flush()

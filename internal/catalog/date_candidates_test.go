@@ -341,3 +341,37 @@ func TestTapeLabelDateConflictRetainsHeaderProposal(t *testing.T) {
 		t.Fatalf("tape label supplied a concert date: %q", r.Date)
 	}
 }
+
+func TestOpeningTapeLabelIsOnlyConflictEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		opening, date string
+		conflict      bool
+	}{
+		{"The first tape is marked 1/29/1994.", "", false},
+		{"Jan. 28, 1994\nThe first tape is marked 1/29/1994.", "1994-01-28", true},
+		{"Date: Jan. 28, 1994. The first tape is marked 1/29/1994.", "1994-01-28", true},
+	} {
+		r := dateFixture(t, "show", map[string]string{"notes.txt": "Artist: Band\n" + tc.opening + "\n01. Song\n"}, "01.flac")
+		if r.Date != tc.date || hasReason(r, "conflicting concert dates in tape labels") != tc.conflict {
+			t.Errorf("opening %q: date=%q, reasons=%v", tc.opening, r.Date, r.ReviewReasons)
+		}
+	}
+}
+
+func TestDottedMonthsOnlyAcceptAbbreviations(t *testing.T) {
+	for _, tc := range []struct{ line, want string }{
+		{"May. 3, 1994", "1994-05-03"},
+		{"3 May. 1994", "1994-05-03"},
+		{"3 January. 1994", ""},
+		{"August. 3, 1994", ""},
+	} {
+		var candidates noteDateCandidates
+		candidates.collect(tc.line)
+		if tc.want == "" && len(candidates) == 0 {
+			continue
+		}
+		if tc.want == "" || len(candidates) != 1 || len(candidates[0].options) != 1 || candidates[0].options[0] != tc.want {
+			t.Errorf("date candidates for %q = %+v, want %q", tc.line, candidates, tc.want)
+		}
+	}
+}

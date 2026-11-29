@@ -12,7 +12,7 @@ import (
 
 var concertDate = regexp.MustCompile(`^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?$`)
 var unknownDayDate = regexp.MustCompile(`(?i)\b(\d{1,2})[/-]xx[/-](\d{4})\b`)
-var abbreviatedMonthPeriod = regexp.MustCompile(`(?i)\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.`)
+var abbreviatedMonthPeriod = regexp.MustCompile(`(?i)\b(` + shortMonth + `)\.`)
 var tapeDateLabel = regexp.MustCompile(`(?i)(?:^|[.!?]\s+)\s*(the (?:first|second|third|fourth) (?:tape|cassette)(?:\s*\(?tracks?\s+\d+(?:\s*[-–]\s*\d+)?\)?)?(?:,\s*however,)?\s+(?:is|was)\s+(?:clearly\s+)?(?:marked|labeled|labelled)\s+)(\d{1,2}/\d{1,2}/(?:\d{4}|\d{2}))\b`)
 var basenameISODate = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
 
@@ -70,10 +70,16 @@ func (c *noteDateCandidates) collect(line string) {
 
 // Tape labels can contradict a concert header, but do not establish when
 // the show took place. A two-digit year compares only to the header's suffix.
-func (c *noteDateCandidates) collectTapeLabels(line string) {
-	for _, m := range tapeDateLabel.FindAllStringSubmatch(line, -1) {
-		value := m[2]
-		candidate := noteDateCandidate{text: m[1] + value, tapeLabel: true}
+// Return the remaining text for ordinary concert-date collection.
+func (c *noteDateCandidates) collectTapeLabels(line string) string {
+	var rest strings.Builder
+	last := 0
+	for _, m := range tapeDateLabel.FindAllStringSubmatchIndex(line, -1) {
+		rest.WriteString(line[last:m[2]])
+		rest.WriteByte(' ')
+		last = m[5]
+		value := line[m[4]:m[5]]
+		candidate := noteDateCandidate{text: line[m[2]:m[5]], tapeLabel: true}
 		layouts := []string{"1/2/2006", "2/1/2006"}
 		if len(value[strings.LastIndexByte(value, '/')+1:]) == 2 {
 			candidate.shortYear = true
@@ -88,6 +94,11 @@ func (c *noteDateCandidates) collectTapeLabels(line string) {
 			*c = append(*c, candidate)
 		}
 	}
+	if last == 0 {
+		return line
+	}
+	rest.WriteString(line[last:])
+	return rest.String()
 }
 
 func (candidate noteDateCandidate) matchesTapeDate(date string) bool {
