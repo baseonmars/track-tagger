@@ -160,3 +160,66 @@ func TestEmbeddedFFPPreviewBlocksDisguisedManifest(t *testing.T) {
 		t.Fatalf("expected manifest blocker, got %+v, %v", preview, err)
 	}
 }
+
+func TestEmbeddedFingerprintWithCommentPrefix(t *testing.T) {
+	for _, prefix := range []string{"#", ";"} {
+		t.Run(prefix, func(t *testing.T) {
+			e, audio := engineFixture(t, Write)
+			base := prefix + "band-t01.flac"
+			path := filepath.Join(e.Source, base)
+			if err := os.Rename(audio, path); err != nil {
+				t.Fatal(err)
+			}
+			skippedBase := prefix + "band-t02.flac"
+			skipped := filepath.Join(e.Source, skippedBase)
+			renameFixtureAudio(t, skipped, 2)
+			writeFFPFixture(t, skipped, "")
+			manifest := writeFFPFixture(t, path, "")
+			if err := os.Remove(manifest); err != nil {
+				t.Fatal(err)
+			}
+			notes := filepath.Join(e.Source, "notes.txt")
+			data, err := os.ReadFile(notes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			comment := prefix + " historical.flac:" + fixtureFFPChecksum + "\n"
+			before := string(data) + "\n02. Second Song\n\nFLAC fingerprints:\n" + comment + base + ":" + fixtureFFPChecksum + "\n" + skippedBase + ":" + fixtureFFPChecksum + "\n"
+			if err := os.WriteFile(notes, []byte(before), 0644); err != nil {
+				t.Fatal(err)
+			}
+			item := fixturePlan(t, e).Recordings[0]
+			item.RenameFiles = true
+			for i := range item.Tracks {
+				if item.Tracks[i].Path == skipped {
+					item.Tracks[i].Skip = true
+				}
+			}
+			if err := e.SaveReview(item.ID, item); err != nil {
+				t.Fatal(err)
+			}
+			jobs, err := e.Apply(fixturePlan(t, e))
+			if err != nil || len(jobs) != 1 {
+				t.Fatalf("apply: %v %v", jobs, err)
+			}
+			checkNotesBytes(t, notes, []byte(strings.Replace(before, base, "01 First Song.flac", 1)))
+			original, err := os.ReadFile(skipped)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(skipped, append(original, 1), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Undo(jobs[0], true); err == nil {
+				t.Fatal("undo accepted an externally changed fingerprint dependency")
+			}
+			if err := os.WriteFile(skipped, original, 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Undo(jobs[0], true); err != nil {
+				t.Fatal(err)
+			}
+			checkNotesBytes(t, notes, []byte(before))
+		})
+	}
+}

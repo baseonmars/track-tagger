@@ -679,7 +679,8 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 					line = strings.TrimPrefix(line, "\uFEFF")
 				}
 				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+				comment := strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";")
+				if comment && !embeddedFFPCompanion(manifest.Source) {
 					continue
 				}
 				if parts := ffpLine.FindStringSubmatchIndex(line); parts != nil {
@@ -688,6 +689,12 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 						return err
 					}
 					path, ok = md5LocalPath(manifest.Prior, strings.ReplaceAll(name, "\\", "/"))
+					if comment {
+						key := norm.NFC.String(path)
+						_, prior := priors[key]
+						_, source := sourceEvidence[key]
+						ok = ok && (prior || (b.Mode == Write && source))
+					}
 				}
 			}
 			if !ok {

@@ -124,29 +124,33 @@ func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []rena
 		if !embedded && strings.ContainsAny(content, "\x00\r") {
 			return nil, fmt.Errorf("invalid content on line %d", i)
 		}
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+		comment := strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";")
+		if trimmed == "" || (comment && !embedded) {
 			continue
 		}
 		parts := ffpLine.FindStringSubmatchIndex(content)
 		if parts == nil {
-			if embedded && !embeddedFingerprint.MatchString(content) && !(inFingerprintSection && strings.Contains(strings.ToLower(content), ".flac")) {
+			if comment || embedded && !embeddedFingerprint.MatchString(content) && !(inFingerprintSection && strings.Contains(strings.ToLower(content), ".flac")) {
 				continue
 			}
 			return nil, fmt.Errorf("unrecognized fingerprint on line %d", i)
 		}
-		sectionHasEntries = inFingerprintSection
 		rawReference := content[parts[2]:parts[3]]
 		reference, err := decodeFFPReference(rawReference, legacyEncoding)
 		if err != nil {
 			return nil, fmt.Errorf("unsupported filename encoding on line %d: %w", i, err)
 		}
 		relative := filepath.FromSlash(strings.ReplaceAll(reference, "\\", "/"))
+		path := filepath.Join(filepath.Dir(manifestPath), relative)
+		track, exists := tracks[path]
+		if comment && !exists {
+			continue
+		}
+		sectionHasEntries = inFingerprintSection
 		if !filepath.IsLocal(relative) || strings.ContainsAny(relative, ":\x00") ||
 			strings.Contains("/"+filepath.ToSlash(relative)+"/", "/../") {
 			return nil, fmt.Errorf("unsafe filename on line %d", i)
 		}
-		path := filepath.Join(filepath.Dir(manifestPath), relative)
-		track, exists := tracks[path]
 		key := renamePathKey(path)
 		literal := filepath.Join(filepath.Dir(manifestPath), filepath.FromSlash(reference))
 		if _, alternative := tracks[literal]; literal != path && alternative {
