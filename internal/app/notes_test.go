@@ -104,6 +104,32 @@ func TestRecordingWithoutShowNotesCanBeTaggedManually(t *testing.T) {
 	}
 }
 
+func TestNoShowNotesPreservesWaitingAndReviewSafeguards(t *testing.T) {
+	t.Run("incomplete transfer", func(t *testing.T) {
+		e, _ := engineFixture(t, Write)
+		if err := os.Rename(filepath.Join(e.Source, "notes.txt"), filepath.Join(e.Source, "notes.txt.part")); err != nil {
+			t.Fatal(err)
+		}
+		if item := notesItem(t, e); item.Status != "waiting" || item.NoShowNotes {
+			t.Fatalf("expected an incomplete transfer to wait: %+v", item)
+		}
+	})
+	t.Run("stale review", func(t *testing.T) {
+		e, _ := engineFixture(t, Write)
+		item := notesItem(t, e)
+		if err := e.SaveReview(item.ID, item); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(e.Source, "notes.txt")); err != nil {
+			t.Fatal(err)
+		}
+		current := notesItem(t, e)
+		if current.Status != "needs-review" || current.NoShowNotes || current.Reviewed || !strings.Contains(strings.Join(current.ReviewReasons, "\n"), "saved review is stale") {
+			t.Fatalf("expected stale-review warning: %+v", current)
+		}
+	})
+}
+
 func TestAppendNotesLinesPreservesBytesAndLineEndings(t *testing.T) {
 	for _, tc := range []struct{ original, suffix string }{
 		{"\uFEFFArtist: Björk\r\nCredits: Tape holder\r\n", notesSignature + "\r\n"},
@@ -320,8 +346,8 @@ func TestShowNotesDoesNotSelectStandaloneShntoolReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := notesItem(t, e)
-	if item.AddNotesSignature || item.NotesTarget != "" || item.Status != "needs-review" {
-		t.Fatalf("standalone report should supply neither a signature target nor a setlist: %+v", item)
+	if item.AddNotesSignature || item.NotesTarget != "" || item.Status != "completed" || !item.NoShowNotes {
+		t.Fatalf("standalone report should pass like a recording without show notes: %+v", item)
 	}
 	checkNotesBytes(t, report, []byte(shntoolReport))
 }
