@@ -308,7 +308,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			}
 		} else {
 			var decisions []manifestDecision
-			decisions, err = planMD5(item)
+			decisions, err = e.planMD5(item)
 			removals = md5RemovalPaths(decisions)
 		}
 		if err == nil {
@@ -710,7 +710,7 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 	if err != nil {
 		return "", err
 	}
-	removals, err := planMD5(item)
+	removals, err := e.planMD5(item)
 	if err != nil {
 		return "", err
 	}

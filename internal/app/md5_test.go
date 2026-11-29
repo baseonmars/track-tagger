@@ -493,3 +493,67 @@ func TestMD5CleanupWithUnchangedPretaggedFLAC(t *testing.T) {
 		})
 	}
 }
+
+func TestMD5CleanupPreservesValidChecksumForUnchangedCopy(t *testing.T) {
+	e, first := engineFixture(t, Copy)
+	second := filepath.Join(e.Source, "t02.flac")
+	renameFixtureAudio(t, second, 2)
+	read := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	write := func(path string, contents []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, contents, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output := func(path string) string {
+		t.Helper()
+		target, err := e.destination(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return target
+	}
+	apply := func() {
+		t.Helper()
+		if jobs, err := e.Apply(fixturePlan(t, e)); err != nil || len(jobs) != 1 {
+			t.Fatalf("apply: %v, %v", jobs, err)
+		}
+	}
+	notes := filepath.Join(e.Source, "notes.txt")
+	prior := []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. First Song\n02. Second Song\n")
+	write(notes, prior)
+	apply()
+	beforeFirst, beforeSecond := read(output(first)), read(output(second))
+	if bytes.Equal(beforeFirst, read(first)) {
+		t.Fatal("the destination first track must differ from its source")
+	}
+	manifest := filepath.Join(e.Source, "show.md5")
+	checksums := []byte(fmt.Sprintf("%x *t01.flac\n%x *t02.flac\n", md5.Sum(beforeFirst), md5.Sum(beforeSecond)))
+	write(manifest, checksums)
+	apply()
+	checkNotesBytes(t, output(manifest), checksums)
+
+	write(notes, bytes.Replace(prior, []byte("Second Song"), []byte("Updated Song"), 1))
+	item := fixturePlan(t, e).Recordings[0]
+	item.Reviewed, item.CleanupMD5, item.RenameFiles = true, true, false
+	preview, err := e.previewChecksumChanges(item)
+	if err != nil || preview.Blocker != "" || !strings.Contains(preview.Changes, "Keep show.md5.") {
+		t.Fatalf("preview: %+v, %v", preview, err)
+	}
+	if err := e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	apply()
+	checkNotesBytes(t, output(first), beforeFirst)
+	if bytes.Equal(read(output(second)), beforeSecond) {
+		t.Fatal("expected the destination second track to change")
+	}
+	checkNotesBytes(t, output(manifest), checksums)
+}

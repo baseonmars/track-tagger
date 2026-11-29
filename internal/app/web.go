@@ -370,7 +370,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	var decisions []manifestDecision
 	var err error
 	if item.CleanupMD5 {
-		decisions, err = assessMD5(item)
+		decisions, err = e.assessMD5(item)
 		if err != nil {
 			return preview, err
 		}

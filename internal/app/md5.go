@@ -23,7 +23,12 @@ type manifestDecision struct {
 	Remove     bool
 	Stale      bool
 	Reason     string
-	References []string
+	References []manifestReference
+}
+
+type manifestReference struct {
+	path, sum string
+	stale     bool
 }
 
 type trackChecksum struct {
@@ -92,7 +97,7 @@ func classifyMD5(path, expectedHash string, lookup func(string) (trackChecksum, 
 			changed++
 			renamed = renamed || c.renames
 		}
-		d.References = append(d.References, source)
+		d.References = append(d.References, manifestReference{path: source, sum: sum, stale: mismatch})
 		stale = stale || mismatch
 		if !affected && !mismatch {
 			other++
@@ -191,14 +196,14 @@ func assessMD5(item Item) ([]manifestDecision, error) {
 
 // planMD5 selects manifests against pre-tag evidence. A later source edit is
 // rejected by the same full-recording validation used for audio replacements.
-func planMD5(item Item) ([]manifestDecision, error) {
+func (e *Engine) planMD5(item Item) ([]manifestDecision, error) {
 	if !item.CleanupMD5 {
 		return nil, nil
 	}
 	if !item.Reviewed {
 		return nil, fmt.Errorf("MD5 cleanup requires an approved review")
 	}
-	decisions, err := assessMD5(item)
+	decisions, err := e.assessMD5(item)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +214,64 @@ func planMD5(item Item) ([]manifestDecision, error) {
 		}
 	}
 	return removals, nil
+}
+
+func (e *Engine) assessMD5(item Item) ([]manifestDecision, error) {
+	decisions, err := assessMD5(item)
+	if err != nil || e.Mode != Copy || e.store == nil {
+		return decisions, err
+	}
+	for i := range decisions {
+		d := &decisions[i]
+		if !d.Remove || !d.Stale {
+			continue
+		}
+		matches, err := e.staleMD5MatchesCopy(*d)
+		if err != nil {
+			return nil, err
+		}
+		if matches {
+			d.Remove = false
+			d.Reason = "Preserve manifest. A checksum that differs from the source still matches a destination FLAC."
+		}
+	}
+	return decisions, nil
+}
+
+// The source proposal alone cannot prove that a previously tagged copy with a
+// matching digest will change. Keep the destination manifest in that case.
+func (e *Engine) staleMD5MatchesCopy(d manifestDecision) (bool, error) {
+	target, err := e.destination(d.Path)
+	if err != nil {
+		return false, err
+	}
+	if hash, err := e.targetAllowed(target); err != nil || hash == "" {
+		return false, err
+	}
+	for _, ref := range d.References {
+		if !ref.stale {
+			continue
+		}
+		target, err := e.destination(ref.path)
+		if err != nil {
+			return false, err
+		}
+		hash, err := e.targetAllowed(target)
+		if err != nil {
+			return false, err
+		}
+		if hash == "" {
+			continue
+		}
+		sum, err := approvedMD5(target, hash)
+		if err != nil {
+			return false, err
+		}
+		if strings.EqualFold(sum, ref.sum) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func md5RemovalPaths(removals []manifestDecision) []string {
@@ -236,8 +299,8 @@ func (d manifestDecision) cleanupLine(root string, renameBatch bool) string {
 func (e *Engine) removeMD5(job string, item *Item, removals []manifestDecision, skipped map[string]string) error {
 	undoInputs := make(map[string]string)
 	for _, removal := range removals {
-		for _, src := range removal.References {
-			target, err := e.destination(src)
+		for _, ref := range removal.References {
+			target, err := e.destination(ref.path)
 			if err != nil {
 				return err
 			}
