@@ -66,7 +66,14 @@ func (e *Engine) completedInputs(dir string) map[string]media.FileStamp {
 		return nil
 	}
 	paths, symlinks, err := catalog.RecordingFiles(dir)
-	if err != nil || symlinks || len(paths) == 0 {
+	if err != nil {
+		return nil
+	}
+	return completedInputStamps(paths, symlinks)
+}
+
+func completedInputStamps(paths []string, symlinks bool) map[string]media.FileStamp {
+	if symlinks || len(paths) == 0 {
 		return nil
 	}
 	stamps := make(map[string]media.FileStamp, len(paths))
@@ -80,16 +87,24 @@ func (e *Engine) completedInputs(dir string) map[string]media.FileStamp {
 	return stamps
 }
 
-func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewState, inputs map[string]media.FileStamp) (Item, webui.Recording, bool) {
-	var snapshot completedPreview
+// Callers hold mu when retrieving a snapshot from storage.
+func (e *Engine) loadCompletedPreview(id string) []byte {
 	var raw []byte
-	err := e.store.db.QueryRow("SELECT snapshot FROM completed_previews WHERE id = ?", e.completionKey(d.ID)).Scan(&raw)
-	if err != nil || json.Unmarshal(raw, &snapshot) != nil ||
+	_ = e.store.db.QueryRow("SELECT snapshot FROM completed_previews WHERE id = ?", e.completionKey(id)).Scan(&raw)
+	return raw
+}
+
+func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewState, raw []byte) (Item, webui.Recording, bool) {
+	var snapshot completedPreview
+	if len(raw) == 0 || json.Unmarshal(raw, &snapshot) != nil ||
 		!snapshot.currentVersion() || snapshot.Source != e.Source || snapshot.Policy != e.DatePolicy() ||
 		snapshot.KeepFilenames != e.KeepFilenames || snapshot.DisableAutomaticChecksums != e.DisableAutomaticChecksums ||
 		snapshot.Settle != e.Settle ||
 		snapshot.State != state || snapshot.Item.ID != d.ID || snapshot.Item.Path != d.Path ||
-		snapshot.Item.RelativePath != d.RelativePath || snapshot.Item.Status != "completed" || !maps.Equal(snapshot.Inputs, inputs) {
+		snapshot.Item.RelativePath != d.RelativePath || snapshot.Item.Status != "completed" {
+		return Item{}, webui.Recording{}, false
+	}
+	if inputs := e.completedInputs(d.Path); inputs == nil || !maps.Equal(snapshot.Inputs, inputs) {
 		return Item{}, webui.Recording{}, false
 	}
 	if e.Mode == Copy {
