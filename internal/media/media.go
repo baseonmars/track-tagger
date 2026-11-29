@@ -398,24 +398,35 @@ func picture(path string) (*flac.MetaDataBlock, error) {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxBlock+1))
+	data, contentType, cfg, err := ReadArtwork(f)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxBlock-1024 {
-		return nil, errors.New("artwork too large")
-	}
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	if format != "png" && format != "jpeg" {
-		return nil, errors.New("only JPEG and PNG artwork supported")
-	}
-	p := pic.MetadataBlockPicture{PictureType: pic.PictureTypeFrontCover, MIME: "image/" + format, Width: uint32(cfg.Width), Height: uint32(cfg.Height), ColorDepth: 24, ImageData: data}
+	p := pic.MetadataBlockPicture{PictureType: pic.PictureTypeFrontCover, MIME: contentType, Width: uint32(cfg.Width), Height: uint32(cfg.Height), ColorDepth: 24, ImageData: data}
 	b := p.Marshal()
 	return &b, nil
 }
+
+// ReadArtwork reads a JPEG or PNG within the limit for a FLAC picture block.
+func ReadArtwork(r io.Reader) ([]byte, string, image.Config, error) {
+	const maxArtwork = maxBlock - 1024
+	data, err := io.ReadAll(io.LimitReader(r, maxArtwork+1))
+	if err != nil {
+		return nil, "", image.Config{}, err
+	}
+	if len(data) > maxArtwork {
+		return nil, "", image.Config{}, errors.New("artwork too large")
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", image.Config{}, err
+	}
+	if format != "png" && format != "jpeg" {
+		return nil, "", image.Config{}, errors.New("only JPEG and PNG artwork supported")
+	}
+	return data, "image/" + format, cfg, nil
+}
+
 func StageRestore(src, temp string, metadata []byte) (Info, error) {
 	original, err := Inspect(src)
 	if err != nil {

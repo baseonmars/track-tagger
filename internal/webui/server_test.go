@@ -452,7 +452,7 @@ func TestEditableMetadataMappingsArtworkAndNotes(t *testing.T) {
 	h, _ := New(Config{}, &fakeBackend{})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/recording?id=one", nil))
-	for _, field := range []string{`name="artist"`, `name="album"`, `name="date"`, `name="track_file" value="t01.flac"`, `name="track_title" value="Opening [intro]"`, `name="track_disc"`, `name="track_number"`, `<select id="artwork"`, `<option value="cover.jpg" selected>`, `Original notes &lt;script&gt;unsafe&lt;/script&gt;`} {
+	for _, field := range []string{`name="artist"`, `name="album"`, `name="date"`, `name="track_file" value="t01.flac"`, `name="track_title" value="Opening [intro]"`, `name="track_disc"`, `name="track_number"`, `<select id="artwork"`, `<option value="cover.jpg" data-preview-url="/artwork?candidate=0&amp;fingerprint=source-version-1&amp;recording=one" selected>`, `Original notes &lt;script&gt;unsafe&lt;/script&gt;`} {
 		if !strings.Contains(w.Body.String(), field) {
 			t.Errorf("rendered form missing %s", field)
 		}

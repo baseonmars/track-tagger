@@ -34,7 +34,16 @@
 <p id="note-suggestion-status" role="status"></p>
 <div id="note-suggestion-results"></div>
 </div>{{end}}
-<div class="artwork"><label for="artwork">Artwork<select id="artwork" name="artwork"><option value="">Keep existing artwork</option>{{range $r.Artwork}}<option value="{{.}}" {{if eq . $r.SelectedArtwork}}selected{{end}}>{{base .}}</option>{{end}}</select></label>{{if not $r.Artwork}}<p>No local cover image found.</p>{{end}}</div>
+<div class="artwork">
+<label for="artwork">Artwork</label><select id="artwork" name="artwork">
+<option value="">Keep existing artwork</option>
+{{range $r.Artwork}}<option value="{{.}}" data-preview-url="{{artworkURL $r .}}" {{if eq . $r.SelectedArtwork}}selected{{end}}>{{base .}}</option>{{end}}
+</select>
+{{if $r.Artwork}}
+<div id="artwork-preview">{{with artworkURL $r $r.SelectedArtwork}}<img src="{{.}}" alt="Artwork preview for {{base $r.SelectedArtwork}}">{{end}}</div>
+<p id="artwork-preview-status" role="status"></p>
+{{else}}<p>No local cover image found.</p>{{end}}
+</div>
 {{if or $r.NotesSignatureEnabled $r.HasMD5}}<fieldset class="notes-edit">
 <legend>Show notes</legend>
 {{if $r.NotesSignatureEnabled}}<label class="date-unknown"><input type="checkbox" name="notes_signature" value="yes" {{if $r.AddNotesSignature}}checked{{end}}> Add ‘Tagged with Track Tagger’ to show notes</label>{{end}}

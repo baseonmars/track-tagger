@@ -179,7 +179,7 @@ func New(cfg Config, backend Backend) (http.Handler, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	t, err := template.New("index.html").Funcs(template.FuncMap{"base": displayBase, "title": recordingTitle, "status": statusLabel, "issues": issueSummary, "action": recordingAction, "performerReview": performerReview, "googleSearchURL": googleSearchURL}).ParseFS(assets, "assets/index.html")
+	t, err := template.New("index.html").Funcs(template.FuncMap{"base": displayBase, "title": recordingTitle, "status": statusLabel, "issues": issueSummary, "action": recordingAction, "performerReview": performerReview, "googleSearchURL": googleSearchURL, "artworkURL": artworkURL}).ParseFS(assets, "assets/index.html")
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +234,7 @@ func ServeListener(ctx context.Context, listener net.Listener, h http.Handler) e
 
 func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.cfg.Remote {
 		host := r.Host
@@ -254,6 +254,10 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
+	}
+	if r.URL.Path == "/artwork" {
+		s.artwork(w, r)
+		return
 	}
 	if r.URL.Path == "/audio" {
 		s.audio(w, r)
