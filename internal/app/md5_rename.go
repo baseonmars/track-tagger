@@ -142,6 +142,11 @@ func (m *renameMD5) replacement(outputs []renameOutput) ([]byte, error) {
 				sum = digest
 			}
 		}
+		end := max(entry.nameEnd, entry.sumEnd)
+		size := end - prev + len(name) - (entry.nameEnd - entry.nameStart)
+		if result.Len()+size > maxCompanionBytes {
+			return nil, errManifestTooLarge
+		}
 		if entry.sumStart < entry.nameStart {
 			result.WriteString(m.data[prev:entry.sumStart])
 			result.WriteString(sum)
@@ -155,6 +160,9 @@ func (m *renameMD5) replacement(outputs []renameOutput) ([]byte, error) {
 			result.WriteString(sum)
 			prev = entry.sumEnd
 		}
+	}
+	if result.Len()+len(m.data)-prev > maxCompanionBytes {
+		return nil, errManifestTooLarge
 	}
 	result.WriteString(m.data[prev:])
 	return []byte(result.String()), nil

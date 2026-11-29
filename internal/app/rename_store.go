@@ -105,6 +105,20 @@ func (s *Store) renamePending(source, recording string) (bool, error) {
 	return pending, err
 }
 
+func (s *Store) manifestUndoInputs(job string) (map[string]string, error) {
+	var data []byte
+	err := s.db.QueryRow("SELECT inputs FROM manifest_undo_inputs WHERE job=?", job).Scan(&data)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var inputs map[string]string
+	err = json.Unmarshal(data, &inputs)
+	return inputs, err
+}
+
 func (s *Store) renameLocation(job string) (string, string, error) {
 	var source, path string
 	err := s.db.QueryRow("SELECT source,path FROM rename_history WHERE job=?", job).Scan(&source, &path)
@@ -188,6 +202,15 @@ func (s *Store) finishRename(b *renameBatch, fresh catalog.Recording) error {
 }
 
 func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Recording) error {
+	if len(b.ManifestUndoInputs) > 0 {
+		data, err := json.Marshal(b.ManifestUndoInputs)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO manifest_undo_inputs VALUES(?,?)", b.Job, data); err != nil {
+			return err
+		}
+	}
 	item := b.Item
 	completion := string(b.Mode) + "|" + b.Destination + "|" + item.ID
 	actualPaths := make(map[string]string)

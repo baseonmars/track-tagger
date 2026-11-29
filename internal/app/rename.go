@@ -91,6 +91,8 @@ func renamePathKey(path string) string {
 	return norm.NFC.String(cases.Fold().String(path))
 }
 
+var errManifestTooLarge = errors.New("updated manifest would exceed 4 MiB")
+
 var embeddedFingerprint = regexp.MustCompile(`(?mi)(?:\.flac[ \t]*[: \t][ \t]*[0-9a-f]{8,128}[ \t]*\r?$|^[0-9a-f]{32,128}[ \t]+\*?.+\.flac[ \t]*\r?$|^MD5 \(.+\.flac\) = [0-9a-f]{32}[ \t]*\r?$)`)
 
 func checkRenameManifests(item Item, allowed ...string) error {
@@ -169,6 +171,7 @@ type renameBatch struct {
 	Item                Item
 	Phase               string
 	Outputs             []renameOutput
+	ManifestUndoInputs  map[string]string
 }
 
 func (b renameBatch) root() string {
@@ -600,10 +603,92 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 			o.Metadata, o.FileMode, o.Companion, o.SourceHash = nil, 0, false, ""
 		}
 	}
+	if err := e.rememberManifestUndoInputs(&b, checksums, fingerprints); err != nil {
+		b.removeStages()
+		return "", err
+	}
 	return e.startRename(&b)
 }
 
+// rememberManifestUndoInputs records unchanged dependencies that have no file
+// journal of their own. A prior copy may list different files than the source.
+func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string]*renameMD5, fingerprints map[string][]byte) error {
+	priors := make(map[string]renameOutput, len(b.Outputs))
+	for _, o := range b.Outputs {
+		if o.Prior != "" {
+			priors[renamePathKey(o.Prior)] = o
+		}
+	}
+	sourceEvidence := b.originalEvidence()
+	for _, manifest := range b.Outputs {
+		if manifest.Stage == "" || manifest.Prior == "" {
+			continue
+		}
+		_, checksum := checksums[manifest.Source]
+		_, fingerprint := fingerprints[manifest.Source]
+		if !checksum && !fingerprint {
+			continue
+		}
+		for i, raw := range strings.Split(string(manifest.Metadata), "\n") {
+			line := strings.TrimSuffix(raw, "\r")
+			var path string
+			var ok bool
+			if checksum {
+				start, end, _, _, parsed := md5EntrySpans(line)
+				if parsed {
+					path, ok = md5LocalPath(manifest.Prior, line[start:end])
+				}
+			} else {
+				if i == 0 {
+					line = strings.TrimPrefix(line, "\uFEFF")
+				}
+				if parts := ffpLine.FindStringSubmatchIndex(line); parts != nil {
+					name := strings.ReplaceAll(line[parts[2]:parts[3]], "\\", "/")
+					path, ok = md5LocalPath(manifest.Prior, name)
+				}
+			}
+			if !ok {
+				continue
+			}
+			hash := ""
+			if prior, found := priors[renamePathKey(path)]; found {
+				if prior.Stage != "" || prior.Remove {
+					continue
+				}
+				path, hash = prior.Prior, prior.Before
+			} else if b.Mode == Write {
+				hash = sourceEvidence[norm.NFC.String(path)].SHA256
+			} else {
+				if err := safePath(b.root(), path); err != nil {
+					return err
+				}
+				var err error
+				hash, err = e.store.known(path)
+				if err != nil {
+					return err
+				}
+				if hash == "" {
+					if err := expectRenameHash(path, ""); err != nil {
+						return fmt.Errorf("cannot verify prior checksum manifest reference: %w", err)
+					}
+				}
+			}
+			if hash == "" {
+				continue
+			}
+			if b.ManifestUndoInputs == nil {
+				b.ManifestUndoInputs = make(map[string]string)
+			}
+			b.ManifestUndoInputs[path] = hash
+		}
+	}
+	return nil
+}
+
 func stageRenameManifest(o *renameOutput, replacement []byte, sourceHash string) error {
+	if len(replacement) > maxCompanionBytes {
+		return fmt.Errorf("cannot stage %s: %w", filepath.Base(o.Source), errManifestTooLarge)
+	}
 	path, want := o.Prior, o.Before
 	if path == "" {
 		path, want = o.Source, sourceHash
@@ -987,6 +1072,16 @@ func (b *renameBatch) currentEvidence() (map[string]catalog.Evidence, error) {
 }
 
 func (e *Engine) checkRenameEvidence(b *renameBatch, want map[string]catalog.Evidence) (catalog.Recording, error) {
+	if b.Undo {
+		for path, hash := range b.ManifestUndoInputs {
+			if err := safePath(b.root(), path); err != nil {
+				return catalog.Recording{}, err
+			}
+			if err := expectRenameHash(path, hash); err != nil {
+				return catalog.Recording{}, fmt.Errorf("undo refused: file referenced by a checksum manifest changed: %w", err)
+			}
+		}
+	}
 	if b.Mode == Copy && b.Undo {
 		return catalog.Recording{}, nil
 	}
@@ -1090,6 +1185,10 @@ func (e *Engine) undoRename(job, source, path string, files []FileJournal) error
 		return errors.New("recording path changed before undo")
 	}
 	b := renameBatch{Key: "undo-" + job, Job: job, Source: source, Mode: Write, Undo: true, Item: Item{Recording: base}, Phase: "evacuating"}
+	b.ManifestUndoInputs, err = e.store.manifestUndoInputs(job)
+	if err != nil {
+		return err
+	}
 	originals := make(map[string]FileJournal)
 	for _, f := range files {
 		if f.Status != "committed" || !f.Companion && len(f.Metadata) == 0 {
@@ -1127,6 +1226,11 @@ func (e *Engine) undoCopyRename(job, source, destination string, priors map[stri
 		return err
 	}
 	b := renameBatch{Key: "undo-" + job, Job: job, Source: source, Destination: destination, Mode: Copy, Undo: true, Item: item, Phase: "evacuating"}
+	var err error
+	b.ManifestUndoInputs, err = e.store.manifestUndoInputs(job)
+	if err != nil {
+		return err
+	}
 	originals := make(map[string]FileJournal)
 	for _, f := range files {
 		if f.Status != "committed" {

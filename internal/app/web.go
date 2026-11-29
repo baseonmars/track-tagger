@@ -407,12 +407,8 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	for _, d := range decisions {
 		name := checksumPreviewName(item.Path, d.Path)
 		switch {
-		case !item.CleanupMD5:
+		case !item.CleanupMD5 && !managed[d.Path]:
 			lines = append(lines, "Keep "+name+". MD5 cleanup is off.")
-			if managed[d.Path] {
-				blockers = append(blockers, "Applying changes requires MD5 cleanup to keep "+name+" valid.")
-				checked = append(checked, d.Path)
-			}
 		case d.Remove && !managed[d.Path]:
 			lines = append(lines, "Remove "+name+". "+d.Reason)
 			checked = append(checked, d.Path)
@@ -473,9 +469,26 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 		}
 	}
 	for _, manifest := range retained {
-		manifestLines, err := previewRetainedMD5(item, manifest, changedCompanions)
+		name := checksumPreviewName(item.Path, manifest.path)
+		if !item.CleanupMD5 && e.Mode == Copy {
+			lines = append(lines, "MD5 cleanup is off for "+name+". Apply checks whether the destination manifest needs an update.")
+			continue
+		}
+		manifestLines, changes, err := previewRetainedMD5(item, manifest, changedCompanions)
+		if errors.Is(err, errManifestTooLarge) {
+			lines = append(lines, "Keep "+name+".")
+			blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error()+".")
+			continue
+		}
 		if err != nil {
 			return preview, err
+		}
+		if !item.CleanupMD5 {
+			if changes {
+				blockers = append(blockers, "Applying changes requires MD5 cleanup to keep "+name+" valid.")
+			}
+			lines = append(lines, "Keep "+name+". MD5 cleanup is off.")
+			continue
 		}
 		lines = append(lines, manifestLines...)
 	}
@@ -492,7 +505,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	return preview, nil
 }
 
-func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[string]bool) ([]string, error) {
+func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[string]bool) ([]string, bool, error) {
 	name := checksumPreviewName(item.Path, manifest.path)
 	lines := []string{"Keep " + name + ". Update entries for files changed by this review."}
 	tracks := make(map[string]catalog.Track, len(item.Tracks))
@@ -501,21 +514,24 @@ func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[st
 			tracks[t.Path] = t
 		}
 	}
+	changed := false
+	size := len(manifest.data)
 	for _, entry := range manifest.entries {
 		ref := manifest.data[entry.nameStart:entry.nameEnd]
 		var actions []string
 		if track, ok := tracks[entry.source]; ok {
 			if next := item.ProposedFilename(track); next != "" {
+				size += len(next) - len(filepath.Base(entry.source))
 				path := filepath.Join(filepath.Dir(entry.source), next)
 				actions = append(actions, "rename its entry to "+checksumPreviewName(filepath.Dir(manifest.path), path))
 			}
 			info, err := media.InspectMetadata(entry.source)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			changes, err := media.MetadataWillChange(info, track.Tags, item.Artwork, item.Reviewed)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			if changes {
 				actions = append(actions, "update its whole-file MD5")
@@ -526,10 +542,14 @@ func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[st
 		if len(actions) == 0 {
 			lines = append(lines, "  Keep "+ref+".")
 		} else {
+			changed = true
 			lines = append(lines, "  "+ref+" → "+strings.Join(actions, " and ")+".")
 		}
 	}
-	return lines, nil
+	if size > maxCompanionBytes {
+		return nil, false, errManifestTooLarge
+	}
+	return lines, changed, nil
 }
 
 func checksumPreviewName(root, path string) string {

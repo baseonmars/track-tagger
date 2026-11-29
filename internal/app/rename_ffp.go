@@ -50,46 +50,56 @@ func renderRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutpu
 		}
 	}
 
-	lines := strings.Split(string(data), "\n")
-	seen := make(map[string]bool, len(lines))
-	for i, line := range lines {
+	type replacement struct {
+		start, end int
+		name       string
+	}
+	var replacements []replacement
+	text := string(data)
+	size := len(text)
+	seen := make(map[string]bool, len(tracks))
+	i, offset := 0, 0
+	for line := range strings.SplitSeq(text, "\n") {
+		start := offset
+		offset += len(line) + 1
+		i++
 		content := line
-		if i == 0 {
+		if i == 1 {
 			content = strings.TrimPrefix(content, "\uFEFF")
 		}
 		prefix := len(line) - len(content)
 		content = strings.TrimSuffix(content, "\r")
 		trimmed := strings.TrimSpace(content)
 		if strings.ContainsAny(content, "\x00\r") {
-			return nil, fmt.Errorf("invalid content on line %d", i+1)
+			return nil, fmt.Errorf("invalid content on line %d", i)
 		}
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
 			continue
 		}
 		parts := ffpLine.FindStringSubmatchIndex(content)
 		if parts == nil {
-			return nil, fmt.Errorf("unrecognized fingerprint on line %d", i+1)
+			return nil, fmt.Errorf("unrecognized fingerprint on line %d", i)
 		}
 		reference := content[parts[2]:parts[3]]
 		relative := filepath.FromSlash(strings.ReplaceAll(reference, "\\", "/"))
 		if !filepath.IsLocal(relative) || strings.ContainsAny(relative, ":\x00") ||
 			strings.Contains("/"+filepath.ToSlash(relative)+"/", "/../") {
-			return nil, fmt.Errorf("unsafe filename on line %d", i+1)
+			return nil, fmt.Errorf("unsafe filename on line %d", i)
 		}
 		path := filepath.Join(filepath.Dir(manifest.Path), relative)
 		track, exists := tracks[path]
 		key := renamePathKey(path)
 		literal := filepath.Join(filepath.Dir(manifest.Path), filepath.FromSlash(reference))
 		if _, alternative := tracks[literal]; literal != path && alternative {
-			return nil, fmt.Errorf("ambiguous path separator on line %d: %s", i+1, reference)
+			return nil, fmt.Errorf("ambiguous path separator on line %d: %s", i, reference)
 		}
 		if !exists || seen[key] || trackPaths[key] != 1 {
-			return nil, fmt.Errorf("unmatched or duplicate FLAC filename on line %d: %s", i+1, reference)
+			return nil, fmt.Errorf("unmatched or duplicate FLAC filename on line %d: %s", i, reference)
 		}
 		if parts[2] > 0 {
 			indented := filepath.Join(filepath.Dir(manifest.Path), filepath.FromSlash(strings.ReplaceAll(content[:parts[3]], "\\", "/")))
 			if _, exists := tracks[indented]; exists {
-				return nil, fmt.Errorf("ambiguous leading whitespace on line %d: %s", i+1, reference)
+				return nil, fmt.Errorf("ambiguous leading whitespace on line %d: %s", i, reference)
 			}
 		}
 		seen[key] = true
@@ -123,10 +133,24 @@ func renderRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutpu
 			continue
 		}
 		base := parts[2] + strings.LastIndexAny(reference, "/\\") + 1
-		lines[i] = line[:prefix+base] + basename + line[prefix+parts[3]:]
+		size += len(basename) - (parts[3] - base)
+		replacements = append(replacements, replacement{start + prefix + base, start + prefix + parts[3], basename})
 	}
 	if len(seen) == 0 {
 		return nil, fmt.Errorf("no FLAC fingerprints found")
 	}
-	return []byte(strings.Join(lines, "\n")), nil
+	if size > maxCompanionBytes {
+		return nil, errManifestTooLarge
+	}
+	if len(replacements) == 0 {
+		return data, nil
+	}
+	result := make([]byte, 0, size)
+	prev := 0
+	for _, change := range replacements {
+		result = append(result, data[prev:change.start]...)
+		result = append(result, change.name...)
+		prev = change.end
+	}
+	return append(result, data[prev:]...), nil
 }

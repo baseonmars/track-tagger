@@ -554,3 +554,52 @@ func TestWebChecksumPreviewShowsFFPAndMixedMD5Changes(t *testing.T) {
 		checkNotesBytes(t, filepath.Join(e.Source, name), content)
 	}
 }
+
+func TestWebChecksumPreviewOptOutAllowsChangesOutsideManagedMD5(t *testing.T) {
+	e, audio := engineFixture(t, Write)
+	data, err := os.ReadFile(audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notesPath := filepath.Join(e.Source, "notes.txt")
+	notes, err := os.ReadFile(notesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes = append(notes, []byte("02. Second Song\n")...)
+	manifest := fmt.Sprintf("%x *t01.flac\n%x *notes.txt\n", md5.Sum(data), md5.Sum(notes))
+	for name, content := range map[string][]byte{"t02.flac": data, "notes.txt": notes, "mixed.md5": []byte(manifest)} {
+		if err := os.WriteFile(filepath.Join(e.Source, name), content, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item := fixturePlan(t, e).Recordings[0]
+	item.RenameFiles, item.CleanupMD5 = true, true
+	if err := e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := e.Apply(fixturePlan(t, e)); err != nil || len(jobs) != 1 {
+		t.Fatalf("establish managed manifest: %v, %v", jobs, err)
+	}
+	s := realWeb(t, e, true)
+	_, page := s.recordingPage()
+	form := renderedForm(t, page, "/review")
+	form.Del("cleanup_md5")
+	form.Del("rename_files")
+	check := func(titles ...string) webui.ChecksumPreview {
+		t.Helper()
+		form["track_title"] = titles
+		body := s.request(http.MethodPost, "/preview-checksums", form, http.StatusOK)
+		var preview webui.ChecksumPreview
+		if err := json.Unmarshal([]byte(body), &preview); err != nil {
+			t.Fatal(err)
+		}
+		return preview
+	}
+	if preview := check("First Song", "Edited Second Song"); preview.Blocker != "" {
+		t.Fatalf("edit outside manifest should be allowed: %+v", preview)
+	}
+	if preview := check("Edited First Song", "Second Song"); !strings.Contains(preview.Blocker, "requires MD5 cleanup") {
+		t.Fatalf("edit covered by manifest should require approval: %+v", preview)
+	}
+}
