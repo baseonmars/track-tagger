@@ -1,6 +1,7 @@
 package media
 
 import (
+	"fmt"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -11,10 +12,11 @@ const previewUnavailableAttributes = windows.FILE_ATTRIBUTE_OFFLINE |
 	windows.FILE_ATTRIBUTE_DIRECTORY | windows.FILE_ATTRIBUTE_DEVICE
 
 type previewFileBasicInfo struct {
-	CreationTime   windows.Filetime
-	LastAccessTime windows.Filetime
-	LastWriteTime  windows.Filetime
-	ChangeTime     windows.Filetime
+	// Windows uses LARGE_INTEGER fields with 8-byte alignment.
+	CreationTime   int64
+	LastAccessTime int64
+	LastWriteTime  int64
+	ChangeTime     int64
 	Attributes     uint32
 	_              uint32
 }
@@ -51,7 +53,7 @@ func PreviewFileStamp(path string) (FileStamp, error) {
 	}
 	if err = windows.GetFileInformationByHandleEx(handle, windows.FileAttributeTagInfo,
 		(*byte)(unsafe.Pointer(&attrTag)), uint32(unsafe.Sizeof(attrTag))); err != nil {
-		return FileStamp{}, err
+		return FileStamp{}, fmt.Errorf("read Windows file attributes: %w", err)
 	}
 	const nameSurrogate = 0x20000000
 	if attrTag.Attributes&previewUnavailableAttributes != 0 ||
@@ -61,28 +63,30 @@ func PreviewFileStamp(path string) (FileStamp, error) {
 	var basic previewFileBasicInfo
 	if err = windows.GetFileInformationByHandleEx(handle, windows.FileBasicInfo,
 		(*byte)(unsafe.Pointer(&basic)), uint32(unsafe.Sizeof(basic))); err != nil {
-		return FileStamp{}, err
+		return FileStamp{}, fmt.Errorf("read Windows file timestamps: %w", err)
 	}
 	var id previewFileIDInfo
 	if err = windows.GetFileInformationByHandleEx(handle, windows.FileIdInfo,
 		(*byte)(unsafe.Pointer(&id)), uint32(unsafe.Sizeof(id))); err != nil {
-		return FileStamp{}, err
+		return FileStamp{}, fmt.Errorf("read Windows file identity: %w", err)
 	}
 	var info windows.ByHandleFileInformation
 	if err = windows.GetFileInformationByHandle(handle, &info); err != nil {
-		return FileStamp{}, err
+		return FileStamp{}, fmt.Errorf("read Windows file size: %w", err)
 	}
 	size := int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow)
 	if size <= 0 || basic.Attributes&previewUnavailableAttributes != 0 {
 		return FileStamp{}, ErrWaiting
 	}
-	if basic.ChangeTime == (windows.Filetime{}) || id.FileID == ([2]uint64{}) {
+	if basic.ChangeTime == 0 || id.FileID == ([2]uint64{}) {
 		return FileStamp{}, errNoFileStamp
 	}
+	// Windows timestamps count 100-nanosecond ticks since 1601-01-01.
+	const unixEpoch = 116444736000000000
 	return FileStamp{
 		Size:       size,
-		ModTime:    basic.LastWriteTime.Nanoseconds(),
-		ChangeTime: basic.ChangeTime.Nanoseconds(),
+		ModTime:    (basic.LastWriteTime - unixEpoch) * 100,
+		ChangeTime: (basic.ChangeTime - unixEpoch) * 100,
 		Volume:     id.Volume,
 		FileID:     id.FileID,
 	}, nil
