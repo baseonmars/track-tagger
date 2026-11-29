@@ -62,3 +62,9 @@ html[data-layout=compact] main:has(#recording-library)>.intro{margin:0 0 6px;fon
 .review-section-heading{display:flex;align-items:center;justify-content:space-between;gap:.5rem 1rem;flex-wrap:wrap}
 #refresh-checksum-preview[hidden] { display:none; }
 #review-help { white-space:pre-line; }
+
+.artwork select { font-size:.85rem; }
+#artwork-preview img { display:block; max-width:100%; max-height:12rem; border:1px solid var(--line); border-radius:3px; }
+#artwork-preview img[hidden] { display:none; }
+#artwork-preview-status:empty { margin:0; }
+.compact-review #artwork-preview img { max-height:9rem; }
