@@ -16,6 +16,7 @@
 @property(nonatomic, strong) NSButton *usDates;
 @property(nonatomic, strong) NSButton *noteSuggestions;
 @property(nonatomic, strong) NSButton *renameFLACFiles;
+@property(nonatomic, strong) NSButton *updateChecksums;
 @property(nonatomic, strong) NSTextField *status;
 @property(nonatomic, strong) NSTextField *details;
 @property(nonatomic, strong) NSTextField *reviewURL;
@@ -42,7 +43,7 @@ static TTLauncher *launcher;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 374)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 408)
                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                                backing:NSBackingStoreBuffered
                                                  defer:NO];
@@ -73,6 +74,7 @@ static TTLauncher *launcher;
     self.noteSuggestions = [NSButton checkboxWithTitle:@"Offer suggestions from show notes" target:self action:@selector(changeNoteSuggestionPreference:)];
     self.noteSuggestions.state = [NSUserDefaults.standardUserDefaults boolForKey:@"NoteSuggestions"] ? NSControlStateValueOn : NSControlStateValueOff;
     self.renameFLACFiles = [NSButton checkboxWithTitle:@"Rename FLAC files" target:self action:@selector(changeRenamePreference:)];
+    self.updateChecksums = [NSButton checkboxWithTitle:@"Automatically update verified checksums" target:self action:@selector(changeChecksumPreference:)];
     NSGridView *folders = [NSGridView gridViewWithViews:@[
         @[[NSTextField labelWithString:@"Music folder"], self.source, self.chooseSource],
         @[[NSTextField labelWithString:@"Copy destination"], self.destination, self.chooseDestination],
@@ -104,7 +106,7 @@ static TTLauncher *launcher;
     self.details.textColor = NSColor.secondaryLabelColor;
     self.details.selectable = YES;
 
-    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, actions, state, self.details]];
+    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, self.updateChecksums, actions, state, self.details]];
     layout.orientation = NSUserInterfaceLayoutOrientationVertical;
     layout.alignment = NSLayoutAttributeLeading;
     layout.spacing = 14;
@@ -121,6 +123,7 @@ static TTLauncher *launcher;
 
     [self showState:TTStopped url:@"" message:@""];
     self.renameFLACFiles.state = ttReadRenamePreference() > 0 ? NSControlStateValueOn : NSControlStateValueOff;
+    self.updateChecksums.state = ttReadChecksumPreference() > 0 ? NSControlStateValueOn : NSControlStateValueOff;
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     if (@available(macOS 14.0, *)) {
@@ -141,6 +144,7 @@ static TTLauncher *launcher;
     self.usDates.enabled = stopped;
     self.noteSuggestions.enabled = stopped;
     self.renameFLACFiles.enabled = stopped;
+    self.updateChecksums.enabled = stopped;
     self.mode.enabled = stopped;
     self.source.enabled = stopped;
     self.chooseSource.enabled = stopped;
@@ -163,6 +167,13 @@ static TTLauncher *launcher;
     BOOL enabled = self.renameFLACFiles.state == NSControlStateValueOn;
     if (!ttSaveRenamePreference(enabled)) {
         self.renameFLACFiles.state = enabled ? NSControlStateValueOff : NSControlStateValueOn;
+    }
+}
+
+- (void)changeChecksumPreference:(id)sender {
+    BOOL enabled = self.updateChecksums.state == NSControlStateValueOn;
+    if (!ttSaveChecksumPreference(enabled)) {
+        self.updateChecksums.state = enabled ? NSControlStateValueOff : NSControlStateValueOn;
     }
 }
 
@@ -204,13 +215,18 @@ static TTLauncher *launcher;
         return;
     }
     self.renameFLACFiles.state = renameFLACFiles ? NSControlStateValueOn : NSControlStateValueOff;
+    int updateChecksums = ttReadChecksumPreference();
+    if (updateChecksums < 0) {
+        return;
+    }
+    self.updateChecksums.state = updateChecksums ? NSControlStateValueOn : NSControlStateValueOff;
     NSString *source = self.source.stringValue;
     NSString *destination = self.destination.stringValue;
     ttStart((char *)(source.length ? source.fileSystemRepresentation : ""),
             (char *)(destination.length ? destination.fileSystemRepresentation : ""),
             (int)self.mode.indexOfSelectedItem, self.usDates.state == NSControlStateValueOn,
             self.noteSuggestions.state == NSControlStateValueOn,
-            renameFLACFiles);
+            renameFLACFiles, updateChecksums);
 }
 
 - (void)stopService:(id)sender { ttStop(); }

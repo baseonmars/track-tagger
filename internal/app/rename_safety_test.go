@@ -101,6 +101,7 @@ func TestUnreviewedRenameCopyPreservesOwnedMetadata(t *testing.T) {
 
 func TestRestoreOwnedCopyNamesWithManifest(t *testing.T) {
 	e, original := engineFixture(t, Copy)
+	e.DisableAutomaticChecksums = true
 	e.KeepFilenames = false
 	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
 		t.Fatal(err)
@@ -127,6 +128,7 @@ func TestRenameAndApprovedMD5CleanupShareUndo(t *testing.T) {
 		for _, tagsChange := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/tags-change=%t", mode, tagsChange), func(t *testing.T) {
 				e, audio := engineFixture(t, mode)
+				e.DisableAutomaticChecksums = true
 				if !tagsChange {
 					alreadyTagged(t, audio, fixturePlan(t, e).Recordings[0].Tracks[0].Tags, "")
 				}
@@ -248,6 +250,7 @@ func TestRenameAndMD5CleanupPreserveBlockingManifests(t *testing.T) {
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			e, audio := engineFixture(t, Write)
+			e.DisableAutomaticChecksums = true
 			before := checkedHash(t, audio)
 			eligible, checksum := writeRenameManifest(t, audio, "checksums.md5", "%x *%s\n")
 			blocking := eligible

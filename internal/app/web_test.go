@@ -499,6 +499,7 @@ func TestReviewUpdatesAutomaticallyCompletedRecording(t *testing.T) {
 
 func TestWebChecksumPreviewShowsFFPAndMixedMD5Changes(t *testing.T) {
 	e, audio := engineFixture(t, DryRun)
+	e.DisableAutomaticChecksums = true
 	data, err := os.ReadFile(audio)
 	if err != nil {
 		t.Fatal(err)
@@ -557,6 +558,7 @@ func TestWebChecksumPreviewShowsFFPAndMixedMD5Changes(t *testing.T) {
 
 func TestWebChecksumPreviewOptOutAllowsChangesOutsideManagedMD5(t *testing.T) {
 	e, audio := engineFixture(t, Write)
+	e.DisableAutomaticChecksums = true
 	data, err := os.ReadFile(audio)
 	if err != nil {
 		t.Fatal(err)

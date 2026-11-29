@@ -47,7 +47,11 @@ func (s *Store) startRename(b *renameBatch) error {
 	}
 	defer tx.Rollback()
 	if !b.Undo {
-		if _, err = tx.Exec("INSERT INTO jobs VALUES(?,?,?,?)", b.Job, b.Item.ID, "running", "filename and metadata update"); err != nil {
+		summary := "metadata update"
+		if renameMovesAudio(b.Item, b.Outputs) {
+			summary = "filename and metadata update"
+		}
+		if _, err = tx.Exec("INSERT INTO jobs VALUES(?,?,?,?)", b.Job, b.Item.ID, "running", summary); err != nil {
 			return err
 		}
 	}

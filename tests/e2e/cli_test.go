@@ -80,6 +80,15 @@ func setup(t *testing.T) fixture {
 	write(t, filepath.Join(show, "checksums.md5"), []byte("original checksums retained verbatim\n"))
 	return f
 }
+func setupWithChecksumOptOut(t *testing.T) fixture {
+	t.Helper()
+	f := setup(t)
+	if err := preferences.SetAutomaticChecksums(false); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
 func write(t *testing.T, path string, b []byte) {
 	t.Helper()
 	if err := os.WriteFile(path, b, 0644); err != nil {
@@ -154,7 +163,7 @@ func jobs(t *testing.T, state string) []app.Job {
 }
 
 func TestPreviewAndModeExclusivity(t *testing.T) {
-	f := setup(t)
+	f := setupWithChecksumOptOut(t)
 	before := snapshot(t, f.source)
 	out := run(t, true, "scan", f.source, "--json", "--state", f.state, "--settle", "0s", "--rename-files=false")
 	var p app.Plan
@@ -175,7 +184,7 @@ func TestPreviewAndModeExclusivity(t *testing.T) {
 }
 
 func TestCopySourceIdentityCollisionsAndIdempotence(t *testing.T) {
-	f := setup(t)
+	f := setupWithChecksumOptOut(t)
 	before := snapshot(t, f.source)
 	args := []string{"scan", f.source, "--copy", f.dest, "--state", f.state, "--settle", "0s", "--rename-files=false"}
 	run(t, true, args...)
@@ -214,7 +223,7 @@ func TestCopySourceIdentityCollisionsAndIdempotence(t *testing.T) {
 	unchanged(t, f.dest, edited)
 	unchanged(t, f.source, before)
 	t.Run("unrelated output", func(t *testing.T) {
-		g := setup(t)
+		g := setupWithChecksumOptOut(t)
 		if err := os.MkdirAll(filepath.Join(g.dest, "show"), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -226,7 +235,7 @@ func TestCopySourceIdentityCollisionsAndIdempotence(t *testing.T) {
 }
 
 func TestWriteUndoRestoresOriginalMetadata(t *testing.T) {
-	f := setup(t)
+	f := setupWithChecksumOptOut(t)
 	before := snapshot(t, f.source)
 	run(t, true, "scan", f.source, "--write", "--state", f.state, "--settle", "0s", "--rename-files=false")
 	if reflect.DeepEqual(before, snapshot(t, f.source)) {
@@ -244,7 +253,7 @@ func TestWriteUndoRestoresOriginalMetadata(t *testing.T) {
 }
 
 func TestUndoRefusesExternalChanges(t *testing.T) {
-	f := setup(t)
+	f := setupWithChecksumOptOut(t)
 	run(t, true, "scan", f.source, "--write", "--state", f.state, "--settle", "0s", "--rename-files=false")
 	j := jobs(t, f.state)
 	if len(j) != 1 {
@@ -266,7 +275,7 @@ func TestUndoRefusesExternalChanges(t *testing.T) {
 }
 
 func TestCopyUndoRestoresMetadataAndKeepsCopies(t *testing.T) {
-	f := setup(t)
+	f := setupWithChecksumOptOut(t)
 	before := snapshot(t, f.source)
 	run(t, true, "scan", f.source, "--copy", f.dest, "--state", f.state, "--settle", "0s", "--rename-files=false")
 	j := jobs(t, f.state)
@@ -288,7 +297,7 @@ func TestOverlappingTreesAreRejectedWithoutChanges(t *testing.T) {
 }
 
 func TestSavedPlanRequiresModeAndRejectsStaleInputs(t *testing.T) {
-	f := setup(t)
+	f := setupWithChecksumOptOut(t)
 	before := snapshot(t, f.source)
 	plan := filepath.Join(t.TempDir(), "plan.json")
 	run(t, true, "scan", f.source, "--plan", plan, "--state", f.state, "--settle", "0s", "--rename-files=false")
@@ -471,7 +480,7 @@ func TestRenameCLIResumesWithoutVisibleAudio(t *testing.T) {
 }
 
 func TestAmbiguousDateOption(t *testing.T) {
-	f := setup(t)
+	f := setupWithChecksumOptOut(t)
 	show := filepath.Join(f.source, "show")
 	write(t, filepath.Join(show, "notes.txt"), []byte("Artist: Trio\nDate: 03/04/1970\nVenue: Hall\nCity: London\n01. Opening\n02. Finale\n"))
 	before := snapshot(t, f.source)

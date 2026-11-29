@@ -23,6 +23,10 @@ func planRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutput)
 
 // renderRenameFFP uses the embedded PCM checksum, which survives metadata edits.
 func renderRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutput, strict bool) ([]byte, error) {
+	return readRenameFFP(item, manifest, outputs, strict, nil)
+}
+
+func readRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutput, strict bool, fingerprints map[string][16]byte) ([]byte, error) {
 	if err := safePath(item.Path, manifest.Path); err != nil {
 		return nil, err
 	}
@@ -33,7 +37,7 @@ func renderRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutpu
 	if hashBytes(data) != manifest.SHA256 {
 		return nil, fmt.Errorf("manifest changed during validation")
 	}
-	return rewriteFFPLines(item, manifest.Path, data, outputs, nil, strict, false)
+	return rewriteFFPLines(item, manifest.Path, data, outputs, nil, strict, false, fingerprints)
 }
 
 func embeddedFFPCompanion(path string) bool {
@@ -63,10 +67,10 @@ func renderRenameEmbeddedFFP(item Item, ev catalog.Evidence, outputs []renameOut
 	if err != nil {
 		return nil, err
 	}
-	return rewriteFFPLines(item, ev.Path, data, outputs, nil, strict, true)
+	return rewriteFFPLines(item, ev.Path, data, outputs, nil, strict, true, nil)
 }
 
-func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []renameOutput, aliases map[string]string, strict, embedded bool) ([]byte, error) {
+func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []renameOutput, aliases map[string]string, strict, embedded bool, fingerprints map[string][16]byte) ([]byte, error) {
 	legacyEncoding := !utf8.Valid(data)
 	if legacyEncoding && !embedded {
 		return nil, fmt.Errorf("unsupported filename encoding")
@@ -187,6 +191,9 @@ func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []rena
 		if strings.Trim(sum, "0") == "" || !strings.EqualFold(sum, content[parts[4]:parts[5]]) {
 			return nil, fmt.Errorf("PCM checksum is unavailable or does not match %s", reference)
 		}
+		if fingerprints != nil {
+			fingerprints[path] = [16]byte(info.Metadata[26:42])
+		}
 		basename, mapped := targets[path]
 		if !mapped {
 			if outputs != nil {
@@ -270,10 +277,10 @@ func (e *Engine) embeddedFFPOutput(item Item, ev catalog.Evidence, outputs []ren
 				aliases[output.Source] = filepath.Join(filepath.Dir(output.Source), filepath.Base(output.Prior))
 			}
 		}
-		replacement, err = rewriteFFPLines(item, ev.Path, prior, outputs, aliases, strict, true)
+		replacement, err = rewriteFFPLines(item, ev.Path, prior, outputs, aliases, strict, true, nil)
 		return replacement, hash, err
 	}
-	replacement, err = rewriteFFPLines(item, ev.Path, original, outputs, nil, strict, true)
+	replacement, err = rewriteFFPLines(item, ev.Path, original, outputs, nil, strict, true, nil)
 	if err == nil && replacement == nil && hasEmbeddedFingerprint(prior) {
 		// A new source revision removed the fingerprints. Updating the owned
 		// copy still requires approval to retire its previous references.

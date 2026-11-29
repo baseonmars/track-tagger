@@ -33,6 +33,7 @@ type Config struct {
 type Recording struct {
 	HasMD5, HasChecksums  bool
 	CleanupMD5            bool
+	AutomaticChecksums    bool
 	Reviewed              bool
 	PlaybackOnly          bool
 	DateUnknown           bool

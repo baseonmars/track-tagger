@@ -8,17 +8,30 @@ import (
 	"path/filepath"
 )
 
-// The presence of this marker opts the user out of automatic track renaming.
-func keepFilenamesPath() (string, error) {
+const (
+	keepFilenamesMarker    = "keep-original-filenames"
+	disableChecksumsMarker = "disable-automatic-checksums"
+)
+
+func RenameFiles() (bool, error)        { return defaultOnPreference(keepFilenamesMarker) }
+func SetRenameFiles(enabled bool) error { return setDefaultOnPreference(keepFilenamesMarker, enabled) }
+
+func AutomaticChecksums() (bool, error) { return defaultOnPreference(disableChecksumsMarker) }
+func SetAutomaticChecksums(enabled bool) error {
+	return setDefaultOnPreference(disableChecksumsMarker, enabled)
+}
+
+func preferencePath(marker string) (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "track-tagger", "keep-original-filenames"), nil
+	return filepath.Join(dir, "track-tagger", marker), nil
 }
 
-func RenameFiles() (bool, error) {
-	path, err := keepFilenamesPath()
+// The presence of a regular marker file opts the user out of the default.
+func defaultOnPreference(marker string) (bool, error) {
+	path, err := preferencePath(marker)
 	if err != nil {
 		return false, err
 	}
@@ -35,14 +48,14 @@ func RenameFiles() (bool, error) {
 	return false, nil
 }
 
-func SetRenameFiles(enabled bool) error {
-	path, err := keepFilenamesPath()
+func setDefaultOnPreference(marker string, enabled bool) error {
+	path, err := preferencePath(marker)
 	if err != nil {
 		return err
 	}
 	if enabled {
 		// Remove only an existing preference file.
-		on, err := RenameFiles()
+		on, err := defaultOnPreference(marker)
 		if err != nil || on {
 			return err
 		}
@@ -57,7 +70,7 @@ func SetRenameFiles(enabled bool) error {
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if errors.Is(err, os.ErrExist) {
-		_, err = RenameFiles()
+		_, err = defaultOnPreference(marker)
 		return err
 	}
 	if err != nil {

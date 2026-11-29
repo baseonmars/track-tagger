@@ -33,8 +33,9 @@ func (s watchSchedule) observe(item Item, now time.Time) *watchEntry {
 		Tracks                                        any
 		Artwork, Artist, Album, Date                  string
 		NotesEnabled, NotesSignature, CleanupMD5      bool
+		AutomaticChecksums                            bool
 		NotesTarget                                   string
-	}{item.Fingerprint, item.Reviewed, item.DateUnknown, item.RenameFiles, item.IdentifierSafeNames, item.Tracks, item.Artwork, item.Artist, item.Album, item.Date, item.NotesSignatureEnabled, item.AddNotesSignature, item.CleanupMD5, item.NotesTarget})
+	}{item.Fingerprint, item.Reviewed, item.DateUnknown, item.RenameFiles, item.IdentifierSafeNames, item.Tracks, item.Artwork, item.Artist, item.Album, item.Date, item.NotesSignatureEnabled, item.AddNotesSignature, item.CleanupMD5, item.AutomaticChecksums, item.NotesTarget})
 	h := sha256.Sum256(b)
 	key := hex.EncodeToString(h[:])
 	entry := s[item.ID]

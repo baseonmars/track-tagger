@@ -72,6 +72,7 @@ func webRecord(r Item) webui.Recording {
 	// Find checksum evidence without validating manifests while rendering the form.
 	candidate := r
 	candidate.Reviewed = false
+	candidate.AutomaticChecksums = false
 	out.HasChecksums = !r.PlaybackOnly && checkRenameManifests(candidate) != nil
 	md5Paths := md5ManifestPaths(r)
 	for _, ev := range r.Evidence {
@@ -80,8 +81,9 @@ func webRecord(r Item) webui.Recording {
 		}
 	}
 	out.HasMD5 = len(md5Paths) > 0
+	out.AutomaticChecksums = r.AutomaticChecksums
 	// Default the form only. Cleanup requires a saved, approved review.
-	out.CleanupMD5 = r.CleanupMD5 || (out.HasMD5 && !r.PlaybackOnly && !r.Reviewed && !r.hasSavedReview)
+	out.CleanupMD5 = r.CleanupMD5 || (!r.AutomaticChecksums && out.HasMD5 && !r.PlaybackOnly && !r.Reviewed && !r.hasSavedReview)
 	out.NotesSignatureEnabled = r.NotesSignatureEnabled
 	out.AddNotesSignature = r.AddNotesSignature
 	out.NotesTarget = r.NotesTarget
@@ -361,6 +363,8 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 	}
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.FilenameDateEvidence = base.FilenameDateEvidence
+	item.AutomaticChecksums = !e.DisableAutomaticChecksums
+	item.pcmProofs = &e.pcmProofs
 	item.Reviewed = true // Evaluate the draft as it would be applied after approval.
 	return e.previewChecksumChanges(item)
 }
@@ -404,18 +408,38 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	}
 	var lines, blockers, checked, notesLines []string
 	var retained []*renameMD5
+	namesMoving := renameMovesAudio(item, outputs)
+	var tagMD5 map[string]*renameMD5
+	if !namesMoving && item.AutomaticChecksums {
+		var removals []string
+		for _, d := range decisions {
+			if d.Remove && !managed[d.Path] {
+				removals = append(removals, d.Path)
+			}
+		}
+		tagMD5, err = e.automaticTagMD5(item, removals)
+		if err != nil {
+			blockers = append(blockers, err.Error())
+		}
+		batch = batch || len(tagMD5) > 0
+	}
 	for _, d := range decisions {
 		name := checksumPreviewName(item.Path, d.Path)
 		switch {
-		case !item.CleanupMD5 && !managed[d.Path]:
+		case tagMD5[d.Path] != nil:
+			retained = append(retained, tagMD5[d.Path])
+		case !item.CleanupMD5 && !managed[d.Path] && !(item.AutomaticChecksums && namesMoving):
 			lines = append(lines, "Keep "+name+". MD5 cleanup is off.")
 		case d.Remove && !managed[d.Path]:
 			lines = append(lines, "Remove "+name+". "+d.Reason)
 			checked = append(checked, d.Path)
 			notesLines = append(notesLines, d.cleanupLine(item.Path, batch))
-		case renaming || managed[d.Path]:
+		case namesMoving || managed[d.Path]:
 			checked = append(checked, d.Path)
 			manifest, err := planRenameMD5(item, d.Path)
+			if err == nil && item.AutomaticChecksums {
+				err = manifest.checkRenamedPaths(item)
+			}
 			if err != nil {
 				lines = append(lines, "Keep "+name+".")
 				blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
@@ -445,7 +469,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 			continue
 		}
 		name := checksumPreviewName(item.Path, ev.Path)
-		if !renaming && !managed[ev.Path] {
+		if !namesMoving && !managed[ev.Path] {
 			lines = append(lines, "Keep "+name+". No referenced FLAC filenames would change.")
 			continue
 		}
@@ -464,7 +488,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 			lines = append(lines, "Keep "+name+". No referenced FLAC filenames would change.")
 		}
 	}
-	if renameMovesAudio(item, outputs) {
+	if namesMoving {
 		for _, ev := range item.Evidence {
 			if !embeddedFFPCompanion(ev.Path) {
 				continue
@@ -490,7 +514,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	}
 	for _, manifest := range retained {
 		name := checksumPreviewName(item.Path, manifest.path)
-		if !item.CleanupMD5 && e.Mode == Copy {
+		if !item.CleanupMD5 && !item.AutomaticChecksums && e.Mode == Copy {
 			lines = append(lines, "MD5 cleanup is off for "+name+". Apply checks whether the destination manifest needs an update.")
 			continue
 		}
@@ -503,7 +527,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 		if err != nil {
 			return preview, err
 		}
-		if !item.CleanupMD5 {
+		if !item.CleanupMD5 && !item.AutomaticChecksums {
 			if changes {
 				blockers = append(blockers, "Applying changes requires MD5 cleanup to keep "+name+" valid.")
 			}
@@ -527,7 +551,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 
 func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[string]bool) ([]string, bool, error) {
 	name := checksumPreviewName(item.Path, manifest.path)
-	lines := []string{"Keep " + name + ". Update entries for files changed by this review."}
+	lines := []string{"Keep " + name + " and update the affected entries."}
 	tracks := make(map[string]catalog.Track, len(item.Tracks))
 	for _, t := range item.Tracks {
 		if !t.Skip {
@@ -538,6 +562,7 @@ func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[st
 	size := len(manifest.data)
 	for _, entry := range manifest.entries {
 		ref := manifest.data[entry.nameStart:entry.nameEnd]
+		stale := !strings.EqualFold(entry.sourceDigest, manifest.data[entry.sumStart:entry.sumEnd])
 		var actions []string
 		if track, ok := tracks[entry.source]; ok {
 			if next := item.ProposedFilename(track); next != "" {
@@ -553,10 +578,10 @@ func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[st
 			if err != nil {
 				return nil, false, err
 			}
-			if changes {
+			if changes || stale {
 				actions = append(actions, "update its whole-file MD5")
 			}
-		} else if changedCompanions[entry.source] {
+		} else if stale || changedCompanions[entry.source] {
 			actions = append(actions, "update its whole-file MD5")
 		}
 		if len(actions) == 0 {

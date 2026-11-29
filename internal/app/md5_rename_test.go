@@ -97,6 +97,7 @@ func TestRenameUpdatesMixedMD5FromStagedRecording(t *testing.T) {
 
 func TestRenameMD5RejectsDuplicateEntries(t *testing.T) {
 	e, audio := engineFixture(t, Write)
+	e.DisableAutomaticChecksums = true
 	manifest, original := writeRenameManifest(t, audio, "checksums.md5", "%x *%s\r\n")
 	if err := os.WriteFile(manifest, append(original, original...), 0640); err != nil {
 		t.Fatal(err)
@@ -114,6 +115,7 @@ func TestRenameMD5RejectsDuplicateEntries(t *testing.T) {
 
 func TestWriteRetagRefreshesPreviouslyManagedMD5(t *testing.T) {
 	e, audio := engineFixture(t, Write)
+	e.DisableAutomaticChecksums = true
 	read := func(path string) []byte {
 		t.Helper()
 		b, err := os.ReadFile(path)

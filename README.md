@@ -118,13 +118,15 @@ A job is recoverable per file. An interrupted album can contain completed and pe
 
 Track Tagger verifies audio identity during processing. Use a FLAC decoder to check frame CRCs and an independent source to verify download completeness. Keep an independent backup of important collections. Metadata edits change whole-file MD5 checksums, and filename changes can invalidate references in checksum manifests.
 
-When an approved rename changes a filename, Track Tagger updates its verified FLAC fingerprint entries in supported `.ffp` files and in `.txt` or `.nfo` show notes. It checks each fingerprint against the audio checksum stored in the FLAC header and edits just the filename. Prose and historical tool output, such as a shntool length report, keep their original text.
+**Automatically update verified checksums** defaults on. When Track Tagger edits tags or renames tracks, it updates affected entries in supported whole-file MD5 manifests and preserves unaffected entries. If an existing MD5 is stale, Track Tagger can refresh it after verifying the decoded audio against an independent FLAC fingerprint. That verification supports 4- to 24-bit FLAC with a known sample count. Unverified or ambiguous changes require review.
 
-**Clean up whole-file MD5 manifests** defaults on for new reviews. A saved review keeps its previous setting. To remove an eligible manifest, enable cleanup and choose the show-notes file where the removal should be recorded. Track Tagger can remove a manifest if at least one listed FLAC will change and every entry identifies a reviewed FLAC whose checksum already differs, whose contents will change, or whose name will change. The preview and removal entry identify pre-existing checksum mismatches. Copy mode retains an existing destination manifest when a checksum that differs from the source still matches a destination FLAC.
+When filenames change, Track Tagger updates verified filename references in supported `.ffp` files and in `.txt` or `.nfo` show notes. It checks the fingerprint against the FLAC header and changes the filename in the checksum entry. Prose and historical tool output, such as a shntool length report, keep their original text.
 
-During an approved rename, a supported mixed manifest with valid checksums keeps its unaffected entries and receives updated names and checksums for changed files. If a remaining manifest blocks renaming, the review explains why. Clear **Rename FLAC files** to keep the original filenames.
+Preview shows the companion changes. Write mode updates the source manifest in place, and Copy mode updates the destination copy. Track Tagger records these changes for recovery and undo.
 
-Copy mode edits the destination only. History records manifest changes, and Undo restores the prior manifest contents. Use the same state directory for processes that write to the same music tree so writer locking applies.
+Change the preference in the Windows or macOS launcher before starting. The preference applies across music folders and CLI sessions. Use `--update-checksums=false` or `--update-checksums=true` with `scan`, `serve`, `watch`, or `apply` to override it for one command.
+
+When automatic checksum updates are off, **Clean up whole-file MD5 manifests** defaults on for new reviews. Saved reviews keep their previous choice. To remove an eligible manifest, enable cleanup and choose where to record the removal in the show notes. The preview and removal entry identify existing mismatches. Copy mode retains an existing destination manifest when a checksum that differs from the source still matches a destination FLAC. If a companion file blocks a rename, the review explains why. Clear **Rename FLAC files** to keep the original filenames.
 
 ## Web access and services
 

@@ -13,6 +13,7 @@ import (
 
 func TestAssessMD5ChecksExactTagChangeAndOriginalChecksum(t *testing.T) {
 	e, audio := engineFixture(t, Write)
+	e.DisableAutomaticChecksums = true
 	original, err := os.ReadFile(audio)
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +65,7 @@ func TestMD5CleanupApplyAndUndo(t *testing.T) {
 	for _, mode := range []Mode{Write, Copy} {
 		t.Run(string(mode), func(t *testing.T) {
 			e, audio := engineFixture(t, mode)
+			e.DisableAutomaticChecksums = true
 			source, err := os.ReadFile(audio)
 			if err != nil {
 				t.Fatal(err)
@@ -238,9 +240,15 @@ func TestCleanupRequiresSafeNotesBeforeTagging(t *testing.T) {
 }
 
 func TestReviewMD5CleanupDefault(t *testing.T) {
-	for _, hasManifest := range []bool{true, false} {
-		t.Run(fmt.Sprintf("manifest=%t", hasManifest), func(t *testing.T) {
+	for _, tc := range []struct{ hasManifest, automatic bool }{
+		{hasManifest: true, automatic: true},
+		{hasManifest: true, automatic: false},
+		{hasManifest: false, automatic: true},
+	} {
+		hasManifest := tc.hasManifest
+		t.Run(fmt.Sprintf("manifest=%t automatic=%t", hasManifest, tc.automatic), func(t *testing.T) {
 			e, audio := engineFixture(t, DryRun)
+			e.DisableAutomaticChecksums = !tc.automatic
 			if hasManifest {
 				original, err := os.ReadFile(audio)
 				if err != nil {
@@ -257,8 +265,8 @@ func TestReviewMD5CleanupDefault(t *testing.T) {
 			if strings.Contains(page, checkbox) != hasManifest {
 				t.Fatal("cleanup control must appear only when a manifest is present")
 			}
-			if strings.Contains(page, checkbox+" checked") != hasManifest {
-				t.Fatal("new review must preselect cleanup when a manifest is present")
+			if wantChecked := hasManifest && !tc.automatic; strings.Contains(page, checkbox+" checked") != wantChecked {
+				t.Fatal("new review must preselect manual cleanup only with automatic checksum updates disabled")
 			}
 			if item := fixturePlan(t, e).Recordings[0]; item.CleanupMD5 {
 				t.Fatal("browser default must not enable cleanup in an unreviewed plan")
@@ -376,6 +384,7 @@ func TestMD5CleanupWithUnchangedPretaggedFLAC(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s rename=%t valid unchanged=%t", test.mode, test.rename, test.validUnchanged), func(t *testing.T) {
 			e, audio := engineFixture(t, test.mode)
+			e.DisableAutomaticChecksums = true
 			first := filepath.Join(e.Source, "01 First Song.flac")
 			if err := os.Rename(audio, first); err != nil {
 				t.Fatal(err)
@@ -496,6 +505,7 @@ func TestMD5CleanupWithUnchangedPretaggedFLAC(t *testing.T) {
 
 func TestMD5CleanupPreservesValidChecksumForUnchangedCopy(t *testing.T) {
 	e, first := engineFixture(t, Copy)
+	e.DisableAutomaticChecksums = true
 	second := filepath.Join(e.Source, "t02.flac")
 	renameFixtureAudio(t, second, 2)
 	read := func(path string) []byte {
