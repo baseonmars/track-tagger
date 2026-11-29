@@ -102,7 +102,8 @@ func checkRenameManifests(item Item, allowed ...string) error {
 		if extension == "" {
 			extension = "." + name
 		}
-		if (extension == ".md5" || extension == ".ffp") && slices.Contains(allowed, ev.Path) {
+		actualExtension := strings.ToLower(filepath.Ext(ev.Path))
+		if (actualExtension == ".md5" || actualExtension == ".ffp") && slices.Contains(allowed, ev.Path) {
 			continue
 		}
 		switch extension {
@@ -117,7 +118,7 @@ func checkRenameManifests(item Item, allowed ...string) error {
 				}
 				continue
 			}
-			return fmt.Errorf("cannot rename files while checksum manifest %s will remain; approve cleanup of all eligible MD5 manifests or keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
+			return fmt.Errorf("renaming with checksum manifest %s requires approved cleanup. Select Clean up whole-file MD5 manifests to preview changes, or clear Rename FLAC files to keep the current names", filepath.Base(ev.Path))
 		case ".ffp":
 			if !strings.EqualFold(filepath.Ext(ev.Path), ".ffp") {
 				return fmt.Errorf("cannot rename files while checksum manifest %s is present; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
@@ -132,14 +133,13 @@ func checkRenameManifests(item Item, allowed ...string) error {
 		case ".sfv", ".sha", ".sha1", ".sha256", ".sha512", ".crc32":
 			return fmt.Errorf("cannot rename files while checksum manifest %s is present; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
 		}
-		switch strings.ToLower(filepath.Ext(ev.Path)) {
-		case ".txt", ".nfo":
-			data, _, err := readCompanion(ev.Path)
+		if embeddedFFPCompanion(ev.Path) && !slices.Contains(allowed, ev.Path) {
+			data, err := renderRenameEmbeddedFFP(item, ev, nil, false)
 			if err != nil {
 				return fmt.Errorf("cannot check %s for fingerprint entries: %w; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path), err)
 			}
-			if embeddedFingerprint.Match(data) {
-				return fmt.Errorf("cannot rename files while %s contains fingerprint entries; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
+			if data != nil && !item.Reviewed {
+				return fmt.Errorf("cannot rename files while %s contains fingerprint entries; approve a review to update verified FLAC fingerprints", filepath.Base(ev.Path))
 			}
 		}
 	}
@@ -158,6 +158,7 @@ type renameOutput struct {
 	AfterEvidence catalog.Evidence
 	Companion     bool
 	Remove        bool
+	StaleManifest bool `json:",omitempty"`
 	FileMode      os.FileMode
 	SourceHash    string
 }
@@ -359,7 +360,13 @@ func (e *Engine) rewrittenManifest(source string) (bool, error) {
 	return e.store.rewrittenManifest(target)
 }
 
-func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []string) (string, error) {
+func renameMovesAudio(item Item, outputs []renameOutput) bool {
+	return renameWouldChange(item) || slices.ContainsFunc(outputs, func(o renameOutput) bool {
+		return catalog.CanTag(o.Source) && o.Prior != "" && o.Prior != o.Target
+	})
+}
+
+func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manifestDecision) (string, error) {
 	b := renameBatch{Source: e.Source, Destination: e.Destination, Mode: e.Mode, Item: item, Phase: "evacuating", Outputs: outputs}
 	ownedManifests := make(map[string]bool)
 	for _, ev := range item.Evidence {
@@ -375,20 +382,23 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 			ownedManifests[ev.Path] = true
 		}
 	}
-	removals = slices.DeleteFunc(slices.Clone(removals), func(path string) bool {
-		return ownedManifests[path]
+	removals = slices.DeleteFunc(slices.Clone(removals), func(removal manifestDecision) bool {
+		return ownedManifests[removal.Path]
 	})
-	for _, source := range removals {
+	removedPaths := md5RemovalPaths(removals)
+	for _, removal := range removals {
+		source := removal.Path
 		target, err := e.destination(source)
 		if err != nil {
 			return "", err
 		}
 		if e.Mode == Write {
-			b.Outputs = append(b.Outputs, renameOutput{Source: source, Prior: target, Target: target, Remove: true})
+			b.Outputs = append(b.Outputs, renameOutput{Source: source, Prior: target, Target: target, Remove: true, StaleManifest: removal.Stale})
 		} else {
 			for i := range b.Outputs {
 				if b.Outputs[i].Source == source {
 					b.Outputs[i].Remove = true
+					b.Outputs[i].StaleManifest = removal.Stale
 					break
 				}
 			}
@@ -397,7 +407,25 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 	fingerprints := make(map[string][]byte)
 	checksums := make(map[string]*renameMD5)
 	reviewedRename := item.Reviewed && renameWouldChange(item)
+	namesMoving := renameMovesAudio(item, outputs)
 	for _, ev := range item.Evidence {
+		if namesMoving && embeddedFFPCompanion(ev.Path) {
+			replacement, before, err := e.embeddedFFPOutput(item, ev, outputs, true)
+			if err != nil {
+				return "", fmt.Errorf("cannot update fingerprints in %s: %w", filepath.Base(ev.Path), err)
+			}
+			if replacement == nil || hashBytes(replacement) == before {
+				continue
+			}
+			if !item.Reviewed {
+				return "", fmt.Errorf("updating FLAC fingerprints in %s requires approval; save and apply a review for the requested filenames", filepath.Base(ev.Path))
+			}
+			fingerprints[ev.Path] = replacement
+			if e.Mode == Write {
+				b.Outputs = append(b.Outputs, renameOutput{Source: ev.Path, Prior: ev.Path, Target: ev.Path})
+			}
+			continue
+		}
 		if !reviewedRename && !ownedManifests[ev.Path] {
 			continue
 		}
@@ -412,7 +440,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 			}
 			fingerprints[ev.Path] = data
 		case ".md5":
-			if slices.Contains(removals, ev.Path) || (!item.CleanupMD5 && !ownedManifests[ev.Path]) {
+			if slices.Contains(removedPaths, ev.Path) || (!item.CleanupMD5 && !ownedManifests[ev.Path]) {
 				continue
 			}
 			plan, err := planRenameMD5(item, ev.Path)
@@ -460,13 +488,19 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 				continue
 			}
 		}
-		lines = append(lines, renameCleanupLine(item.Path, o.Source))
+		lines = append(lines, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, true))
 	}
 	var note notesEdit
 	if item.Reviewed && item.AddNotesSignature && item.NotesSignatureEnabled {
 		lines = append(lines, notesSignature)
 	}
-	if len(lines) > 0 {
+	if replacement, ok := fingerprints[notesTarget(item)]; len(lines) > 0 && ok {
+		updated, err := appendNotesLines(replacement, lines...)
+		if err != nil {
+			return "", fmt.Errorf("cannot edit %s: %w", filepath.Base(notesTarget(item)), err)
+		}
+		fingerprints[notesTarget(item)] = updated
+	} else if len(lines) > 0 {
 		note = e.planNotesEdit(item, notesTarget(item), lines...)
 		if note.replacement == nil && !note.alreadyPresent {
 			return "", errors.New(note.Reason)
@@ -621,15 +655,17 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 	}
 	sourceEvidence := b.originalEvidence()
 	for _, manifest := range b.Outputs {
-		if manifest.Stage == "" || manifest.Prior == "" {
+		if (manifest.Stage == "" && !manifest.Remove) || manifest.Prior == "" {
 			continue
 		}
 		_, checksum := checksums[manifest.Source]
+		checksum = checksum || manifest.Remove
 		_, fingerprint := fingerprints[manifest.Source]
 		if !checksum && !fingerprint {
 			continue
 		}
-		for i, raw := range strings.Split(string(manifest.Metadata), "\n") {
+		legacyEncoding := fingerprint && !utf8.Valid(manifest.Metadata)
+		for offset, raw := range ffpLines(string(manifest.Metadata), fingerprint && embeddedFFPCompanion(manifest.Source)) {
 			line := strings.TrimSuffix(raw, "\r")
 			var path string
 			var ok bool
@@ -639,12 +675,26 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 					path, ok = md5LocalPath(manifest.Prior, line[start:end])
 				}
 			} else {
-				if i == 0 {
+				if offset == 0 {
 					line = strings.TrimPrefix(line, "\uFEFF")
 				}
+				trimmed := strings.TrimSpace(line)
+				comment := strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";")
+				if comment && !embeddedFFPCompanion(manifest.Source) {
+					continue
+				}
 				if parts := ffpLine.FindStringSubmatchIndex(line); parts != nil {
-					name := strings.ReplaceAll(line[parts[2]:parts[3]], "\\", "/")
-					path, ok = md5LocalPath(manifest.Prior, name)
+					name, err := decodeFFPReference(line[parts[2]:parts[3]], legacyEncoding)
+					if err != nil {
+						return err
+					}
+					path, ok = md5LocalPath(manifest.Prior, strings.ReplaceAll(name, "\\", "/"))
+					if comment {
+						key := norm.NFC.String(path)
+						_, prior := priors[key]
+						_, source := sourceEvidence[key]
+						ok = ok && (prior || (b.Mode == Write && source))
+					}
 				}
 			}
 			if !ok {

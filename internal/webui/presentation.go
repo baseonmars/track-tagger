@@ -135,6 +135,8 @@ func issueSummary(r Recording) []string {
 			} else {
 				label = "The numeric concert date could use month/day or day/month order. Check the notes and enter the date."
 			}
+		case strings.HasPrefix(reason, "conflicting concert dates in tape labels: "):
+			label = "A tape label gives a different date. Check whether all tracks belong to the proposed concert."
 		case reason == "conflicting filename evidence for concert date":
 			if r.Metadata["DATE"] != "" {
 				label = "Filename dates disagree. Check the proposed concert date against the notes and audio filenames."

@@ -264,41 +264,50 @@
   const skips = fields.filter(el => el.name === "track_skip");
   const files = fields.filter(el => el.name === "track_file");
   function snapshot() { return JSON.stringify(fields.map(el => el.type === "checkbox" ? el.checked : el.value)); }
-  const previewChecksums = document.getElementById("preview-checksums");
+  const refreshChecksumPreview = document.getElementById("refresh-checksum-preview");
   const checksumResult = document.getElementById("checksum-preview");
+  let previewDraft, previewTimer;
+  let previewRequest = 0;
+  let previewPending = false;
   let manifestBlocker = "";
-  if (previewChecksums) {
-    let request = 0;
-    form.addEventListener("input", clearPreview);
-    form.addEventListener("change", clearPreview);
-    function clearPreview(event) {
-      if (!fields.includes(event.target)) return;
-      request++;
-      manifestBlocker = "";
-      checksumResult.textContent = "";
-      checksumResult.hidden = true;
-    }
-    previewChecksums.addEventListener("click", async () => {
-      const current = ++request;
-      checksumResult.textContent = "Checking checksum manifests…";
-      checksumResult.hidden = false;
+  function scheduleChecksumPreview(draft, refresh) {
+    if (draft === previewDraft) return;
+    const check = draft !== null && (refresh || previewDraft === undefined);
+    previewDraft = draft;
+    const request = ++previewRequest;
+    window.clearTimeout(previewTimer);
+    manifestBlocker = "";
+    previewPending = check;
+    refreshChecksumPreview.hidden = draft === null || check;
+    checksumResult.hidden = draft === null;
+    checksumResult.textContent = check ? "Checking companion files…" :
+      draft === null ? "" : "Refresh to check companion files for this draft.";
+    if (!check) return;
+    const body = new URLSearchParams(new FormData(form));
+    previewTimer = window.setTimeout(async () => {
       try {
-        const response = await fetch("/preview-checksums", { method: "POST", body: new URLSearchParams(new FormData(form)) });
-        if (!response.ok) {
-          const message = await response.text();
-          if (current === request) checksumResult.textContent = message;
-          return;
-        }
+        const response = await fetch("/preview-checksums", { method: "POST", body });
+        if (!response.ok) throw new Error((await response.text()).trim());
         const preview = await response.json();
-        if (current !== request) return;
+        if (request !== previewRequest) return;
         checksumResult.textContent = [preview.changes, preview.blocker].filter(Boolean).join("\n");
         manifestBlocker = preview.blocker;
-        update();
-      } catch {
-        if (current === request) checksumResult.textContent = "Could not load the checksum preview. Try again.";
+      } catch (error) {
+        if (request !== previewRequest) return;
+        checksumResult.textContent = error.message || "Could not check companion files.";
+        refreshChecksumPreview.hidden = false;
+      } finally {
+        if (request === previewRequest) {
+          previewPending = false;
+          update();
+        }
       }
-    });
+    }, 250);
   }
+  if (refreshChecksumPreview) refreshChecksumPreview.addEventListener("click", () => {
+    previewDraft = undefined;
+    update();
+  });
   const baseline = snapshot();
   let submitting = false;
   let navigationApproved = false;
@@ -320,7 +329,7 @@
     }
     return keys.size > 0 && form.checkValidity();
   }
-  function update() {
+  function update(refreshCompanions = false) {
     updateNotesPreview();
     skips.forEach((el, i) => {
       for (const field of [titles[i], discs[i], numbers[i]]) {
@@ -340,8 +349,14 @@
         proposed ? "Proposed: " + proposed : "Enter a track number and title";
     });
     const formValid = valid();
-    if (previewChecksums) previewChecksums.disabled = form.dataset.validated === "false" || !formValid;
-    const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: snapshot() !== baseline, approved: approve.checked, valid: formValid, submitting, validated: form.dataset.validated !== "false" });
+    const draft = snapshot();
+    const validated = form.dataset.validated !== "false";
+    if (checksumResult) scheduleChecksumPreview(validated && formValid ? draft : null, refreshCompanions);
+    const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== baseline, approved: approve.checked, valid: formValid, submitting, validated });
+    if (state.apply && previewPending) {
+      state.apply = false;
+      state.help = "Checking companion files before applying…";
+    }
     if (manifestBlocker) {
       state.apply = false;
       state.help = manifestBlocker;
@@ -353,7 +368,7 @@
   }
   function edited(event = {}) {
     if (event.target !== approve && fields.includes(event.target)) approve.checked = false;
-    update();
+    update(["cleanup_md5", "rename_files", "notes_signature", "notes_target"].includes(event.target?.name));
   }
   form.addEventListener("input", edited);
   form.addEventListener("change", edited);

@@ -52,7 +52,7 @@ function setup(options={}, fetch, checksumPreview=false) {
  const form = Object.assign(node(),{elements:fields,dataset:{reviewed:'true',writable:'true',status:'ready',...options},checkValidity:()=>true});
  const nodes = {'review-form':form,'save-review':node(),'apply-review':node(),'review-help':node()};
  if (checksumPreview) {
-  for (const id of ['preview-checksums','checksum-preview']) nodes[id]=node();
+  for (const id of ['refresh-checksum-preview','checksum-preview']) nodes[id]=node();
   fields.push(
     Object.assign(input('rename_files','yes','checkbox'), {checked:true}),
     Object.assign(input('cleanup_md5','yes','checkbox'), {checked:true}),
@@ -68,10 +68,21 @@ function setup(options={}, fetch, checksumPreview=false) {
    el.dispatchEvent = event=>form.events[event.type]({target:el});
   }
  }
- const window = Object.assign(node(),{location:{href:'http://localhost/recording?id=1',origin:'http://localhost',pathname:'/recording',search:'?id=1'},confirm:()=>false});
+ const timers = new Map();
+ let timer = 0;
+ const window = Object.assign(node(),{
+   setTimeout(fn){timers.set(++timer, fn); return timer;},
+   clearTimeout(id){timers.delete(id);},
+   location:{href:'http://localhost/recording?id=1',origin:'http://localhost',pathname:'/recording',search:'?id=1'},confirm:()=>false});
  const document = Object.assign(node(),{getElementById:id=>nodes[id],createElement:node,querySelectorAll:()=>[]});
  runInNewContext(readFileSync(require('node:path').join(__dirname,'../assets/review.js'),'utf8'),{document,window,URL,URLSearchParams,FormData:class extends URLSearchParams {},Event,navigator:{},fetch});
- return {form,fields,nodes,window,document};
+ async function checkCompanions() {
+  const pending = [...timers.values()];
+  timers.clear();
+  assert.equal(pending.length, 1);
+  await pending[0]();
+ }
+ return {form,fields,nodes,window,document,checkCompanions};
 }
 test('dirty in-app links require confirmation and avoid a second unload prompt', () => {
  const {fields,form,window,document}=setup();
@@ -134,37 +145,78 @@ test('DOM invalid dates, blank titles, and approval block forged submits',()=>{
  }
  form.events.input(); assert.equal(nodes['save-review'].disabled,false);
 });
-test('checksum preview labels a blocked draft and clears stale results on review edits', async () => {
+test('companion preview checks the draft automatically and replaces stale results', async () => {
  const blocker = 'This manifest blocks renaming';
- let finish;
+ const pending = [];
  const fetch = url => {
   assert.equal(url, '/preview-checksums');
-  return new Promise(resolve => { finish = () => resolve({ok:true,json:async()=>({changes:'Keep artwork entry.',blocker})}); });
+  return new Promise(resolve => pending.push(preview => resolve({ok:true,json:async()=>preview})));
  };
- const {form,fields,nodes} = setup({reviewed:'false',status:'needs-review'}, fetch, true);
- const preview = nodes['preview-checksums'];
+ const {form,fields,nodes,checkCompanions} = setup({reviewed:'false',status:'needs-review'}, fetch, true);
  const result = nodes['checksum-preview'];
  const approve = fields.namedItem('approve');
- const request = preview.events.click();
+ const initial = checkCompanions();
  approve.checked = true;
  form.events.change({target:approve});
- finish();
- await request;
+ assert.equal(nodes['apply-review'].disabled,true);
+ assert.match(nodes['review-help'].textContent,/Checking companion files/);
+ pending.shift()({changes:'Keep artwork entry.',blocker});
+ await initial;
  assert.equal(nodes['apply-review'].disabled,true);
  assert.equal(nodes['save-review'].disabled,false);
  assert.equal(result.textContent,'Keep artwork entry.\n'+blocker);
+ assert.equal(nodes['review-help'].textContent,blocker);
 
- const later = preview.events.click();
- const rename = fields.namedItem('rename_files');
- rename.checked = false;
- form.events.change({target:rename});
- finish();
- await later;
- assert.equal(result.hidden,true);
- assert.equal(result.textContent,'');
+ const cleanup = fields.namedItem('cleanup_md5');
+ cleanup.checked = false;
+ form.events.input({target:cleanup});
+ form.events.change({target:cleanup});
+ const outdated = checkCompanions();
+ cleanup.checked = true;
+ form.events.change({target:cleanup});
+ const latest = checkCompanions();
+ pending.pop()({changes:'Update verified fingerprints in notes.txt.'});
+ await latest;
+ pending.shift()({changes:'Keep artwork entry.',blocker});
+ await outdated;
+ assert.equal(result.hidden,false);
+ assert.equal(result.textContent,'Update verified fingerprints in notes.txt.');
  approve.checked = true;
  form.events.change({target:approve});
  assert.equal(nodes['apply-review'].disabled,false);
+});
+test('text edits invalidate the companion preview without starting another check', async () => {
+ const fetch = async () => ({ok:true,json:async()=>({changes:'Keep the checksum manifest.'})});
+ const {form,fields,nodes,checkCompanions} = setup({}, fetch, true);
+ await checkCompanions();
+ const title = fields.namedItem('track_title');
+ title.value = 'Edited title';
+ form.events.input({target:title});
+ const refresh = nodes['refresh-checksum-preview'];
+ assert.equal(refresh.hidden,false);
+ assert.match(nodes['checksum-preview'].textContent,/Refresh to check/);
+ refresh.events.click();
+ await checkCompanions();
+ assert.equal(refresh.hidden,true);
+ assert.equal(nodes['checksum-preview'].textContent,'Keep the checksum manifest.');
+});
+test('a failed companion check can be retried for the same draft', async () => {
+ let calls = 0;
+ const fetch = async () => {
+  if (++calls === 1) return {ok:false,text:async()=> 'Companions are still being validated.'};
+  return {ok:true,json:async()=>({changes:'Keep the checksum manifest.'})};
+ };
+ const {nodes,checkCompanions} = setup({}, fetch, true);
+ const retry = nodes['refresh-checksum-preview'];
+ const result = nodes['checksum-preview'];
+ assert.equal(retry.hidden,true);
+ await checkCompanions();
+ assert.equal(retry.hidden,false);
+ assert.equal(result.textContent,'Companions are still being validated.');
+ retry.events.click();
+ assert.equal(retry.hidden,true);
+ await checkCompanions();
+ assert.equal(result.textContent,'Keep the checksum manifest.');
 });
 test('DOM keeps actions disabled before library validation',()=>{
  const {form,fields,nodes}=setup({validated:'false'});
