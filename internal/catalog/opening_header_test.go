@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+func TestFourLineOpeningWithAbbreviatedMonth(t *testing.T) {
+	const opening = "Example Blues Revival\nThe Corner Room\nTuscaloosa, Ala.\nJan. 28, 1994\n"
+	const tracks = "\n\nSet 1\n01. Opener      1:18\n"
+	const footer = "\nSource: cassette > recorder\nTransfer: cassette > wav\n\nNotes\nThe band mentioned Birmingham, Ala., during the show.\nThe tape box lists 1/29/94 for another recording.\n\nExample Musician, vocals, drums\n"
+	r := only(t, fixture(t, "show", 1, opening+tracks+footer))
+	if r.Artist != "Example Blues Revival" || r.Venue != "The Corner Room" || r.City != "Tuscaloosa, Ala." || r.Date != "1994-01-28" || r.Album != "1994-01-28 - The Corner Room, Tuscaloosa, Ala." || hasReason(r, "artist inferred") {
+		t.Fatalf("four-line opening: %+v", r)
+	}
+
+	for _, tc := range []struct{ name, notes string }{
+		{"source in venue position", strings.Replace(opening, "The Corner Room", "Source: cassette", 1) + tracks},
+		{"personnel in city position", strings.Replace(opening, "Tuscaloosa, Ala.", "Personnel: Example Musician, drums", 1) + tracks},
+		{"location and date in prose", strings.Replace(opening, "Jan. 28, 1994", "The tape box lists Jan. 28, 1994", 1) + tracks},
+		{"header shape after tracks", tracks + opening},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := only(t, fixture(t, "show", 1, tc.notes))
+			if r.Venue != "" || r.City != "" {
+				t.Fatalf("unexpected header location: %+v", r)
+			}
+		})
+	}
+}
+
 func TestDashOpeningWithTechnicalProvenanceAndSeventeenTracks(t *testing.T) {
 	var notes strings.Builder
 	notes.WriteString("Zero - December 31, 1993\nMystic Theatre - Petaluma, CA\n\n")

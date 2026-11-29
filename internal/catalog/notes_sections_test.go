@@ -1,10 +1,71 @@
 package catalog
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestContinuousSetNumberingMatchesFlatFiles(t *testing.T) {
+	const continuous = "Set 1\n01. First\n02. Second\nSet 2\n03. Third  4:33\n04. Last\n"
+	for _, tc := range []struct {
+		name  string
+		notes string
+		files []string
+		ready bool
+	}{
+		{"continuous sets", continuous, []string{"04 Last.flac", "02 Second.flac", "01 First.flac", "03 set 2 intro.flac"}, true},
+		{"identifier-safe rename", continuous, []string{"01 First.flac", "02 Second.flac", "d1t03 Third on CD 2 03.flac", "04 Last.flac"}, true},
+		{"empty set", strings.Replace(continuous, "Set 2", "Set 2\nSet 3", 1), []string{"01.flac", "02.flac", "03.flac", "04.flac"}, false},
+		{"explicit disc heading", strings.Replace(continuous, "Set 2", "Disc 2", 1), []string{"01.flac", "02.flac", "03.flac", "04.flac"}, false},
+		{"explicit note disc", strings.Replace(continuous, "03.", "d2t03", 1), []string{"01.flac", "02.flac", "03.flac", "04.flac"}, false},
+		{"nonconsecutive sets", strings.Replace(continuous, "Set 2", "Set 3", 1), []string{"01.flac", "02.flac", "03.flac", "04.flac"}, false},
+		{"reset track numbering", strings.Replace(continuous, "03.", "01.", 1), []string{"01.flac", "02.flac", "03.flac", "04.flac"}, false},
+		{"matching gaps", strings.Replace(continuous, "04.", "05.", 1), []string{"01.flac", "02.flac", "03.flac", "05.flac"}, false},
+		{"duplicate audio identifiers", continuous, []string{"01.flac", "02.flac", "03 A.flac", "03 B.flac"}, false},
+		{"unnumbered audio", continuous, []string{"01.flac", "02.flac", "Third.flac", "04.flac"}, false},
+		{"conflicting filename identifier", continuous, []string{"01.flac", "02.flac", "03 t04.flac", "04.flac"}, false},
+		{"explicit second disc filename", continuous, []string{"01.flac", "02.flac", "d2t03 Third.flac", "04.flac"}, false},
+		{"explicit disc folder", continuous, []string{"01.flac", "02.flac", "Disc 1/03.flac", "04.flac"}, false},
+		{"missing file", continuous, []string{"01.flac", "02.flac", "03.flac"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fixture(t, "show", 0, notes("Band", 0)+tc.notes)
+			for _, file := range tc.files {
+				path := filepath.Join(dir, filepath.FromSlash(file))
+				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("fixture audio"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := only(t, dir)
+			if !tc.ready {
+				if r.Status != "needs-review" {
+					t.Fatalf("expected review, got %+v", r)
+				}
+				for _, track := range r.Tracks {
+					if track.Disc == 1 && (track.Title == "Third" || track.Title == "Last") {
+						t.Fatalf("matched a track without sufficient evidence: %+v", track)
+					}
+				}
+				return
+			}
+			if r.Status != "ready" || len(r.Tracks) != len(tc.files) {
+				t.Fatalf("recording did not reconcile: %+v", r)
+			}
+			for index, title := range []string{"First", "Second", "Third", "Last"} {
+				track := r.Tracks[index]
+				if track.Disc != 1 || track.Number != index+1 || track.Title != title {
+					t.Errorf("track = %+v, want disc 1 track %d %q", track, index+1, title)
+				}
+			}
+		})
+	}
+}
 
 func TestCP1252NotesLimitCountsRawBytes(t *testing.T) {
 	// Each Windows-1252 byte expands to two UTF-8 bytes. The input remains
