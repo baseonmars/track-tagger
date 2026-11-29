@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,9 +24,7 @@ func (e *Engine) automaticTagMD5(item Item, removals []string) (map[string]*rena
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	// An owned copy can have different bytes from the source even when the
-	// source FLAC tags already match. Derive Copy digests from its staged outputs.
-	if len(removals) == 0 && e.Mode != Copy {
+	if len(removals) == 0 {
 		changed, err := e.tagMD5InputsChange(item)
 		if err != nil || !changed {
 			return nil, err
@@ -60,6 +59,30 @@ func (e *Engine) tagMD5InputsChange(item Item) (bool, error) {
 		changed, err := media.MetadataWillChange(info, t.Tags, item.Artwork, item.Reviewed)
 		if changed || err != nil {
 			return changed, err
+		}
+	}
+	if e.Mode == Copy {
+		return e.copyHasPriorChecksumInputs(item)
+	}
+	return false, nil
+}
+
+// An existing destination can contain different bytes even if the source tags
+// already match. Validate the manifest before using the existing copy.
+func (e *Engine) copyHasPriorChecksumInputs(item Item) (bool, error) {
+	for _, ev := range item.Evidence {
+		target, err := e.destination(ev.Path)
+		if err != nil {
+			return false, err
+		}
+		if _, err := os.Lstat(target); !os.IsNotExist(err) {
+			return err == nil, err
+		}
+		if e.store != nil && catalog.CanTag(ev.Path) {
+			prior, err := e.store.copyTarget(e.completionKey(item.ID), ev.Path, target)
+			if prior != "" || err != nil {
+				return prior != "", err
+			}
 		}
 	}
 	return false, nil

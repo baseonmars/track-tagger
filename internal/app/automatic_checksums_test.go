@@ -63,6 +63,43 @@ func TestAutomaticChecksumsRequireVerifiedManifestEvidence(t *testing.T) {
 	}
 }
 
+func TestAutomaticChecksumsAllowFreshCopyWithoutByteChanges(t *testing.T) {
+	e, audio := engineFixture(t, Copy)
+	proposal := fixturePlan(t, e).Recordings[0]
+	alreadyTagged(t, audio, proposal.Tracks[0].Tags, proposal.Artwork)
+
+	manifest := filepath.Join(e.Source, "checksums.md5")
+	manifestData := []byte("unrecognized checksum syntax\r\n")
+	if err := os.WriteFile(manifest, manifestData, 0644); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := e.Apply(fixturePlan(t, e)); err != nil || len(jobs) != 1 {
+		t.Fatalf("expected a byte-for-byte copy job: %v, %v", jobs, err)
+	}
+	checkNotesBytes(t, filepath.Join(e.Destination, filepath.Base(audio)), original)
+	checkNotesBytes(t, filepath.Join(e.Destination, filepath.Base(manifest)), manifestData)
+	checkNotesBytes(t, audio, original)
+	checkNotesBytes(t, manifest, manifestData)
+
+	// Recheck after a source revision, when the destination is no longer new.
+	notes := filepath.Join(e.Source, "notes.txt")
+	data, err := os.ReadFile(notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notes, append(data, '\n'), 0644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.Scan()
+	if err != nil || len(p.Recordings) != 1 || p.Recordings[0].Status != "needs-review" {
+		t.Fatalf("expected checksum review for existing copy: %+v, %v", p, err)
+	}
+}
+
 func TestWatchAutomaticallyUpdatesVerifiedFingerprints(t *testing.T) {
 	e, source := engineFixture(t, Write)
 	e.KeepFilenames = false
