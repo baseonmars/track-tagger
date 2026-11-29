@@ -25,7 +25,12 @@
     function card(item) {
       const n = el("article","recording-card"), body = el("div","recording-main");
       body.append(el("span","status",item.status)); const h = el("h2"); h.append(link(item)); body.append(h,el("p","count",`${item.tracks} audio files${item.date ? " | " + item.date : ""}`));
-      const issues = el("ul","issue-summary"); for (const issue of item.issues || []) issues.append(el("li","",issue)); body.append(issues); const action = link(item); action.className="button"; action.textContent=item.action + ""; n.append(body,action); return n;
+      if (item.issues?.length) {
+        const issues = el("ul","issue-summary");
+        for (const issue of item.issues) issues.append(el("li","",issue));
+        body.append(issues);
+      }
+      const action = link(item); action.className="button"; action.textContent=item.action + ""; n.append(body,action); return n;
     }
     function render() {
       const focus = document.activeElement && document.activeElement.dataset.focus, left = library.scrollLeft, top = library.scrollTop;
@@ -49,11 +54,13 @@
           if (p.group && p.filter === "all" && code !== previous) { const tr=el("tr","library-group"), td=el("th","",code === "other" ? "Other recordings" : item.status); td.colSpan=7; tr.append(td); body.append(tr); previous=code; }
           const row=el("tr"); row.dataset.id=item.id;
           for (const value of [item.status,item.artist || "Unknown",null,item.date || "Unknown",String(item.tracks),modified(item),(item.issues || []).join(" | ")]) { const td=el("td"); if(value === null) {td.append(link(item)); td.title=item.relativePath || "";} else {td.textContent=value;td.title=value;} row.append(td); }
-          const cell = row.lastElementChild, details = el("details","row-details"), summary = el("summary","",`${(item.issues || []).length} checks`);
-          details.dataset.focus="details-"+item.id; summary.dataset.focus="summary-"+item.id;
-          details.append(summary,el("p","",item.title),el("p","",item.artist || "Artist unknown"),el("p","",item.relativePath || "Folder unavailable"));
-          for(const issue of item.issues || []) details.append(el("p","",issue));
-          cell.replaceChildren(details);
+          if (item.statusCode !== "completed") {
+            const cell = row.lastElementChild, details = el("details","row-details"), summary = el("summary","",`${(item.issues || []).length} checks`);
+            details.dataset.focus="details-"+item.id; summary.dataset.focus="summary-"+item.id;
+            details.append(summary,el("p","",item.title),el("p","",item.artist || "Artist unknown"),el("p","",item.relativePath || "Folder unavailable"));
+            for(const issue of item.issues || []) details.append(el("p","",issue));
+            cell.replaceChildren(details);
+          }
           body.append(row);
         }
         table.append(head,body); output.push(table);

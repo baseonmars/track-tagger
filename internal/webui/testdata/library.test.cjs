@@ -24,6 +24,19 @@ test('5000 recordings create at most 100 compact data rows and paging preserves 
  const sort=lib.children[0].children[0].children[0].children[0].children[0];document.activeElement=sort;sort.events.click();assert.equal(document.activeElement.dataset.focus,'sort-status');
  lib.scrollLeft=17;lib.updateCards(JSON.parse(nodes['library-data'].textContent));assert.equal(lib.scrollLeft,17);assert.equal(document.activeElement.dataset.focus,'sort-status');
  nodes['library-pagination'].children[2].events.click();assert.equal(lib.children[0].children[1].children.length,100);
+ const updated = [
+  {id:'done',title:'Completed',status:'Completed',statusCode:'completed',tracks:1,issues:null},
+  {id:'review',title:'Needs review',status:'Needs review',statusCode:'needs-review',tracks:1,issues:['Check performer']},
+ ];
+ lib.updateCards(updated);
+ const compactRows = lib.children[0].children[1].children;
+ assert.equal(compactRows.find(row=>row.dataset.id==='done').lastElementChild.children.length,0);
+ assert.equal(compactRows.find(row=>row.dataset.id==='review').lastElementChild.children[0].tag,'details');
+ document.documentElement.dataset.layout='classic';
+ lib.updateCards(updated);
+ const [reviewCard, completedCard] = lib.children;
+ assert.equal(reviewCard.children[0].lastElementChild.className,'issue-summary');
+ assert.equal(completedCard.children[0].lastElementChild.className,'count');
 });
 
 test('layout preference is applied synchronously and storage failures stay usable',()=>{

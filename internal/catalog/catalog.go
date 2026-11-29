@@ -268,10 +268,10 @@ func within(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
-func (policy DatePolicy) build(root, dir string, files []string, fingerprint func(string) (Evidence, error)) (Recording, error) {
-	rel, _ := filepath.Rel(root, dir)
-	id := sha256.Sum256([]byte(dir))
-	r := Recording{ID: hex.EncodeToString(id[:12]), Path: dir, RelativePath: rel, Status: "ready"}
+
+// RecordingFiles reports the file inventory used when parsing one recording.
+func RecordingFiles(dir string) ([]string, bool, error) {
+	var symlinks bool
 	var paths []string
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -281,7 +281,7 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
-			reason(&r, "symbolic links require review")
+			symlinks = true
 			return nil
 		}
 		if d.IsDir() {
@@ -293,8 +293,19 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 		paths = append(paths, p)
 		return nil
 	})
+	return paths, symlinks, err
+}
+
+func (policy DatePolicy) build(root, dir string, files []string, fingerprint func(string) (Evidence, error)) (Recording, error) {
+	rel, _ := filepath.Rel(root, dir)
+	id := sha256.Sum256([]byte(dir))
+	r := Recording{ID: hex.EncodeToString(id[:12]), Path: dir, RelativePath: rel, Status: "ready"}
+	paths, symlinks, err := RecordingFiles(dir)
 	if err != nil {
 		return r, err
+	}
+	if symlinks {
+		reason(&r, "symbolic links require review")
 	}
 	titles := map[string]string{}
 	listedTitles := 0

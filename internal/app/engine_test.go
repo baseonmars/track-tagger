@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	flac "github.com/go-flac/go-flac/v2"
 	"track-tagger/internal/catalog"
 	"track-tagger/internal/media"
+	"track-tagger/internal/webui"
 )
 
 func engineFixture(t *testing.T, mode Mode) (*Engine, string) {
@@ -147,6 +149,77 @@ func TestAlreadyTaggedWriteCompletesWithoutReplacement(t *testing.T) {
 	history, err := other.store.History()
 	if err != nil || len(history) != 1 {
 		t.Fatalf("reconciliation created another job: %v %v", history, err)
+	}
+}
+
+func TestCompletedWritePublishesBeforeReplacementMtimeSettles(t *testing.T) {
+	e, audio := engineFixture(t, Write)
+	e.Settle = time.Hour
+	old := time.Now().Add(-2 * e.Settle)
+	notes := filepath.Join(e.Source, "notes.txt")
+	for _, path := range []string{audio, notes} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item := fixturePlan(t, e).Recordings[0]
+	if err := e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	w := WebBackend{E: e}
+	ready := awaitLibraryStatus(t, w, func(s webui.Status) bool {
+		return s.Phase == "ready" && s.Recordings[0].Reviewed && s.Recordings[0].Status == "ready"
+	})
+	if err := w.Apply(context.Background(), item.ID); err != nil {
+		t.Fatal(err)
+	}
+	complete := awaitLibraryStatus(t, w, func(s webui.Status) bool {
+		return s.Generation > ready.Generation && s.Phase == "ready"
+	})
+	if got := complete.Recordings[0].Status; got != "completed" {
+		t.Fatalf("just-applied recording status = %s, want completed", got)
+	}
+	st, err := os.Stat(audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(st.ModTime()) >= e.Settle {
+		t.Fatal("fixture audio was not replaced within the settle interval")
+	}
+
+	if err := os.WriteFile(notes, []byte("A new upload\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	e.invalidateRecordings(item.ID)
+	changed := awaitLibraryStatus(t, w, func(s webui.Status) bool {
+		return s.Generation > complete.Generation && s.Phase == "ready"
+	})
+	if got := changed.Recordings[0].Status; got != "waiting" {
+		t.Fatalf("externally changed recording status = %s, want waiting", got)
+	}
+}
+
+func TestSavedReviewDoesNotMaskIncompleteTransfer(t *testing.T) {
+	e, _ := engineFixture(t, Write)
+	incomplete := "upload.part"
+	if err := os.WriteFile(filepath.Join(e.Source, incomplete), []byte("upload in progress"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := p.Recordings[0]
+	if err := e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	p, err = e.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	item = p.Recordings[0]
+	if !item.Reviewed || item.Status != "waiting" {
+		t.Fatalf("saved review with partial file: reviewed = %t, status = %s", item.Reviewed, item.Status)
 	}
 }
 

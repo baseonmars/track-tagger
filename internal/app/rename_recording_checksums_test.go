@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A previously tagged five-track show has two proposed filename changes. Its
@@ -45,6 +46,13 @@ func TestRenamePreviouslyTaggedRecordingWithDuplicatedFingerprintList(t *testing
 	for _, track := range initial.Tracks {
 		alreadyTagged(t, track.Path, track.Tags, initial.Artwork)
 	}
+	e.Settle = time.Hour
+	old := time.Now().Add(-2 * e.Settle)
+	for _, ev := range initial.Evidence {
+		if err := os.Chtimes(ev.Path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
 	plan, err := e.Scan()
 	if err != nil || len(plan.Recordings) != 1 {
 		t.Fatalf("scan tagged recording: %v", err)
@@ -71,6 +79,10 @@ func TestRenamePreviouslyTaggedRecordingWithDuplicatedFingerprintList(t *testing
 	jobs, err := e.Apply(plan)
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("apply: %v, %v", jobs, err)
+	}
+	completed, err := e.Scan()
+	if err != nil || len(completed.Recordings) != 1 || completed.Recordings[0].Status != "completed" {
+		t.Fatalf("immediate scan after rename and checksum updates: %+v, %v", completed.Recordings, err)
 	}
 	requireAbsent(t, filepath.Join(e.Source, "show.md5"))
 	checkNotesBytes(t, filepath.Join(e.Source, "show.ffp"), []byte(renamedFingerprints.String()))
