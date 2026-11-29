@@ -103,7 +103,7 @@ func TestRenameMD5RejectsDuplicateEntries(t *testing.T) {
 	}
 	item := fixturePlan(t, e).Recordings[0]
 	item.Reviewed, item.RenameFiles, item.CleanupMD5 = true, true, true
-	removals, err := planMD5(item)
+	removals, err := e.planMD5(item)
 	if err != nil || len(removals) != 0 {
 		t.Fatalf("duplicate entries must preclude manifest removal, got %v, %v", removals, err)
 	}

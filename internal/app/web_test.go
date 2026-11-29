@@ -516,7 +516,7 @@ func TestWebChecksumPreviewShowsFFPAndMixedMD5Changes(t *testing.T) {
 	}
 	s := realWeb(t, e, false)
 	_, page := s.recordingPage()
-	if !strings.Contains(page, "Preview checksum changes") {
+	if !strings.Contains(page, "Companion file changes") {
 		t.Fatal("checksum preview control is missing")
 	}
 	form := renderedForm(t, page, "/review")

@@ -370,7 +370,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	var decisions []manifestDecision
 	var err error
 	if item.CleanupMD5 {
-		decisions, err = assessMD5(item)
+		decisions, err = e.assessMD5(item)
 		if err != nil {
 			return preview, err
 		}
@@ -412,11 +412,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 		case d.Remove && !managed[d.Path]:
 			lines = append(lines, "Remove "+name+". "+d.Reason)
 			checked = append(checked, d.Path)
-			if batch {
-				notesLines = append(notesLines, renameCleanupLine(item.Path, d.Path))
-			} else {
-				notesLines = append(notesLines, cleanupLine(item.Path, d.Path))
-			}
+			notesLines = append(notesLines, d.cleanupLine(item.Path, batch))
 		case renaming || managed[d.Path]:
 			checked = append(checked, d.Path)
 			manifest, err := planRenameMD5(item, d.Path)
@@ -466,6 +462,30 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 			lines = append(lines, "Restore original filename references in "+name+". Keep the original FLAC audio fingerprints.")
 		} else {
 			lines = append(lines, "Keep "+name+". No referenced FLAC filenames would change.")
+		}
+	}
+	if renameMovesAudio(item, outputs) {
+		for _, ev := range item.Evidence {
+			if !embeddedFFPCompanion(ev.Path) {
+				continue
+			}
+			checked = append(checked, ev.Path)
+			replacement, before, err := e.embeddedFFPOutput(item, ev, outputs, false)
+			name := checksumPreviewName(item.Path, ev.Path)
+			if err != nil {
+				blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
+				continue
+			}
+			if replacement != nil && hashBytes(replacement) != before {
+				if ev.Path == notesTarget(item) && len(notesLines) > 0 {
+					if _, err := appendNotesLines(replacement, notesLines...); err != nil {
+						blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
+						continue
+					}
+				}
+				changedCompanions[ev.Path] = true
+				lines = append(lines, "Update filenames in "+name+". Keep the FLAC fingerprints and other show notes.")
+			}
 		}
 	}
 	for _, manifest := range retained {

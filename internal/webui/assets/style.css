@@ -58,3 +58,6 @@ html[data-layout=compact] main:has(#recording-library)>.intro{margin:0 0 6px;fon
 .note-suggestion dd{margin:0}
 .note-suggestion pre{margin:.35rem 0 .6rem;padding:.5rem .7rem;background:#eef2e8}
 .note-suggestion mark{background:#f3e4b4;color:inherit}
+
+#refresh-checksum-preview[hidden] { display:none; }
+#review-help { white-space:pre-line; }

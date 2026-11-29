@@ -201,15 +201,23 @@ func (s *Store) finishRename(b *renameBatch, fresh catalog.Recording) error {
 	return tx.Commit()
 }
 
+func saveManifestUndoInputs(store interface {
+	Exec(string, ...any) (sql.Result, error)
+}, job string, inputs map[string]string) error {
+	if len(inputs) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(inputs)
+	if err != nil {
+		return err
+	}
+	_, err = store.Exec("INSERT INTO manifest_undo_inputs VALUES(?,?)", job, data)
+	return err
+}
+
 func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Recording) error {
-	if len(b.ManifestUndoInputs) > 0 {
-		data, err := json.Marshal(b.ManifestUndoInputs)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec("INSERT INTO manifest_undo_inputs VALUES(?,?)", b.Job, data); err != nil {
-			return err
-		}
+	if err := saveManifestUndoInputs(tx, b.Job, b.ManifestUndoInputs); err != nil {
+		return err
 	}
 	item := b.Item
 	completion := string(b.Mode) + "|" + b.Destination + "|" + item.ID
@@ -223,7 +231,7 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	for _, o := range b.Outputs {
 		targets[o.Source] = o.Target
 		if o.Remove {
-			cleanup = append(cleanup, renameCleanupLine(item.Path, o.Source))
+			cleanup = append(cleanup, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, true))
 		}
 		if o.Stage != "" || o.Remove {
 			priors[o.Target] = o.Prior

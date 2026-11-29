@@ -19,9 +19,16 @@ var gnuMD5 = regexp.MustCompile(`(?i)^([0-9a-f]{32})[ \t][ *]?(.+)$`)
 var bsdMD5 = regexp.MustCompile(`(?i)^MD5 \((.+)\) = ([0-9a-f]{32})$`)
 
 type manifestDecision struct {
-	Path   string
-	Remove bool
-	Reason string
+	Path       string
+	Remove     bool
+	Stale      bool
+	Reason     string
+	References []manifestReference
+}
+
+type manifestReference struct {
+	path, sum string
+	stale     bool
 }
 
 type trackChecksum struct {
@@ -30,7 +37,7 @@ type trackChecksum struct {
 	renames bool
 }
 
-// classifyMD5 accepts only complete, valid whole-file manifests. Paths in
+// classifyMD5 evaluates complete whole-file manifests. Paths in
 // manifests are matched against discovered FLACs and never opened directly.
 func classifyMD5(path, expectedHash string, lookup func(string) (trackChecksum, error)) (manifestDecision, error) {
 	d := manifestDecision{Path: path}
@@ -55,7 +62,7 @@ func classifyMD5(path, expectedHash string, lookup func(string) (trackChecksum, 
 		return d, fmt.Errorf("manifest changed during validation")
 	}
 	changed, other := 0, 0
-	renamed := false
+	renamed, stale := false, false
 	seen := map[string]bool{}
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSuffix(line, "\r")
@@ -80,24 +87,36 @@ func classifyMD5(path, expectedHash string, lookup func(string) (trackChecksum, 
 		if err != nil {
 			return d, err
 		}
-		if (c.changes || c.renames) && strings.EqualFold(sum, c.md5) {
+		if c.md5 == "" {
+			other++
+			continue
+		}
+		affected := c.changes || c.renames
+		mismatch := !strings.EqualFold(sum, c.md5)
+		if affected {
 			changed++
 			renamed = renamed || c.renames
-		} else {
+		}
+		d.References = append(d.References, manifestReference{path: source, sum: sum, stale: mismatch})
+		stale = stale || mismatch
+		if !affected && !mismatch {
 			other++
 		}
 	}
 	switch {
 	case changed > 0 && other == 0:
 		d.Remove = true
+		d.Stale = stale
 		d.Reason = "Tagging changes the whole-file checksums of all listed FLACs."
-		if renamed {
+		if stale {
+			d.Reason = "The manifest already contains a mismatched checksum. Every listed FLAC entry is already stale or will become obsolete."
+		} else if renamed {
 			d.Reason = "Tagging or renaming makes every listed FLAC entry obsolete."
 		}
 	case changed > 0:
 		d.Reason = "Preserve mixed manifest containing affected and unaffected or unrecognized entries."
 	default:
-		d.Reason = "Preserve manifest. No matching checksum will become stale."
+		d.Reason = "Preserve manifest. No listed FLAC will change."
 	}
 	return d, nil
 }
@@ -132,12 +151,14 @@ func assessMD5(item Item) ([]manifestDecision, error) {
 	}
 	cache := map[string]trackChecksum{}
 	sourceHashes := make(map[string]string, len(item.Evidence))
+	aliases := make(map[string]int, len(item.Evidence))
 	for _, ev := range item.Evidence {
 		sourceHashes[ev.Path] = ev.SHA256
+		aliases[renamePathKey(ev.Path)]++
 	}
 	lookup := func(path string) (trackChecksum, error) {
 		t, ok := tracks[path]
-		if !ok {
+		if !ok || aliases[renamePathKey(path)] != 1 || !strings.EqualFold(filepath.Ext(path), ".flac") {
 			return trackChecksum{}, nil
 		}
 		if c, ok := cache[path]; ok {
@@ -152,11 +173,9 @@ func assessMD5(item Item) ([]manifestDecision, error) {
 			return trackChecksum{}, err
 		}
 		c := trackChecksum{changes: changed, renames: item.ProposedFilename(t) != ""}
-		if c.changes || c.renames {
-			c.md5, err = approvedMD5(path, sourceHashes[path])
-			if err != nil {
-				return c, err
-			}
+		c.md5, err = approvedMD5(path, sourceHashes[path])
+		if err != nil {
+			return c, err
 		}
 		cache[path] = c
 		return c, nil
@@ -177,44 +196,124 @@ func assessMD5(item Item) ([]manifestDecision, error) {
 
 // planMD5 selects manifests against pre-tag evidence. A later source edit is
 // rejected by the same full-recording validation used for audio replacements.
-func planMD5(item Item) ([]string, error) {
+func (e *Engine) planMD5(item Item) ([]manifestDecision, error) {
 	if !item.CleanupMD5 {
 		return nil, nil
 	}
 	if !item.Reviewed {
 		return nil, fmt.Errorf("MD5 cleanup requires an approved review")
 	}
-	decisions, err := assessMD5(item)
+	decisions, err := e.assessMD5(item)
 	if err != nil {
 		return nil, err
 	}
-	var paths []string
+	var removals []manifestDecision
 	for _, d := range decisions {
 		if d.Remove {
-			paths = append(paths, d.Path)
+			removals = append(removals, d)
 		}
 	}
-	return paths, nil
+	return removals, nil
 }
 
-func cleanupLine(root, path string) string {
-	name, err := filepath.Rel(root, path)
-	if err != nil {
-		name = filepath.Base(path)
+func (e *Engine) assessMD5(item Item) ([]manifestDecision, error) {
+	decisions, err := assessMD5(item)
+	if err != nil || e.Mode != Copy || e.store == nil {
+		return decisions, err
 	}
-	return "Removed " + filepath.ToSlash(name) + " after tagging changed the file checksums."
-}
-
-func renameCleanupLine(root, path string) string {
-	name, err := filepath.Rel(root, path)
-	if err != nil {
-		name = filepath.Base(path)
+	for i := range decisions {
+		d := &decisions[i]
+		if !d.Remove || !d.Stale {
+			continue
+		}
+		matches, err := e.staleMD5MatchesCopy(*d)
+		if err != nil {
+			return nil, err
+		}
+		if matches {
+			d.Remove = false
+			d.Reason = "Preserve manifest. A checksum that differs from the source still matches a destination FLAC."
+		}
 	}
-	return "Removed " + filepath.ToSlash(name) + " after tagging or renaming invalidated its entries."
+	return decisions, nil
 }
 
-func (e *Engine) removeMD5(job string, item *Item, paths []string, skipped map[string]string) error {
-	for _, src := range paths {
+// The source proposal alone cannot prove that a previously tagged copy with a
+// matching digest will change. Keep the destination manifest in that case.
+func (e *Engine) staleMD5MatchesCopy(d manifestDecision) (bool, error) {
+	target, err := e.destination(d.Path)
+	if err != nil {
+		return false, err
+	}
+	if hash, err := e.targetAllowed(target); err != nil || hash == "" {
+		return false, err
+	}
+	for _, ref := range d.References {
+		if !ref.stale {
+			continue
+		}
+		target, err := e.destination(ref.path)
+		if err != nil {
+			return false, err
+		}
+		hash, err := e.targetAllowed(target)
+		if err != nil {
+			return false, err
+		}
+		if hash == "" {
+			continue
+		}
+		sum, err := approvedMD5(target, hash)
+		if err != nil {
+			return false, err
+		}
+		if strings.EqualFold(sum, ref.sum) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func md5RemovalPaths(removals []manifestDecision) []string {
+	paths := make([]string, 0, len(removals))
+	for _, removal := range removals {
+		paths = append(paths, removal.Path)
+	}
+	return paths
+}
+
+func (d manifestDecision) cleanupLine(root string, renameBatch bool) string {
+	name, err := filepath.Rel(root, d.Path)
+	if err != nil {
+		name = filepath.Base(d.Path)
+	}
+	reason := "after tagging changed the file checksums."
+	if d.Stale {
+		reason = "because it already contained a mismatched file checksum."
+	} else if renameBatch {
+		reason = "after tagging or renaming invalidated its entries."
+	}
+	return "Removed " + filepath.ToSlash(name) + " " + reason
+}
+
+func (e *Engine) removeMD5(job string, item *Item, removals []manifestDecision, skipped map[string]string) error {
+	undoInputs := make(map[string]string)
+	for _, removal := range removals {
+		for _, ref := range removal.References {
+			target, err := e.destination(ref.path)
+			if err != nil {
+				return err
+			}
+			if hash := skipped[target]; hash != "" {
+				undoInputs[target] = hash
+			}
+		}
+	}
+	if err := saveManifestUndoInputs(e.store.db, job, undoInputs); err != nil {
+		return err
+	}
+	for _, removal := range removals {
+		src := removal.Path
 		dest, err := e.destination(src)
 		if err != nil {
 			return err
@@ -231,7 +330,7 @@ func (e *Engine) removeMD5(job string, item *Item, paths []string, skipped map[s
 		}
 		delete(skipped, dest)
 		// Make partial work visible in History even if a later note or file fails.
-		if _, err = e.store.db.Exec("UPDATE jobs SET summary=summary || ' ' || ? WHERE id=?", cleanupLine(item.Path, src), job); err != nil {
+		if _, err = e.store.db.Exec("UPDATE jobs SET summary=summary || ' ' || ? WHERE id=?", removal.cleanupLine(item.Path, false), job); err != nil {
 			return err
 		}
 	}

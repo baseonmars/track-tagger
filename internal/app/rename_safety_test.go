@@ -243,7 +243,7 @@ func TestRenameAndMD5CleanupPreserveBlockingManifests(t *testing.T) {
 		{"cleanup declined", "", "", false},
 		{"audio fingerprint", "extra.ffp", "t01.flac:0123456789abcdef0123456789abcdef\n", true},
 		{"unrelated entry", "mixed.md5", "0123456789abcdef0123456789abcdef *notes.txt\n", true},
-		{"mismatched hash", "stale.md5", "0123456789abcdef0123456789abcdef *t01.flac\n", true},
+		{"missing FLAC", "missing.md5", "0123456789abcdef0123456789abcdef *missing.flac\n", true},
 		{"unrecognized format", "unknown.md5", "unrecognized checksum format\n", true},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
