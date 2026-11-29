@@ -68,7 +68,7 @@ func (w WebBackend) List(ctx context.Context) ([]webui.Recording, error) {
 	return rows, nil
 }
 func webRecord(r Item) webui.Recording {
-	out := webui.Recording{ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, IdentifierSafeNames: r.IdentifierSafeNames, Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
+	out := webui.Recording{ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, NoShowNotes: r.NoShowNotes, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, IdentifierSafeNames: r.IdentifierSafeNames, Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
 	// Find checksum evidence without validating manifests while rendering the form.
 	candidate := r
 	candidate.Reviewed = false
@@ -83,7 +83,7 @@ func webRecord(r Item) webui.Recording {
 	out.HasMD5 = len(md5Paths) > 0
 	out.AutomaticChecksums = r.AutomaticChecksums
 	// Default the form only. Cleanup requires a saved, approved review.
-	out.CleanupMD5 = r.CleanupMD5 || (!r.AutomaticChecksums && out.HasMD5 && !r.PlaybackOnly && !r.Reviewed && !r.hasSavedReview)
+	out.CleanupMD5 = r.CleanupMD5 || (!r.AutomaticChecksums && out.HasMD5 && !r.PlaybackOnly && !r.NoShowNotes && !r.Reviewed && !r.hasSavedReview)
 	out.NotesSignatureEnabled = r.NotesSignatureEnabled
 	out.AddNotesSignature = r.AddNotesSignature
 	out.NotesTarget = r.NotesTarget

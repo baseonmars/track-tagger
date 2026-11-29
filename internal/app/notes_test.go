@@ -29,6 +29,81 @@ func checkNotesBytes(t *testing.T, path string, want []byte) {
 	}
 }
 
+func TestRecordingWithoutShowNotesPassesUntilNotesArrive(t *testing.T) {
+	for _, mode := range []Mode{DryRun, Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, audio := engineFixture(t, mode)
+			notes := filepath.Join(e.Source, "notes.txt")
+			original, err := os.ReadFile(notes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(notes); err != nil {
+				t.Fatal(err)
+			}
+			if mode == Copy {
+				if err := os.WriteFile(filepath.Join(e.Source, "durations.nfo"), []byte(shntoolReport), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := checkedHash(t, audio)
+			item := notesItem(t, e)
+			if item.Status != "completed" || !item.NoShowNotes || len(item.ReviewReasons) != 0 {
+				t.Fatalf("expected pass-through completion: %+v", item)
+			}
+			if mode != DryRun {
+				p := Plan{Version: 1, Source: e.Source, Recordings: []Item{item}}
+				if jobs, err := e.Apply(p); err != nil || len(jobs) != 0 {
+					t.Fatalf("pass-through apply: %v, %v", jobs, err)
+				}
+				if jobs, err := e.store.History(); err != nil || len(jobs) != 0 {
+					t.Fatalf("pass-through history: %v, %v", jobs, err)
+				}
+			}
+			if _, err := os.Stat(e.Destination); !os.IsNotExist(err) {
+				t.Fatalf("expected no destination, stat returned %v", err)
+			}
+			if got := checkedHash(t, audio); got != before {
+				t.Fatalf("pass-through changed the source: %s != %s", got, before)
+			}
+			if err := os.WriteFile(notes, original, 0644); err != nil {
+				t.Fatal(err)
+			}
+			after := notesItem(t, e)
+			if after.Status != "ready" || after.NoShowNotes || after.Fingerprint == item.Fingerprint || after.Tracks[0].Title != "First Song" {
+				t.Fatalf("expected ordinary tagging after notes arrive: %+v", after)
+			}
+		})
+	}
+}
+
+func TestRecordingWithoutShowNotesCanBeTaggedManually(t *testing.T) {
+	e, audio := engineFixture(t, Write)
+	if err := os.Remove(filepath.Join(e.Source, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	w := realWeb(t, e, true)
+	_, page := w.recordingPage()
+	if !strings.Contains(page, "No show notes found. The recording was left untouched.") || strings.Contains(page, "What needs checking") {
+		t.Fatalf("recording page did not explain pass-through completion: %s", page)
+	}
+	form := renderedForm(t, page, "/review")
+	form.Set("approve", "yes")
+	form.Set("artist", "Album Artist")
+	form.Set("album", "Studio Album")
+	form.Set("date_unknown", "yes")
+	form.Set("track_title", "First Song")
+	before := checkedHash(t, audio)
+	w.request(http.MethodPost, "/apply", form, http.StatusSeeOther)
+	if checkedHash(t, audio) == before {
+		t.Fatal("approved manual tagging did not change metadata")
+	}
+	item := notesItem(t, e)
+	if item.Status != "completed" || item.NoShowNotes || !item.Reviewed {
+		t.Fatalf("manual tagging should use tracked completion: %+v", item)
+	}
+}
+
 func TestAppendNotesLinesPreservesBytesAndLineEndings(t *testing.T) {
 	for _, tc := range []struct{ original, suffix string }{
 		{"\uFEFFArtist: Björk\r\nCredits: Tape holder\r\n", notesSignature + "\r\n"},

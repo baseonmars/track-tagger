@@ -297,6 +297,8 @@ func RecordingFiles(dir string) ([]string, bool, error) {
 	return paths, symlinks, err
 }
 
+const SymlinkReviewReason = "symbolic links require review"
+
 func (policy DatePolicy) build(root, dir string, files []string, fingerprint func(string) (Evidence, error)) (Recording, error) {
 	rel, _ := filepath.Rel(root, dir)
 	id := sha256.Sum256([]byte(dir))
@@ -306,7 +308,7 @@ func (policy DatePolicy) build(root, dir string, files []string, fingerprint fun
 		return r, err
 	}
 	if symlinks {
-		reason(&r, "symbolic links require review")
+		reason(&r, SymlinkReviewReason)
 	}
 	titles := map[string]string{}
 	listedTitles := 0

@@ -20,6 +20,13 @@ test('calendar dates match server supported precisions', () => {
  for (const value of ['1970','1970-01','2000-02-29','2024-10-24']) assert.equal(validDate(value),true,value);
  for (const value of ['','0000','1970-00','1970-13','1900-02-29','1970-02-30','1970-1','1970-01-01-extra']) assert.equal(validDate(value),false,value);
 });
+test('a completed recording without show notes offers optional manual tagging', () => {
+  const passed = {...base, status:'completed', reviewed:false, noShowNotes:true};
+  assert.deepEqual(actionState({...passed, valid:false}), {
+    save:false, apply:false, label:'Save and apply', help:'Enter and approve tags to apply changes manually.'
+  });
+  assert.equal(actionState({...passed, changed:true, approved:true}).apply,true);
+});
 test('filename preview uses portable names and preserves valid punctuation and Unicode', () => {
  assert.equal(proposedFilename('01', "Uncle John's Band"), "01 Uncle John's Band.flac");
  assert.equal(proposedFilename('2', 'Déjà Vu.'), '02 Déjà Vu..flac');

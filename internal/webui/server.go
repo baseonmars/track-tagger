@@ -36,6 +36,7 @@ type Recording struct {
 	AutomaticChecksums     bool
 	Reviewed               bool
 	PlaybackOnly           bool
+	NoShowNotes            bool
 	DateUnknown            bool
 	RenameFiles            bool
 	IdentifierSafeNames    bool
