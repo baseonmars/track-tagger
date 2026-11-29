@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"track-tagger/internal/media"
 )
@@ -9,7 +10,14 @@ import (
 // BrowseCache avoids reading unchanged payloads repeatedly while browsing. It is
 // not an integrity check: Scan and ValidateEvidence always read current bytes.
 // Callers serialize access. Entries for removed paths are pruned after each scan.
-type BrowseCache struct{ entries map[string]cachedEvidence }
+type BrowseCache struct {
+	entries map[string]cachedEvidence
+	stamped map[string]stampedEvidence
+}
+type stampedEvidence struct {
+	stamp    media.FileStamp
+	evidence Evidence
+}
 type cachedEvidence struct {
 	info     os.FileInfo
 	evidence Evidence
@@ -49,6 +57,41 @@ func (c *BrowseCache) FingerprintContext(ctx context.Context, path string) (Evid
 	return ev, nil
 }
 
+// FingerprintStamped uses the same filesystem identity as a persisted
+// completed preview, including change time when the filesystem exposes it.
+func (c *BrowseCache) FingerprintStamped(path string) (Evidence, error) {
+	stamp, err := media.PreviewFileStamp(path)
+	if err != nil {
+		return c.Fingerprint(path)
+	}
+	return c.FingerprintStampedContext(context.Background(), path, stamp)
+}
+
+func (c *BrowseCache) FingerprintStampedContext(ctx context.Context, path string, stamp media.FileStamp) (Evidence, error) {
+	if err := ctx.Err(); err != nil {
+		return Evidence{}, err
+	}
+	if old, ok := c.stamped[path]; ok && old.stamp == stamp {
+		return old.evidence, nil
+	}
+	ev, err := FingerprintContext(ctx, path)
+	if err != nil {
+		return Evidence{}, err
+	}
+	after, err := media.PreviewFileStamp(path)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if after != stamp || ev.Size != stamp.Size || ev.ModTime != stamp.ModTime {
+		return Evidence{}, fmt.Errorf("file changed while reading: %s", path)
+	}
+	if c.stamped == nil {
+		c.stamped = make(map[string]stampedEvidence)
+	}
+	c.stamped[path] = stampedEvidence{stamp, ev}
+	return ev, nil
+}
+
 func ScanCached(source string, cache *BrowseCache) ([]Recording, error) {
 	return AssumeUS.ScanCached(source, cache)
 }
@@ -75,15 +118,25 @@ func (c *BrowseCache) Retain(recordings []Recording) {
 			live[ev.Path] = true
 		}
 	}
-	for path := range c.entries {
+	isLive := func(path string) bool {
+		if live[path] {
+			return true
+		}
 		for _, dir := range failed {
 			if within(dir, path) {
-				live[path] = true
-				break
+				return true
 			}
 		}
-		if !live[path] {
+		return false
+	}
+	for path := range c.entries {
+		if !isLive(path) {
 			delete(c.entries, path)
+		}
+	}
+	for path := range c.stamped {
+		if !isLive(path) {
+			delete(c.stamped, path)
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"track-tagger/internal/catalog"
+	"track-tagger/internal/media"
 	"track-tagger/internal/webui"
 )
 
@@ -277,26 +278,43 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 		}
 		i, d := next, ds[next]
 		e.validationMu.RLock()
-		var r catalog.Recording
+		err = nil
+		item := items[i]
+		var row webui.Recording
+		var inputs map[string]media.FileStamp
+		var state completedPreviewState
+		var cached bool
 		if ctx.Err() == nil {
-			if hook != nil {
-				r, err = hook(ctx, d)
-			} else {
-				if err = safePath(e.Source, d.Path); err == nil {
-					r, err = e.DatePolicy().Validate(e.Source, d, func(path string) (catalog.Evidence, error) {
-						if err := ctx.Err(); err != nil {
-							return catalog.Evidence{}, err
-						}
-						e.previewMu.Lock()
-						defer e.previewMu.Unlock()
-						return e.browseCache.FingerprintContext(ctx, path)
-					})
+			e.mu.Lock()
+			if stored, ok := e.completedState(d.ID); ok {
+				state = stored
+				inputs = e.completedInputs(d.Path)
+				if inputs != nil {
+					item, row, cached = e.cachedCompleted(d, state, inputs)
+					if !cached {
+						item = items[i]
+					}
 				}
 			}
+			e.mu.Unlock()
 		}
-		item := items[i]
+		var r catalog.Recording
+		if !cached && ctx.Err() == nil {
+			if hook != nil {
+				r, err = hook(ctx, d)
+			} else if err = safePath(e.Source, d.Path); err == nil {
+				r, err = e.DatePolicy().Validate(e.Source, d, func(path string) (catalog.Evidence, error) {
+					e.previewMu.Lock()
+					defer e.previewMu.Unlock()
+					if stamp, ok := inputs[path]; ok {
+						return e.browseCache.FingerprintStampedContext(ctx, path, stamp)
+					}
+					return e.browseCache.FingerprintContext(ctx, path)
+				})
+			}
+		}
 		failedJob := false
-		if err == nil && ctx.Err() == nil {
+		if !cached && err == nil && ctx.Err() == nil {
 			e.mu.Lock()
 			if ctx.Err() == nil {
 				item, err = e.decorate(r, true)
@@ -324,7 +342,14 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 			item.ReviewReasons = []string{err.Error()}
 			item.Fingerprint = ""
 		}
-		row := webRecord(item)
+		if !cached {
+			row = webRecord(item)
+			if hook == nil && inputs != nil && item.Status == "completed" {
+				e.mu.Lock()
+				e.rememberCompleted(ctx, state, inputs, item, row)
+				e.mu.Unlock()
+			}
+		}
 		if failedJob {
 			row.Status = "failed"
 		}

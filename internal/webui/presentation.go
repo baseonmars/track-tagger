@@ -94,6 +94,9 @@ func recordingAction(r Recording) string {
 // Summarize known actionable categories, deduplicating overlapping diagnostics
 // for the same file. Raw evidence remains available on the recording page.
 func issueSummary(r Recording) []string {
+	if r.Status == "completed" {
+		return nil
+	}
 	if r.PlaybackOnly {
 		return []string{"Listening available. Tag editing currently supports FLAC recordings only."}
 	}
@@ -182,8 +185,6 @@ func issueSummary(r Recording) []string {
 			out = append(out, "Tags are ready to preview.")
 		case "waiting":
 			out = append(out, "Waiting for local files and two minutes without changes.")
-		case "completed":
-			out = append(out, "Metadata has been applied.")
 		case "failed":
 			out = append(out, "Open the recording to check what went wrong.")
 		}
@@ -192,6 +193,9 @@ func issueSummary(r Recording) []string {
 }
 
 func performerReview(r Recording, t Track) bool {
+	if r.Status == "completed" {
+		return false
+	}
 	prefix := "possible other performer in track " + strconv.Itoa(t.Disc) + ":" + strconv.Itoa(t.Track) + ": "
 	for _, reason := range r.Reasons {
 		if strings.HasPrefix(reason, prefix) {

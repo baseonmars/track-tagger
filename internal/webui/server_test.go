@@ -76,6 +76,44 @@ func TestStatusIncludesRawCodeAndExactCachedTimestamp(t *testing.T) {
 	}
 }
 
+func TestCompletedRecordingShowsHistoricalReasonsOnlyInDiagnostics(t *testing.T) {
+	const reason = "possible other performer in track 1:1: opening set"
+	const check = "Track 1 (disc 1): check the performer"
+	for _, status := range []string{"completed", "needs-review"} {
+		t.Run(status, func(t *testing.T) {
+			recording := Recording{ID: "one", Path: "concert", Fingerprint: "source-version", Status: status,
+				Reasons: []string{reason}, Tracks: []Track{{File: "t01.flac", Disc: 1, Track: 1}}}
+			b := &progressBackend{fakeBackend: fakeBackend{recording: &recording}, status: Status{Recordings: []Recording{recording}}}
+			h, err := New(Config{}, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCheck := status == "needs-review"
+			for _, path := range []string{"/", "/status", "/recording?id=one"} {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost"+path, nil))
+				body := w.Body.String()
+				if w.Code != http.StatusOK {
+					t.Fatalf("%s: HTTP %d", path, w.Code)
+				}
+				if strings.Contains(body, check) != wantCheck {
+					t.Errorf("%s: check visibility does not match status %q", path, status)
+				}
+				if path == "/recording?id=one" {
+					if !strings.Contains(body, "<li>"+reason+"</li>") {
+						t.Error("historical diagnostic is missing")
+					}
+					for _, prompt := range []string{"What needs checking", "Concert date needs attention", "performer-prompt", "needs-performer"} {
+						if strings.Contains(body, prompt) != wantCheck {
+							t.Errorf("%q visibility does not match status %q", prompt, status)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestPendingReviewActionsRenderDisabled(t *testing.T) {
 	b := &progressBackend{fakeBackend: fakeBackend{recording: &Recording{ID: "one", Status: "loading"}}, status: Status{Phase: "validating", Total: 2}}
 	h, err := New(Config{Writable: true}, b)

@@ -195,16 +195,21 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				item.Evidence = r.Evidence
 				item.Fingerprint = r.Fingerprint
 				item.FilenameDateEvidence = r.FilenameDateEvidence
+				if r.Status == "waiting" {
+					item.ReviewReasons = r.ReviewReasons
+				}
 			} else {
 				item.ReviewReasons = append(item.ReviewReasons, "saved review is stale: inputs changed")
 				item.Status = "needs-review"
 			}
 		}
 	}
-	waiting := item.Status == "waiting"
+	waiting := r.Status == "waiting"
+	settling := false
 	for _, ev := range r.Evidence {
 		if time.Since(time.Unix(0, ev.ModTime)) < e.Settle {
-			waiting = true
+			settling = true
+			break
 		}
 	}
 	for _, t := range item.Tracks {
@@ -232,7 +237,9 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	} else {
 		item.Status = "ready"
 	}
-	if item.Status == "ready" && e.store != nil && (e.Mode == Copy || !renameWouldChange(item)) {
+	// Our own replacements update source mtimes. A matching write completion
+	// and matching output hashes still establish that the current job is done.
+	if item.Status == "ready" && (!settling || e.Mode == Write) && e.store != nil && (e.Mode == Copy || !renameWouldChange(item)) {
 		var done string
 		err := e.store.db.QueryRow("SELECT evidence FROM completions WHERE id=?", e.completionKey(item.ID)).Scan(&done)
 		if err == nil && done == evidence(r) {
@@ -280,7 +287,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				}
 				var h string
 				if browse {
-					ev, err := e.outputCache.Fingerprint(target)
+					ev, err := e.outputCache.FingerprintStamped(target)
 					h, x = ev.SHA256, err
 				} else {
 					h, x = media.Hash(target)
@@ -295,6 +302,10 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				item.Status = "completed"
 			}
 		}
+	}
+	if settling && item.Status != "completed" {
+		waiting = true
+		item.Status = "waiting"
 	}
 	if item.Status == "ready" && renameWouldChange(item) {
 		var removals []string
@@ -357,7 +368,11 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		}
 	}
 	if item.Status == "completed" && item.Reviewed && item.NotesPreview != nil && item.NotesPreview.Addition != "" {
-		item.Status = "ready"
+		if settling {
+			item.Status = "waiting"
+		} else {
+			item.Status = "ready"
+		}
 	}
 	return item, nil
 }
