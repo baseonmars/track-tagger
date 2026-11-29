@@ -143,7 +143,9 @@ func issueSummary(r Recording) []string {
 			} else {
 				label = "Filename dates disagree. Check the notes and audio filenames, then enter the concert date."
 			}
-		case strings.Contains(reason, "date"):
+		case strings.HasPrefix(reason, "cannot rename files while checksum manifest ") && strings.HasSuffix(reason, " is present; approve a review to update verified FLAC fingerprints"):
+			label = "Preview the checksum changes before approving file renames."
+		case strings.HasPrefix(reason, "invalid concert date: "), reason == "conflicting concert dates or multi-date compilation", reason == "concert date is missing or ambiguous":
 			label = "Confirm the concert date against the notes."
 		case strings.Contains(reason, "existing") && strings.Contains(reason, "conflicts"):
 			label = "Review conflicts with existing tags."

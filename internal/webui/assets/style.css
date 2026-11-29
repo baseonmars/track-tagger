@@ -59,5 +59,6 @@ html[data-layout=compact] main:has(#recording-library)>.intro{margin:0 0 6px;fon
 .note-suggestion pre{margin:.35rem 0 .6rem;padding:.5rem .7rem;background:#eef2e8}
 .note-suggestion mark{background:#f3e4b4;color:inherit}
 
+.review-section-heading{display:flex;align-items:center;justify-content:space-between;gap:.5rem 1rem;flex-wrap:wrap}
 #refresh-checksum-preview[hidden] { display:none; }
 #review-help { white-space:pre-line; }
