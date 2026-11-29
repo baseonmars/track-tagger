@@ -77,18 +77,21 @@ func TestReviewedFFPRenameAndUndo(t *testing.T) {
 				if err := os.WriteFile(notesPath, append(notes, '\n'), 0644); err != nil {
 					t.Fatal(err)
 				}
-				unreviewed := fixturePlan(t, e)
-				if unreviewed.Recordings[0].Reviewed {
+				unreviewed, err := e.Scan()
+				if err != nil || len(unreviewed.Recordings) != 1 {
+					t.Fatalf("scan: %+v %v", unreviewed, err)
+				}
+				item = unreviewed.Recordings[0]
+				if item.Reviewed {
 					t.Fatal("changed source must invalidate filename approval")
 				}
-				if jobs, err := e.Apply(unreviewed); len(jobs) != 0 || err == nil || !strings.Contains(err.Error(), "requires approval") {
-					t.Fatalf("unreviewed reverse apply: %v %v", jobs, err)
+				if job, err := e.applyItem(item); job != "" || err == nil || !strings.Contains(err.Error(), "requires approval") {
+					t.Fatalf("unreviewed reverse apply: %v %v", job, err)
 				}
 				checkNotesBytes(t, targetManifest, []byte(want))
 				if checkedHash(t, targetTrack) != after.FileHash {
 					t.Fatal("unreviewed reverse changed the copy")
 				}
-				item = unreviewed.Recordings[0]
 				item.RenameFiles = false
 				if err := e.SaveReview(item.ID, item); err != nil {
 					t.Fatal(err)

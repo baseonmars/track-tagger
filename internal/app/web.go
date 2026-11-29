@@ -367,9 +367,17 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 
 func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error) {
 	var preview webui.ChecksumPreview
-	decisions, err := assessMD5(item)
-	if err != nil {
-		return preview, err
+	var decisions []manifestDecision
+	var err error
+	if item.CleanupMD5 {
+		decisions, err = assessMD5(item)
+		if err != nil {
+			return preview, err
+		}
+	} else {
+		for _, path := range md5ManifestPaths(item) {
+			decisions = append(decisions, manifestDecision{Path: path})
+		}
 	}
 	renaming := renameWouldChange(item)
 	var outputs []renameOutput
@@ -379,6 +387,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 			return preview, err
 		}
 	}
+	batch := renaming || len(outputs) > 0
 	managed := make(map[string]bool)
 	if e.store != nil && (e.Mode == Write || len(outputs) > 0) {
 		for _, ev := range item.Evidence {
@@ -390,11 +399,8 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 			if err != nil {
 				return preview, err
 			}
+			batch = batch || managed[ev.Path]
 		}
-	}
-	batch := renaming || len(outputs) > 0
-	for _, found := range managed {
-		batch = batch || found
 	}
 	var lines, blockers, checked, notesLines []string
 	var retained []*renameMD5

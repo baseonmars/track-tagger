@@ -20,6 +20,9 @@ func planRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutput)
 
 // renderRenameFFP uses the embedded PCM checksum, which survives metadata edits.
 func renderRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutput, strict bool) ([]byte, error) {
+	if err := safePath(item.Path, manifest.Path); err != nil {
+		return nil, err
+	}
 	data, _, err := readCompanion(manifest.Path)
 	if err != nil {
 		return nil, err
