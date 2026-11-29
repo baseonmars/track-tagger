@@ -4,7 +4,7 @@
   const storageKey = "track-tagger.recording-library.preferences";
   function progressText(status, refreshReady) {
     if (status.phase === "error") return "Could not validate the library. " + (status.error || "Refresh to retry.");
-    if (refreshReady) return "This recording is ready. Refresh it to review the latest details.";
+    if (refreshReady) return "Recording details are available. Refresh it to review the latest details.";
     if (status.validated) return "";
     return `Checking recordings: ${status.scanned} of ${status.total}. Review actions become available after validation.`;
   }

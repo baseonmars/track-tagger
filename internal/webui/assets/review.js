@@ -239,36 +239,45 @@
   }
   const fields = Array.from(form.elements).filter(el => el.name && !["csrf", "id", "fingerprint", "approve"].includes(el.name));
   const rename = form.elements.namedItem("rename_files");
-  const cleanupMD5 = form.elements.namedItem("cleanup_md5");
-  const renameNotice = document.getElementById("rename-notice");
-  const renameNoticeText = renameNotice?.textContent;
   const titles = fields.filter(el => el.name === "track_title");
   const discs = fields.filter(el => el.name === "track_disc");
   const numbers = fields.filter(el => el.name === "track_number");
   const skips = fields.filter(el => el.name === "track_skip");
   const files = fields.filter(el => el.name === "track_file");
   function snapshot() { return JSON.stringify(fields.map(el => el.type === "checkbox" ? el.checked : el.value)); }
-  const previewMD5 = document.getElementById("preview-md5");
-  const md5Result = document.getElementById("md5-preview");
-  if (previewMD5) {
+  const previewChecksums = document.getElementById("preview-checksums");
+  const checksumResult = document.getElementById("checksum-preview");
+  let manifestBlocker = "";
+  if (previewChecksums) {
     let request = 0;
-    const clear = () => { request++; md5Result.textContent = ""; };
-    form.addEventListener("input", clear);
-    form.addEventListener("change", clear);
-    const preview = async () => {
+    form.addEventListener("input", clearPreview);
+    form.addEventListener("change", clearPreview);
+    function clearPreview(event) {
+      if (!fields.includes(event.target)) return;
+      request++;
+      manifestBlocker = "";
+      checksumResult.textContent = "";
+      checksumResult.hidden = true;
+    }
+    previewChecksums.addEventListener("click", async () => {
       const current = ++request;
-      md5Result.textContent = "Checking whole-file checksums…";
+      checksumResult.textContent = "Checking checksum manifests…";
+      checksumResult.hidden = false;
       try {
-        const response = await fetch("/preview-md5", { method: "POST", body: new URLSearchParams(new FormData(form)) });
-        const message = await response.text();
-        if (current === request) md5Result.textContent = message;
+        const response = await fetch("/preview-checksums", { method: "POST", body: new URLSearchParams(new FormData(form)) });
+        if (!response.ok) {
+          const message = await response.text();
+          if (current === request) checksumResult.textContent = message;
+          return;
+        }
+        const preview = await response.json();
+        if (current !== request) return;
+        checksumResult.textContent = [preview.changes, preview.blocker].filter(Boolean).join("\n");
+        manifestBlocker = preview.blocker;
+        update();
       } catch {
-        if (current === request) md5Result.textContent = "Could not load the checksum preview. Try again.";
+        if (current === request) checksumResult.textContent = "Could not load the checksum preview. Try again.";
       }
-    };
-    previewMD5.addEventListener("click", preview);
-    cleanupMD5.addEventListener("change", event => {
-      if (event.target.checked) queueMicrotask(preview);
     });
   }
   const baseline = snapshot();
@@ -294,7 +303,6 @@
   }
   function update() {
     updateNotesPreview();
-    let movesFile = false;
     skips.forEach((el, i) => {
       for (const field of [titles[i], discs[i], numbers[i]]) {
         field.required = !el.checked;
@@ -311,19 +319,13 @@
       preview.hidden = !rename.checked || (Boolean(proposed) && !moves && !keepDate);
       preview.textContent = keepDate ? "Keep filename for the concert date" :
         proposed ? "Proposed: " + proposed : "Enter a track number and title";
-      movesFile ||= moves;
     });
-    const blocker = renameNotice && (cleanupMD5?.checked ?
-      renameNotice.dataset.renameNoticeWithCleanup : renameNoticeText);
-    const renameBlocked = blocker && rename.checked && movesFile;
-    if (renameNotice) {
-      renameNotice.textContent = blocker;
-      renameNotice.hidden = !renameBlocked;
-    }
-    const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: snapshot() !== baseline, approved: approve.checked, valid: valid(), submitting, validated: form.dataset.validated !== "false" });
-    if (renameBlocked) {
+    const formValid = valid();
+    if (previewChecksums) previewChecksums.disabled = form.dataset.validated === "false" || !formValid;
+    const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: snapshot() !== baseline, approved: approve.checked, valid: formValid, submitting, validated: form.dataset.validated !== "false" });
+    if (manifestBlocker) {
       state.apply = false;
-      state.help = renameNotice.textContent;
+      state.help = manifestBlocker;
     }
     save.disabled = !state.save;
     if (apply) { apply.disabled = !state.apply; apply.textContent = state.label; }

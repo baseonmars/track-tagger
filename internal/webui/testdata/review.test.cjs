@@ -36,7 +36,7 @@ test('filename preview preserves track identifiers when a folder or title could 
  assert.equal(proposedFilename('1', 'Song T03 reprise'), '01 Song T03 reprise.flac');
 });
 
-function setup(options={}, fetch, renameNotices) {
+function setup(options={}, fetch, checksumPreview=false) {
  const node = tag => ({tag, disabled:true, textContent:'', events:{}, children:[],
    addEventListener(name,fn){
     const earlier=this.events[name];
@@ -51,9 +51,8 @@ function setup(options={}, fetch, renameNotices) {
  fields.namedItem = name => fields.find(f=>f.name===name);
  const form = Object.assign(node(),{elements:fields,dataset:{reviewed:'true',writable:'true',status:'ready',...options},checkValidity:()=>true});
  const nodes = {'review-form':form,'save-review':node(),'apply-review':node(),'review-help':node()};
- if (renameNotices) {
-  const [textContent, renameNoticeWithCleanup] = renameNotices;
-  nodes['rename-notice'] = Object.assign(node(), {textContent, dataset:{renameNoticeWithCleanup}});
+ if (checksumPreview) {
+  for (const id of ['preview-checksums','checksum-preview']) nodes[id]=node();
   fields.push(
     Object.assign(input('rename_files','yes','checkbox'), {checked:true}),
     Object.assign(input('cleanup_md5','yes','checkbox'), {checked:true}),
@@ -71,7 +70,7 @@ function setup(options={}, fetch, renameNotices) {
  }
  const window = Object.assign(node(),{location:{href:'http://localhost/recording?id=1',origin:'http://localhost',pathname:'/recording',search:'?id=1'},confirm:()=>false});
  const document = Object.assign(node(),{getElementById:id=>nodes[id],createElement:node});
- runInNewContext(readFileSync(require('node:path').join(__dirname,'../assets/review.js'),'utf8'),{document,window,URL,URLSearchParams,Event,navigator:{},fetch});
+ runInNewContext(readFileSync(require('node:path').join(__dirname,'../assets/review.js'),'utf8'),{document,window,URL,URLSearchParams,FormData:class extends URLSearchParams {},Event,navigator:{},fetch});
  return {form,fields,nodes,window,document};
 }
 test('dirty in-app links require confirmation and avoid a second unload prompt', () => {
@@ -135,27 +134,37 @@ test('DOM invalid dates, blank titles, and approval block forged submits',()=>{
  }
  form.events.input(); assert.equal(nodes['save-review'].disabled,false);
 });
-test('approved MD5 cleanup allows rename submission while other manifest blockers still apply', () => {
- const md5 = 'A whole-file MD5 manifest blocks the rename';
- const other = 'An audio fingerprint blocks the rename';
- for (const remainingBlocker of ['', other]) {
-  const {form,fields,nodes} = setup({reviewed:'false',status:'needs-review'}, undefined, [md5, remainingBlocker]);
-  const approve = fields.namedItem('approve');
-  const cleanup = fields.namedItem('cleanup_md5');
-  approve.checked = true;
-  form.events.change({target:approve});
-  assert.equal(nodes['apply-review'].disabled, Boolean(remainingBlocker));
-  assert.equal(nodes['rename-notice'].hidden, !remainingBlocker);
-  assert.equal(nodes['rename-notice'].textContent, remainingBlocker);
+test('checksum preview labels a blocked draft and clears stale results on review edits', async () => {
+ const blocker = 'This manifest blocks renaming';
+ let finish;
+ const fetch = url => {
+  assert.equal(url, '/preview-checksums');
+  return new Promise(resolve => { finish = () => resolve({ok:true,json:async()=>({changes:'Keep artwork entry.',blocker})}); });
+ };
+ const {form,fields,nodes} = setup({reviewed:'false',status:'needs-review'}, fetch, true);
+ const preview = nodes['preview-checksums'];
+ const result = nodes['checksum-preview'];
+ const approve = fields.namedItem('approve');
+ const request = preview.events.click();
+ approve.checked = true;
+ form.events.change({target:approve});
+ finish();
+ await request;
+ assert.equal(nodes['apply-review'].disabled,true);
+ assert.equal(nodes['save-review'].disabled,false);
+ assert.equal(result.textContent,'Keep artwork entry.\n'+blocker);
 
-  cleanup.checked = false;
-  form.events.change({target:cleanup});
-  approve.checked = true;
-  form.events.change({target:approve});
-  assert.equal(nodes['apply-review'].disabled, true);
-  assert.equal(nodes['rename-notice'].hidden, false);
-  assert.equal(nodes['review-help'].textContent, md5);
- }
+ const later = preview.events.click();
+ const rename = fields.namedItem('rename_files');
+ rename.checked = false;
+ form.events.change({target:rename});
+ finish();
+ await later;
+ assert.equal(result.hidden,true);
+ assert.equal(result.textContent,'');
+ approve.checked = true;
+ form.events.change({target:approve});
+ assert.equal(nodes['apply-review'].disabled,false);
 });
 test('DOM keeps actions disabled before library validation',()=>{
  const {form,fields,nodes}=setup({validated:'false'});

@@ -56,27 +56,27 @@ func classifyMD5(path, expectedHash string, lookup func(string) (trackChecksum, 
 	}
 	changed, other := 0, 0
 	renamed := false
+	seen := map[string]bool{}
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		var name, sum string
-		if m := gnuMD5.FindStringSubmatch(line); m != nil {
-			sum, name = m[1], m[2]
-		} else if m := bsdMD5.FindStringSubmatch(line); m != nil {
-			name, sum = m[1], m[2]
-		} else {
+		nameStart, nameEnd, sumStart, sumEnd, parsed := md5EntrySpans(line)
+		if !parsed {
 			other++
 			continue
 		}
-		name = filepath.FromSlash(name)
-		if !filepath.IsLocal(name) || strings.Contains("/"+filepath.ToSlash(name)+"/", "/../") {
+		source, valid := md5LocalPath(path, line[nameStart:nameEnd])
+		key := renamePathKey(source)
+		if !valid || seen[key] {
 			other++
 			continue
 		}
-		c, err := lookup(filepath.Join(filepath.Dir(path), name))
+		seen[key] = true
+		sum := line[sumStart:sumEnd]
+		c, err := lookup(source)
 		if err != nil {
 			return d, err
 		}
@@ -100,6 +100,27 @@ func classifyMD5(path, expectedHash string, lookup func(string) (trackChecksum, 
 		d.Reason = "Preserve manifest. No matching checksum will become stale."
 	}
 	return d, nil
+}
+
+// approvedMD5 computes a whole-file checksum under the expected SHA-256 evidence.
+func approvedMD5(path, expectedHash string) (string, error) {
+	if err := media.CheckLocal(path); err != nil {
+		return "", err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	sum := md5.New()
+	hash := sha256.New()
+	if _, err = io.Copy(io.MultiWriter(sum, hash), f); err != nil {
+		return "", err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != expectedHash {
+		return "", fmt.Errorf("file changed during MD5 validation: %s", path)
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 func assessMD5(item Item) ([]manifestDecision, error) {
@@ -132,21 +153,10 @@ func assessMD5(item Item) ([]manifestDecision, error) {
 		}
 		c := trackChecksum{changes: changed, renames: item.ProposedFilename(t) != ""}
 		if c.changes || c.renames {
-			f, err := os.Open(path)
+			c.md5, err = approvedMD5(path, sourceHashes[path])
 			if err != nil {
 				return c, err
 			}
-			h := md5.New()
-			hash := sha256.New()
-			_, err = io.Copy(io.MultiWriter(h, hash), f)
-			f.Close()
-			if err != nil {
-				return c, err
-			}
-			if hex.EncodeToString(hash.Sum(nil)) != sourceHashes[path] {
-				return c, fmt.Errorf("source changed during validation: %s", path)
-			}
-			c.md5 = hex.EncodeToString(h.Sum(nil))
 		}
 		cache[path] = c
 		return c, nil

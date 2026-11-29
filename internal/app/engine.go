@@ -720,6 +720,25 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 		}
 		return e.applyRename(item, rename, removals)
 	}
+	if e.Mode == Write {
+		for _, ev := range item.Evidence {
+			if !strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
+				continue
+			}
+			managed, err := e.store.rewrittenManifest(ev.Path)
+			if err != nil {
+				return "", err
+			}
+			if managed {
+				// Stage the related files together even when the filenames will stay the same.
+				outputs, _, err := e.renameOutputs(item)
+				if err != nil {
+					return "", err
+				}
+				return e.applyRename(item, outputs, removals)
+			}
+		}
+	}
 	type output struct {
 		src, target string
 		tags        map[string]string

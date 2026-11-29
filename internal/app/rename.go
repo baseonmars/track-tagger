@@ -93,23 +93,41 @@ func renamePathKey(path string) string {
 
 var embeddedFingerprint = regexp.MustCompile(`(?mi)(?:\.flac[ \t]*[: \t][ \t]*[0-9a-f]{8,128}[ \t]*\r?$|^[0-9a-f]{32,128}[ \t]+\*?.+\.flac[ \t]*\r?$|^MD5 \(.+\.flac\) = [0-9a-f]{32}[ \t]*\r?$)`)
 
-func checkRenameManifests(item Item, removals ...string) error {
+func checkRenameManifests(item Item, allowed ...string) error {
 	for _, ev := range item.Evidence {
 		name := strings.TrimSuffix(strings.ToLower(filepath.Base(ev.Path)), ".txt")
 		extension := filepath.Ext(name)
 		if extension == "" {
 			extension = "." + name
 		}
+		if (extension == ".md5" || extension == ".ffp") && slices.Contains(allowed, ev.Path) {
+			continue
+		}
 		switch extension {
 		case ".md5":
-			if slices.Contains(removals, ev.Path) {
-				continue
-			}
 			if !strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
 				return fmt.Errorf("cannot rename files while checksum manifest %s is present; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
 			}
+
+			if item.Reviewed && item.CleanupMD5 {
+				if _, err := planRenameMD5(item, ev.Path); err != nil {
+					return fmt.Errorf("cannot rename files with checksum manifest %s: %w", filepath.Base(ev.Path), err)
+				}
+				continue
+			}
 			return fmt.Errorf("cannot rename files while checksum manifest %s will remain; approve cleanup of all eligible MD5 manifests or keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
-		case ".ffp", ".sfv", ".sha", ".sha1", ".sha256", ".sha512", ".crc32":
+		case ".ffp":
+			if !strings.EqualFold(filepath.Ext(ev.Path), ".ffp") {
+				return fmt.Errorf("cannot rename files while checksum manifest %s is present; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
+			}
+			if item.Reviewed {
+				if _, err := planRenameFFP(item, ev, nil); err != nil {
+					return fmt.Errorf("cannot rename files with checksum manifest %s: %w", filepath.Base(ev.Path), err)
+				}
+				continue
+			}
+			return fmt.Errorf("cannot rename files while checksum manifest %s is present; approve a review to update verified FLAC fingerprints", filepath.Base(ev.Path))
+		case ".sfv", ".sha", ".sha1", ".sha256", ".sha512", ".crc32":
 			return fmt.Errorf("cannot rename files while checksum manifest %s is present; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
 		}
 		switch strings.ToLower(filepath.Ext(ev.Path)) {
@@ -147,6 +165,7 @@ type renameBatch struct {
 	Source, Destination string
 	Mode                Mode
 	Undo                bool
+	RestoreCopy         bool
 	Item                Item
 	Phase               string
 	Outputs             []renameOutput
@@ -160,6 +179,9 @@ func (b renameBatch) root() string {
 }
 
 func (b renameBatch) restoresCopyState() bool {
+	if b.RestoreCopy {
+		return true
+	}
 	for _, o := range b.Outputs {
 		if o.Remove && o.Prior != "" {
 			return true
@@ -200,6 +222,18 @@ func (e *Engine) renameOutputs(item Item) ([]renameOutput, bool, error) {
 		}
 		changed = changed || target != ordinary || (prior != "" && prior != target)
 		outputs = append(outputs, renameOutput{Source: t.Path, Prior: prior, Target: target})
+	}
+	if e.Mode == Copy && !changed {
+		for _, ev := range item.Evidence {
+			if !strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
+				continue
+			}
+			rewritten, err := e.rewrittenManifest(ev.Path)
+			if err != nil {
+				return nil, false, err
+			}
+			changed = changed || rewritten
+		}
 	}
 	if changed && e.Mode == Copy {
 		for _, ev := range item.Evidence {
@@ -314,8 +348,33 @@ func reserveRenamePath(dir, kind string) (string, error) {
 	return name, errors.Join(closeErr, os.Remove(name))
 }
 
+func (e *Engine) rewrittenManifest(source string) (bool, error) {
+	target, err := e.destination(source)
+	if err != nil {
+		return false, err
+	}
+	return e.store.rewrittenManifest(target)
+}
+
 func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []string) (string, error) {
 	b := renameBatch{Source: e.Source, Destination: e.Destination, Mode: e.Mode, Item: item, Phase: "evacuating", Outputs: outputs}
+	ownedManifests := make(map[string]bool)
+	for _, ev := range item.Evidence {
+		extension := strings.ToLower(filepath.Ext(ev.Path))
+		if extension != ".md5" && (e.Mode != Copy || extension != ".ffp") {
+			continue
+		}
+		rewritten, err := e.rewrittenManifest(ev.Path)
+		if err != nil {
+			return "", err
+		}
+		if rewritten {
+			ownedManifests[ev.Path] = true
+		}
+	}
+	removals = slices.DeleteFunc(slices.Clone(removals), func(path string) bool {
+		return ownedManifests[path]
+	})
 	for _, source := range removals {
 		target, err := e.destination(source)
 		if err != nil {
@@ -332,6 +391,52 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 			}
 		}
 	}
+	fingerprints := make(map[string][]byte)
+	checksums := make(map[string]*renameMD5)
+	reviewedRename := item.Reviewed && renameWouldChange(item)
+	for _, ev := range item.Evidence {
+		if !reviewedRename && !ownedManifests[ev.Path] {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(ev.Path)) {
+		case ".ffp":
+			data, err := renderRenameFFP(item, ev, outputs, true)
+			if err != nil {
+				return "", fmt.Errorf("cannot update checksum manifest %s: %w", filepath.Base(ev.Path), err)
+			}
+			if hashBytes(data) == ev.SHA256 && e.Mode == Write {
+				continue
+			}
+			fingerprints[ev.Path] = data
+		case ".md5":
+			if slices.Contains(removals, ev.Path) || (!item.CleanupMD5 && !ownedManifests[ev.Path]) {
+				continue
+			}
+			plan, err := planRenameMD5(item, ev.Path)
+			if err != nil {
+				return "", fmt.Errorf("cannot update checksum manifest %s: %w", filepath.Base(ev.Path), err)
+			}
+			checksums[ev.Path] = plan
+		default:
+			continue
+		}
+		if e.Mode == Write {
+			b.Outputs = append(b.Outputs, renameOutput{Source: ev.Path, Prior: ev.Path, Target: ev.Path})
+		} else {
+			b.RestoreCopy = true
+		}
+	}
+	// Whole-file checksums describe the staged audio and companion outputs.
+	slices.SortStableFunc(b.Outputs, func(a, c renameOutput) int {
+		switch {
+		case checksums[a.Source] != nil && checksums[c.Source] == nil:
+			return 1
+		case checksums[a.Source] == nil && checksums[c.Source] != nil:
+			return -1
+		default:
+			return 0
+		}
+	})
 	if err := b.preflight(e.store); err != nil {
 		return "", err
 	}
@@ -366,7 +471,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 			return "", errors.New(note.Reason)
 		}
 		if note.replacement != nil && e.Mode == Write {
-			b.Outputs = append(b.Outputs, renameOutput{Source: note.Source, Prior: note.Target, Target: note.Target})
+			b.Outputs = slices.Insert(b.Outputs, 0, renameOutput{Source: note.Source, Prior: note.Target, Target: note.Target})
 			if err := b.preflight(e.store); err != nil {
 				return "", err
 			}
@@ -380,6 +485,22 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 		t, audio := tracks[o.Source]
 		if !audio {
 			sourceHash := sourceHashes[o.Source]
+			if replacement, ok := fingerprints[o.Source]; ok {
+				if !item.Reviewed && hashBytes(replacement) != o.Before {
+					return fmt.Errorf("updating FLAC fingerprints in %s requires approval; save and apply a review for the requested filenames", filepath.Base(o.Source))
+				}
+				return stageRenameManifest(o, replacement, sourceHash)
+			}
+			if manifest := checksums[o.Source]; manifest != nil {
+				replacement, err := manifest.replacement(b.Outputs)
+				if err != nil {
+					return fmt.Errorf("cannot update checksum manifest %s: %w", filepath.Base(o.Source), err)
+				}
+				if (!item.Reviewed || !item.CleanupMD5) && hashBytes(replacement) != o.Before {
+					return fmt.Errorf("updating the reviewed manifest %s requires approval; select Clean up MD5 manifests and save the review", filepath.Base(o.Source))
+				}
+				return stageRenameManifest(o, replacement, sourceHash)
+			}
 			if err := e.stageRenameCompanion(o, note, sourceHash); err != nil {
 				return err
 			}
@@ -460,6 +581,23 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []strin
 		return "", err
 	}
 	return e.startRename(&b)
+}
+
+func stageRenameManifest(o *renameOutput, replacement []byte, sourceHash string) error {
+	path, want := o.Prior, o.Before
+	if path == "" {
+		path, want = o.Source, sourceHash
+	}
+	original, mode, err := readCompanion(path)
+	if err != nil {
+		return err
+	}
+	if hashBytes(original) != want {
+		return fmt.Errorf("manifest changed before staging: %s", path)
+	}
+	o.Metadata, o.FileMode, o.Companion, o.SourceHash = original, mode, true, sourceHash
+	o.After = hashBytes(replacement)
+	return writeCompanionStage(o.Stage, replacement, mode)
 }
 
 func (e *Engine) stageRenameCompanion(o *renameOutput, note notesEdit, sourceHash string) error {

@@ -81,6 +81,8 @@
     select(0);
   }
   content.append(tracks);
+  const checksums = document.getElementById("checksum-review");
+  if (checksums) content.append(checksums);
   if (player) content.append(player);
   const issue = Array.from(document.querySelectorAll(".attention")).find(el => el.querySelector("h2"));
   if (issue) {

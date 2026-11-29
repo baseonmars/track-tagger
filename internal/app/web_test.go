@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/json"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -491,5 +494,63 @@ func TestReviewUpdatesAutomaticallyCompletedRecording(t *testing.T) {
 	}
 	if got.Tags["TITLE"] != "Approved update" {
 		t.Fatal("approved update not written")
+	}
+}
+
+func TestWebChecksumPreviewShowsFFPAndMixedMD5Changes(t *testing.T) {
+	e, audio := engineFixture(t, DryRun)
+	data, err := os.ReadFile(audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm := [16]byte{1, 2, 3}
+	copy(data[26:42], pcm[:])
+	ffp := []byte(fmt.Sprintf("t01.flac:%x\n", pcm))
+	art := []byte("synthetic artwork")
+	mixed := []byte(fmt.Sprintf("%x *t01.flac\n%x *show.ffp\n%x *cover.png\n", md5.Sum(data), md5.Sum(ffp), md5.Sum(art)))
+	originals := map[string][]byte{"t01.flac": data, "show.ffp": ffp, "mixed.md5": mixed, "cover.png": art}
+	for name, content := range originals {
+		if err := os.WriteFile(filepath.Join(e.Source, name), content, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := realWeb(t, e, false)
+	_, page := s.recordingPage()
+	if !strings.Contains(page, "Preview checksum changes") {
+		t.Fatal("checksum preview control is missing")
+	}
+	form := renderedForm(t, page, "/review")
+	form.Set("artwork", "")
+	form.Set("rename_files", "yes")
+	form.Set("cleanup_md5", "yes")
+	form.Del("approve")
+	check := func() webui.ChecksumPreview {
+		t.Helper()
+		body := s.request(http.MethodPost, "/preview-checksums", form, http.StatusOK)
+		var preview webui.ChecksumPreview
+		if err := json.Unmarshal([]byte(body), &preview); err != nil {
+			t.Fatal(err)
+		}
+		return preview
+	}
+	preview := check()
+	if preview.Blocker != "" {
+		t.Fatalf("valid draft blocked: %q", preview.Blocker)
+	}
+	for _, want := range []string{"Update filename references in show.ffp", "Keep mixed.md5", "rename its entry to 01 First Song.flac and update its whole-file MD5", "show.ffp → update its whole-file MD5", "Keep cover.png."} {
+		if !strings.Contains(preview.Changes, want) {
+			t.Fatalf("preview = %q, want %q", preview.Changes, want)
+		}
+	}
+	form.Del("cleanup_md5")
+	if blocked := check(); !strings.Contains(blocked.Blocker, "mixed.md5") {
+		t.Fatalf("unchecked cleanup should block renaming: %+v", blocked)
+	}
+	form.Del("rename_files")
+	if tagsOnly := check(); tagsOnly.Blocker != "" || !strings.Contains(tagsOnly.Changes, "Keep show.ffp.") {
+		t.Fatalf("tag-only preview: %+v", tagsOnly)
+	}
+	for name, content := range originals {
+		checkNotesBytes(t, filepath.Join(e.Source, name), content)
 	}
 }

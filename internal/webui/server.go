@@ -31,7 +31,8 @@ type Config struct {
 }
 
 type Recording struct {
-	HasMD5, CleanupMD5    bool
+	HasMD5, HasChecksums  bool
+	CleanupMD5            bool
 	Reviewed              bool
 	PlaybackOnly          bool
 	DateUnknown           bool
@@ -52,10 +53,13 @@ type Recording struct {
 	NotesTarget           string
 	NotesPreview          NotesPreview
 	NotesChoices          []NotesPreview
-
-	RenameNotice, RenameNoticeWithCleanup string
 }
 type Note struct{ Path, Text string }
+type ChecksumPreview struct {
+	Changes string `json:"changes"`
+	Blocker string `json:"blocker,omitempty"`
+}
+
 type NotesPreview struct{ Source, Label, Target, Addition, Reason string }
 
 type Track struct {
@@ -476,9 +480,9 @@ func (s *server) mutate(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(suggestions)
 		return
-	case "/preview-md5":
+	case "/preview-checksums", "/preview-md5":
 		backend, ok := s.backend.(interface {
-			PreviewMD5(context.Context, string, Review) (string, error)
+			PreviewChecksums(context.Context, string, Review) (ChecksumPreview, error)
 		})
 		if !ok {
 			http.NotFound(w, r)
@@ -489,13 +493,18 @@ func (s *server) mutate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		preview, err := backend.PreviewMD5(r.Context(), id, review)
+		preview, err := backend.PreviewChecksums(r.Context(), id, review)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprint(w, preview)
+		if r.URL.Path == "/preview-md5" {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			fmt.Fprint(w, strings.TrimSpace(preview.Changes+"\n"+preview.Blocker))
+		} else {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_ = json.NewEncoder(w).Encode(preview)
+		}
 		return
 	case "/review", "/apply":
 		if r.URL.Path == "/apply" && !s.cfg.Writable {

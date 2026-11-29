@@ -69,9 +69,10 @@ func (w WebBackend) List(ctx context.Context) ([]webui.Recording, error) {
 }
 func webRecord(r Item) webui.Recording {
 	out := webui.Recording{ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, IdentifierSafeNames: r.IdentifierSafeNames, Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
-	if err := checkRenameManifests(r); err != nil {
-		out.RenameNotice = err.Error()
-	}
+	// Find checksum evidence without validating manifests while rendering the form.
+	candidate := r
+	candidate.Reviewed = false
+	out.HasChecksums = !r.PlaybackOnly && checkRenameManifests(candidate) != nil
 	md5Paths := md5ManifestPaths(r)
 	for _, ev := range r.Evidence {
 		if ev.ModTime > out.LastModified {
@@ -79,13 +80,6 @@ func webRecord(r Item) webui.Recording {
 		}
 	}
 	out.HasMD5 = len(md5Paths) > 0
-	if out.RenameNotice != "" && out.HasMD5 {
-		// Preview and apply check whether the selected changes invalidate each MD5.
-		// Other manifest formats can still block the rename before submission.
-		if err := checkRenameManifests(r, md5Paths...); err != nil {
-			out.RenameNoticeWithCleanup = err.Error()
-		}
-	}
 	// Default the form only. Cleanup requires a saved, approved review.
 	out.CleanupMD5 = r.CleanupMD5 || (out.HasMD5 && !r.PlaybackOnly && !r.Reviewed && !r.hasSavedReview)
 	out.NotesSignatureEnabled = r.NotesSignatureEnabled
@@ -329,50 +323,213 @@ func (w WebBackend) applySubmitted(ctx context.Context, id string, v webui.Revie
 	})
 }
 
-// PreviewMD5 assesses the submitted metadata, artwork, and filenames without
-// creating application storage.
-func (w WebBackend) PreviewMD5(ctx context.Context, id string, v webui.Review) (string, error) {
+// PreviewChecksums assesses the submitted changes without saving a review or writing media.
+func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Review) (webui.ChecksumPreview, error) {
+	var preview webui.ChecksumPreview
 	e := w.E
 	e.validationMu.RLock()
 	defer e.validationMu.RUnlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return preview, err
 	}
 	base, err := e.recording(id)
 	if err != nil {
-		return "", err
+		return preview, err
 	}
 	item, err := submittedItem(base, v)
 	if err != nil {
-		return "", err
+		return preview, err
 	}
 	if err = validateReview(base, &item); err != nil {
-		return "", err
+		return preview, err
+	}
+	if err = validateNotesTarget(&item, base.Notes); err != nil {
+		return preview, err
+	}
+	enabled, err := e.showNotesSignature()
+	if err != nil {
+		return preview, err
+	}
+	if (v.NotesSignatureEnabled != nil && *v.NotesSignatureEnabled != enabled) || (item.AddNotesSignature && !enabled) {
+		return preview, errors.New("the show-notes setting changed; refresh the recording")
 	}
 	previous, err := e.previousReviewOrDefault(base)
 	if err != nil {
-		return "", err
+		return preview, err
 	}
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.FilenameDateEvidence = base.FilenameDateEvidence
-	item.Reviewed = true
+	item.Reviewed = true // Evaluate the draft as it would be applied after approval.
+	return e.previewChecksumChanges(item)
+}
+
+func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error) {
+	var preview webui.ChecksumPreview
 	decisions, err := assessMD5(item)
 	if err != nil {
-		return "", err
+		return preview, err
 	}
-	var lines []string
-	for _, d := range decisions {
-		path, err := filepath.Rel(item.Path, d.Path)
+	renaming := renameWouldChange(item)
+	var outputs []renameOutput
+	if e.Mode == Copy && e.store != nil {
+		outputs, err = e.renameMoves(item)
 		if err != nil {
-			return "", err
+			return preview, err
 		}
-		action := "Keep "
-		if d.Remove {
-			action = "Remove "
-		}
-		lines = append(lines, action+filepath.ToSlash(path)+". "+d.Reason)
 	}
-	return strings.Join(lines, "\n"), nil
+	managed := make(map[string]bool)
+	if e.store != nil && (e.Mode == Write || len(outputs) > 0) {
+		for _, ev := range item.Evidence {
+			ext := strings.ToLower(filepath.Ext(ev.Path))
+			if ext != ".md5" && (ext != ".ffp" || e.Mode != Copy) {
+				continue
+			}
+			managed[ev.Path], err = e.rewrittenManifest(ev.Path)
+			if err != nil {
+				return preview, err
+			}
+		}
+	}
+	batch := renaming || len(outputs) > 0
+	for _, found := range managed {
+		batch = batch || found
+	}
+	var lines, blockers, checked, notesLines []string
+	var retained []*renameMD5
+	for _, d := range decisions {
+		name := checksumPreviewName(item.Path, d.Path)
+		switch {
+		case !item.CleanupMD5:
+			lines = append(lines, "Keep "+name+". MD5 cleanup is off.")
+			if managed[d.Path] {
+				blockers = append(blockers, "Applying changes requires MD5 cleanup to keep "+name+" valid.")
+				checked = append(checked, d.Path)
+			}
+		case d.Remove && !managed[d.Path]:
+			lines = append(lines, "Remove "+name+". "+d.Reason)
+			checked = append(checked, d.Path)
+			if batch {
+				notesLines = append(notesLines, renameCleanupLine(item.Path, d.Path))
+			} else {
+				notesLines = append(notesLines, cleanupLine(item.Path, d.Path))
+			}
+		case renaming || managed[d.Path]:
+			checked = append(checked, d.Path)
+			manifest, err := planRenameMD5(item, d.Path)
+			if err != nil {
+				lines = append(lines, "Keep "+name+".")
+				blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
+				continue
+			}
+			retained = append(retained, manifest)
+		default:
+			lines = append(lines, "Keep "+name+". "+d.Reason)
+		}
+	}
+	if item.AddNotesSignature {
+		notesLines = append(notesLines, notesSignature)
+	}
+	var note notesEdit
+	if len(notesLines) > 0 {
+		note = e.planNotesEdit(item, notesTarget(item), notesLines...)
+		if note.replacement == nil && !note.alreadyPresent {
+			blockers = append(blockers, note.Reason)
+		}
+	}
+	changedCompanions := map[string]bool{}
+	if note.replacement != nil {
+		changedCompanions[note.Source] = true
+	}
+	for _, ev := range item.Evidence {
+		if !strings.EqualFold(filepath.Ext(ev.Path), ".ffp") {
+			continue
+		}
+		name := checksumPreviewName(item.Path, ev.Path)
+		if !renaming && !managed[ev.Path] {
+			lines = append(lines, "Keep "+name+". No referenced FLAC filenames would change.")
+			continue
+		}
+		checked = append(checked, ev.Path)
+		data, err := planRenameFFP(item, ev, outputs)
+		if err != nil {
+			lines = append(lines, "Keep "+name+".")
+			blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
+		} else if data != nil && hashBytes(data) != ev.SHA256 {
+			changedCompanions[ev.Path] = true
+			lines = append(lines, "Update filename references in "+name+". Keep the original FLAC audio fingerprints.")
+		} else if managed[ev.Path] && !item.RenameFiles {
+			changedCompanions[ev.Path] = true
+			lines = append(lines, "Restore original filename references in "+name+". Keep the original FLAC audio fingerprints.")
+		} else {
+			lines = append(lines, "Keep "+name+". No referenced FLAC filenames would change.")
+		}
+	}
+	for _, manifest := range retained {
+		manifestLines, err := previewRetainedMD5(item, manifest, changedCompanions)
+		if err != nil {
+			return preview, err
+		}
+		lines = append(lines, manifestLines...)
+	}
+	if item.RenameFiles && (renaming || len(outputs) > 0) {
+		if err := checkRenameManifests(item, checked...); err != nil {
+			blockers = append(blockers, err.Error())
+		}
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "No checksum manifest changes are planned.")
+	}
+	preview.Changes = strings.Join(lines, "\n")
+	preview.Blocker = strings.Join(blockers, "\n")
+	return preview, nil
+}
+
+func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[string]bool) ([]string, error) {
+	name := checksumPreviewName(item.Path, manifest.path)
+	lines := []string{"Keep " + name + ". Update entries for files changed by this review."}
+	tracks := make(map[string]catalog.Track, len(item.Tracks))
+	for _, t := range item.Tracks {
+		if !t.Skip {
+			tracks[t.Path] = t
+		}
+	}
+	for _, entry := range manifest.entries {
+		ref := manifest.data[entry.nameStart:entry.nameEnd]
+		var actions []string
+		if track, ok := tracks[entry.source]; ok {
+			if next := item.ProposedFilename(track); next != "" {
+				path := filepath.Join(filepath.Dir(entry.source), next)
+				actions = append(actions, "rename its entry to "+checksumPreviewName(filepath.Dir(manifest.path), path))
+			}
+			info, err := media.InspectMetadata(entry.source)
+			if err != nil {
+				return nil, err
+			}
+			changes, err := media.MetadataWillChange(info, track.Tags, item.Artwork, item.Reviewed)
+			if err != nil {
+				return nil, err
+			}
+			if changes {
+				actions = append(actions, "update its whole-file MD5")
+			}
+		} else if changedCompanions[entry.source] {
+			actions = append(actions, "update its whole-file MD5")
+		}
+		if len(actions) == 0 {
+			lines = append(lines, "  Keep "+ref+".")
+		} else {
+			lines = append(lines, "  "+ref+" → "+strings.Join(actions, " and ")+".")
+		}
+	}
+	return lines, nil
+}
+
+func checksumPreviewName(root, path string) string {
+	name, err := filepath.Rel(root, path)
+	if err != nil {
+		name = filepath.Base(path)
+	}
+	return filepath.ToSlash(name)
 }

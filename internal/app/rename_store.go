@@ -22,6 +22,20 @@ func (s *Store) copyTarget(completion, source, ordinary string) (string, error) 
 	return target, err
 }
 
+// rewrittenManifest checks whether an owned output contains a derived manifest.
+func (s *Store) rewrittenManifest(target string) (bool, error) {
+	hash, err := s.known(target)
+	if err != nil || hash == "" {
+		return false, err
+	}
+	var rewritten bool
+	err = s.db.QueryRow(`SELECT coalesce((SELECT source_hash<>? AND after_hash=? AND file_id IS NOT NULL
+		FROM files LEFT JOIN companion_details ON file_id=id
+		WHERE target=? AND status IN ('committed','undo') ORDER BY id DESC LIMIT 1),0)`,
+		hash, hash, target).Scan(&rewritten)
+	return rewritten, err
+}
+
 func (s *Store) startRename(b *renameBatch) error {
 	data, err := json.Marshal(b)
 	if err != nil {
