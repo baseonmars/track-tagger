@@ -87,6 +87,7 @@ func webRecord(r Item) webui.Recording {
 	out.NotesSignatureEnabled = r.NotesSignatureEnabled
 	out.AddNotesSignature = r.AddNotesSignature
 	out.NotesTarget = r.NotesTarget
+	out.NotesTargetNeedsReview = r.notesReportTargetNeedsReview()
 	toPreview := func(note NotesPreview) webui.NotesPreview {
 		label, _ := filepath.Rel(r.Path, note.Source)
 		return webui.NotesPreview{Source: note.Source, Label: label, Target: note.Target, Addition: note.Addition, Reason: note.Reason}
@@ -98,7 +99,7 @@ func webRecord(r Item) webui.Recording {
 		out.NotesChoices = append(out.NotesChoices, toPreview(note))
 	}
 	if out.HasMD5 && !r.NotesSignatureEnabled {
-		for _, path := range r.Notes {
+		for _, path := range showNotes(r) {
 			out.NotesChoices = append(out.NotesChoices, toPreview(NotesPreview{Source: path}))
 		}
 	}
@@ -347,7 +348,7 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 	if err = validateReview(base, &item); err != nil {
 		return preview, err
 	}
-	if err = validateNotesTarget(&item, base.Notes); err != nil {
+	if err = validateNotesTarget(&item, base); err != nil {
 		return preview, err
 	}
 	enabled, err := e.showNotesSignature()

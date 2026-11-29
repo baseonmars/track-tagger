@@ -197,6 +197,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				item = saved
 				item.hasSavedReview = true
 				item.Evidence = r.Evidence
+				item.TechnicalReports = r.TechnicalReports
 				item.Fingerprint = r.Fingerprint
 				item.FilenameDateEvidence = r.FilenameDateEvidence
 				if r.Status == "waiting" {
@@ -318,6 +319,40 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	if err != nil {
 		return Item{}, err
 	}
+	item.NotesPreview = nil
+	item.clearUnusedReportTarget()
+	if item.notesReportTargetNeedsReview() && item.Status != "waiting" {
+		item.Status = "needs-review"
+		item.ReviewReasons = append(item.ReviewReasons, notesReportTargetReview)
+	}
+	notes := showNotes(item)
+	automaticSignature := item.NotesSignatureEnabled && !item.hasSavedReview && !item.PlaybackOnly
+	if automaticSignature {
+		item.AddNotesSignature = len(notes) > 0
+		item.NotesTarget = notesTarget(item)
+	}
+	signable, alreadySigned := e.previewSignature(&item)
+	if automaticSignature {
+		if len(notes) == 1 {
+			// An unavailable note does not prevent otherwise safe tagging.
+			item.AddNotesSignature = signable
+		} else if item.AddNotesSignature {
+			item.AddNotesSignature = !alreadySigned && slices.ContainsFunc(item.notesChoices, func(note NotesPreview) bool {
+				return note.Addition != ""
+			})
+			if item.AddNotesSignature && (item.Status == "ready" || item.Status == "completed") {
+				item.ReviewReasons = append(item.ReviewReasons, "choose which show-notes file to sign")
+				item.Status = "needs-review"
+			}
+		}
+	}
+	if item.Status == "completed" && item.NotesPreview != nil && item.NotesPreview.Addition != "" {
+		if settling {
+			item.Status = "waiting"
+		} else {
+			item.Status = "ready"
+		}
+	}
 	renaming := renameWouldChange(item)
 	if item.Status == "ready" && (renaming || (item.AutomaticChecksums && len(md5ManifestPaths(item)) > 0)) {
 		var removals []string
@@ -361,28 +396,6 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		item.Reviewed = false
 		if !waiting {
 			item.Status = "playback-only"
-		}
-	}
-	item.NotesPreview = nil
-	if item.NotesSignatureEnabled && !item.Reviewed {
-		item.AddNotesSignature = true
-		item.NotesTarget = notesTarget(item)
-	}
-	e.previewSignature(&item)
-	if (item.Status == "ready" || item.Status == "completed") && !item.Reviewed {
-		for _, note := range item.notesChoices {
-			if note.Addition != "" {
-				item.ReviewReasons = append(item.ReviewReasons, "review the proposed show-notes signature")
-				item.Status = "needs-review"
-				break
-			}
-		}
-	}
-	if item.Status == "completed" && item.Reviewed && item.NotesPreview != nil && item.NotesPreview.Addition != "" {
-		if settling {
-			item.Status = "waiting"
-		} else {
-			item.Status = "ready"
 		}
 	}
 	return item, nil
@@ -533,7 +546,15 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	if err := validateReview(r, &item); err != nil {
 		return err
 	}
-	if err := validateNotesTarget(&item, r.Notes); err != nil {
+	previous, err := e.previousReviewOrDefault(r)
+	if err != nil {
+		return err
+	}
+	previous.TechnicalReports = r.TechnicalReports
+	if item.NotesTarget == "" && (item.AddNotesSignature || item.CleanupMD5) && previous.notesReportTargetNeedsReview() {
+		return errors.New(notesReportTargetReview)
+	}
+	if err := validateNotesTarget(&item, r); err != nil {
 		return err
 	}
 	enabled, err := e.showNotesSignature()
@@ -547,10 +568,6 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.ID, item.Path, item.RelativePath = r.ID, r.Path, r.RelativePath
 	item.Evidence, item.Fingerprint = r.Evidence, r.Fingerprint
 	item.Reviewed, item.Status = true, "ready"
-	previous, err := e.previousReviewOrDefault(r)
-	if err != nil {
-		return err
-	}
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.FilenameDateEvidence = r.FilenameDateEvidence
 	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item))
@@ -657,12 +674,15 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 		if err = validateReview(base, &item); err != nil {
 			return ids, err
 		}
-		if err = validateNotesTarget(&item, base.Notes); err != nil {
+		if err = validateNotesTarget(&item, base); err != nil {
 			return ids, err
 		}
 		item.NotesSignatureEnabled, err = e.showNotesSignature()
 		if err != nil {
 			return ids, err
+		}
+		if item.NotesSignatureEnabled && item.AddNotesSignature && !item.Reviewed && len(showNotes(item)) != 1 {
+			return ids, errors.New("choose which show-notes file to sign in a review")
 		}
 		if base.Status == "waiting" {
 			return ids, errors.New("recording is waiting for local complete files")
@@ -818,7 +838,7 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 		lines = append(lines, removal.cleanupLine(item.Path, false))
 	}
 	var note notesEdit
-	if item.Reviewed && item.AddNotesSignature && item.NotesSignatureEnabled {
+	if item.NotesSignatureEnabled && item.AddNotesSignature {
 		lines = append(lines, notesSignature)
 	}
 	if len(lines) > 0 {

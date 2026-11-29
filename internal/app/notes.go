@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+
+	"track-tagger/internal/catalog"
 )
 
 const notesSignatureSetting = "show_notes_signature"
+const notesReportTargetReview = "the saved show-notes file is a technical report. Choose another file or clear the requested show-notes changes"
 const notesSignature = "Tagged with Track Tagger"
 
 type NotesPreview struct {
@@ -32,18 +35,49 @@ func (e *Engine) showNotesSignature() (bool, error) {
 	return e.store.setting(notesSignatureSetting)
 }
 
-func notesTarget(item Item) string {
-	if item.NotesTarget == "" && len(item.Notes) == 1 {
-		return item.Notes[0]
+func showNotes(item Item) []string {
+	if len(item.TechnicalReports) == 0 {
+		return item.Notes
 	}
-	return item.NotesTarget
+	var notes []string
+	for _, path := range item.Notes {
+		if !slices.Contains(item.TechnicalReports, path) {
+			notes = append(notes, path)
+		}
+	}
+	return notes
 }
 
-func validateNotesTarget(item *Item, discovered []string) error {
-	if item.NotesTarget != "" && !slices.Contains(discovered, item.NotesTarget) {
+func notesTarget(item Item) string {
+	if item.NotesTarget != "" {
+		return item.NotesTarget
+	}
+	if notes := showNotes(item); len(notes) == 1 {
+		return notes[0]
+	}
+	return ""
+}
+
+func (item Item) notesReportTargetNeedsReview() bool {
+	return (item.AddNotesSignature || item.CleanupMD5) && slices.Contains(item.TechnicalReports, item.NotesTarget)
+}
+
+func (item *Item) clearUnusedReportTarget() {
+	if !item.AddNotesSignature && !item.CleanupMD5 && slices.Contains(item.TechnicalReports, item.NotesTarget) {
+		item.NotesTarget = ""
+	}
+}
+
+func validateNotesTarget(item *Item, discovered catalog.Recording) error {
+	item.Notes = discovered.Notes
+	item.TechnicalReports = discovered.TechnicalReports
+	item.clearUnusedReportTarget()
+	if item.notesReportTargetNeedsReview() {
+		return errors.New(notesReportTargetReview)
+	}
+	if item.NotesTarget != "" && !slices.Contains(showNotes(*item), item.NotesTarget) {
 		return errors.New("select a discovered show-notes file")
 	}
-	item.Notes = discovered
 	if item.AddNotesSignature {
 		item.NotesTarget = notesTarget(*item)
 	}
@@ -52,14 +86,15 @@ func validateNotesTarget(item *Item, discovered []string) error {
 
 func (e *Engine) planNotesEdit(item Item, source string, lines ...string) notesEdit {
 	edit := notesEdit{NotesPreview: NotesPreview{Source: source}}
+	notes := showNotes(item)
 	switch {
-	case len(item.Notes) == 0:
+	case len(notes) == 0:
 		edit.Reason = "No local show-notes file is available."
 		return edit
 	case source == "":
 		edit.Reason = "Choose which show-notes file to edit."
 		return edit
-	case !slices.Contains(item.Notes, source):
+	case !slices.Contains(notes, source):
 		edit.Reason = "The selected show-notes file is no longer available."
 		return edit
 	}
@@ -131,24 +166,27 @@ func (e *Engine) planNotesEdit(item Item, source string, lines ...string) notesE
 	return edit
 }
 
-func (e *Engine) previewSignature(item *Item) {
+func (e *Engine) previewSignature(item *Item) (signable, alreadySigned bool) {
 	if !item.NotesSignatureEnabled || item.PlaybackOnly {
-		return
-	}
-	for _, path := range item.Notes {
-		edit := e.planNotesEdit(*item, path, notesSignature)
-		item.notesChoices = append(item.notesChoices, edit.NotesPreview)
-	}
-	if !item.AddNotesSignature {
-		return
+		return false, false
 	}
 	target := notesTarget(*item)
-	for i := range item.notesChoices {
-		if item.notesChoices[i].Source == target {
-			item.NotesPreview = &item.notesChoices[i]
-			return
+	var selected notesEdit
+	var found bool
+	for _, path := range showNotes(*item) {
+		edit := e.planNotesEdit(*item, path, notesSignature)
+		item.notesChoices = append(item.notesChoices, edit.NotesPreview)
+		alreadySigned = alreadySigned || edit.alreadyPresent
+		if path == target {
+			selected, found = edit, true
 		}
 	}
-	edit := e.planNotesEdit(*item, target, notesSignature)
-	item.NotesPreview = &edit.NotesPreview
+	if !item.AddNotesSignature {
+		return false, alreadySigned
+	}
+	if !found {
+		selected = e.planNotesEdit(*item, target, notesSignature)
+	}
+	item.NotesPreview = &selected.NotesPreview
+	return selected.replacement != nil || selected.alreadyPresent, alreadySigned
 }
