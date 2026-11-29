@@ -151,9 +151,9 @@ func (e *Engine) planNotesEdit(item Item, source string, lines ...string) notesE
 	return edit
 }
 
-func (e *Engine) previewSignature(item *Item) bool {
+func (e *Engine) previewSignature(item *Item) (signable, alreadySigned bool) {
 	if !item.NotesSignatureEnabled || item.PlaybackOnly {
-		return false
+		return false, false
 	}
 	target := notesTarget(*item)
 	var selected notesEdit
@@ -161,16 +161,17 @@ func (e *Engine) previewSignature(item *Item) bool {
 	for _, path := range showNotes(*item) {
 		edit := e.planNotesEdit(*item, path, notesSignature)
 		item.notesChoices = append(item.notesChoices, edit.NotesPreview)
+		alreadySigned = alreadySigned || edit.alreadyPresent
 		if path == target {
 			selected, found = edit, true
 		}
 	}
 	if !item.AddNotesSignature {
-		return false
+		return false, alreadySigned
 	}
 	if !found {
 		selected = e.planNotesEdit(*item, target, notesSignature)
 	}
 	item.NotesPreview = &selected.NotesPreview
-	return selected.replacement != nil || selected.alreadyPresent
+	return selected.replacement != nil || selected.alreadyPresent, alreadySigned
 }

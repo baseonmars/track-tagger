@@ -251,6 +251,33 @@ func TestShowNotesDoesNotSelectStandaloneShntoolReport(t *testing.T) {
 	checkNotesBytes(t, report, []byte(shntoolReport))
 }
 
+func TestShowNotesExistingSignatureDoesNotRequireTargetChoice(t *testing.T) {
+	e, _ := engineFixture(t, Write)
+	unsigned := filepath.Join(e.Source, "notes.txt")
+	original, err := os.ReadFile(unsigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := filepath.Join(e.Source, "credits.txt")
+	credits := []byte("Transferred by Example\n" + notesSignature + "\n")
+	if err := os.WriteFile(signed, credits, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (WebBackend{E: e}).SaveShowNotesSignature(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	plan := fixturePlan(t, e)
+	item := plan.Recordings[0]
+	if item.Status != "ready" || item.Reviewed || item.AddNotesSignature {
+		t.Fatalf("an existing signature should require no review or additional signature: %+v", item)
+	}
+	if jobs, err := e.Apply(plan); err != nil || len(jobs) != 1 {
+		t.Fatalf("apply: %v, %v", jobs, err)
+	}
+	checkNotesBytes(t, unsigned, original)
+	checkNotesBytes(t, signed, credits)
+}
+
 func TestWatcherAppliesShowNotesSignatureWithoutReview(t *testing.T) {
 	e, audio := engineFixture(t, Write)
 	notes := filepath.Join(e.Source, "notes.txt")

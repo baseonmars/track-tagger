@@ -326,13 +326,13 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		item.AddNotesSignature = len(notes) > 0
 		item.NotesTarget = notesTarget(item)
 	}
-	signable := e.previewSignature(&item)
+	signable, alreadySigned := e.previewSignature(&item)
 	if automaticSignature {
 		if len(notes) == 1 {
 			// An unavailable note does not prevent otherwise safe tagging.
 			item.AddNotesSignature = signable
 		} else if item.AddNotesSignature {
-			item.AddNotesSignature = slices.ContainsFunc(item.notesChoices, func(note NotesPreview) bool {
+			item.AddNotesSignature = !alreadySigned && slices.ContainsFunc(item.notesChoices, func(note NotesPreview) bool {
 				return note.Addition != ""
 			})
 			if item.AddNotesSignature && (item.Status == "ready" || item.Status == "completed") {
