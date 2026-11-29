@@ -7,13 +7,6 @@
   const heading = document.querySelector(".heading");
   const back = document.querySelector(".back");
   if (heading && back) heading.prepend(back);
-  const dateSearch = document.querySelector("a[referrerpolicy='no-referrer']");
-  if (dateSearch && heading) {
-    dateSearch.classList.add("date-search");
-    const paragraph = dateSearch.parentElement;
-    heading.append(dateSearch);
-    if (paragraph.tagName === "P") paragraph.remove();
-  }
   const form = document.getElementById("review-form");
   const player = document.querySelector(".listening");
   const notes = document.querySelector(".notes");

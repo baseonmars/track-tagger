@@ -6,9 +6,9 @@
 {{if .Recording}}{{$r := .Recording}}
 <a class="back" href="/">← All recordings</a><div class="heading"><div><p class="eyebrow">RECORDING REVIEW</p><h1>{{title $r}}</h1></div><span class="status">{{status $r.Status}}</span></div>
 {{if not $r.PlaybackOnly}}{{if $r.DateUnknown}}<section class="attention"><strong>Date unknown.</strong> Existing date tags will be preserved.</section>{{else if not (index $r.Metadata "DATE")}}<section class="attention"><strong>Concert date needs attention.</strong> Enter a date or mark it unknown.</section>{{end}}{{end}}
-{{with googleSearchURL $r}}<p><a href="{{.}}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Search Google for concert date (opens in new tab)</a></p>{{end}}
+{{if $r.PlaybackOnly}}{{template "concert-date-search" $r}}{{end}}
 {{if and (not $r.PlaybackOnly) $r.Reasons}}<section class="attention"><h2>What needs checking</h2><ul>{{range issues $r}}<li>{{.}}</li>{{end}}</ul>{{range $r.Tracks}}{{if performerReview $r .}}<a class="review-track" href="#track-{{.Disc}}-{{.Track}}">Check track {{.Track}} (disc {{.Disc}}) ↓</a>{{end}}{{end}}<a href="#track-list">All track titles ↓</a></section>{{end}}
-{{if $r.Notes}}<section class="notes"><details><summary>Read the original concert notes <span>· {{len $r.Notes}} file(s)</span></summary><p>Use these notes to check the proposed tags below.</p>{{range $r.Notes}}<h3>{{base .Path}}</h3><pre>{{.Text}}</pre>{{end}}</details></section>{{end}}
+{{if $r.Notes}}<section class="notes"><details><summary>Read the original concert notes <span>· {{len $r.Notes}} file(s)</span></summary><p>Use these notes to check the proposed tags below.</p>{{range $i, $note := $r.Notes}}<div class="original-note"><div class="review-section-heading"><h3>{{base .Path}}</h3><button type="button" class="copy-note" aria-label="Copy notes from {{base .Path}}" aria-controls="original-note-{{$i}}" hidden>Copy notes</button></div><pre id="original-note-{{$i}}" tabindex="-1"><span>{{.Text}}</span></pre><span role="status"></span></div>{{end}}</details></section>{{end}}
 <section class="listening" aria-label="Recording player">
 <h2>Listen to this recording</h2><p id="player-title" aria-live="polite">Choose Play beside a track to listen.</p>
 <audio id="recording-player" controls preload="none" aria-label="Track playback"></audio>
@@ -21,7 +21,7 @@
 <form action="/review" method="post" id="review-form" data-reviewed="{{$r.Reviewed}}" data-identifier-safe-names="{{$r.IdentifierSafeNames}}" data-writable="{{.Writable}}" data-status="{{$r.Status}}" data-validated="{{.ReviewReady}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="fingerprint" value="{{$r.Fingerprint}}">
 <input type="hidden" name="notes_signature_enabled" value="{{$r.NotesSignatureEnabled}}">
-<section><h2><span class="step">1</span> Album information</h2><p>Shared by every track unless you enter a different track artist below.</p><div class="album-fields">
+<section><div class="review-section-heading"><h2><span class="step">1</span> Album information</h2>{{template "concert-date-search" $r}}</div><p>Shared by every track unless you enter a different track artist below.</p><div class="album-fields">
 <label for="artist">Artist<input id="artist" name="artist" value="{{index $r.Metadata "ARTIST"}}" required></label>
 <div class="date-field"><label for="date">Concert date<input id="date" name="date" type="text" maxlength="10" aria-describedby="date-hint" value="{{if not $r.DateUnknown}}{{index $r.Metadata "DATE"}}{{end}}"></label>
 <p id="date-hint" class="count">Use YYYY, YYYY-MM, or YYYY-MM-DD. Mark Date unknown if the concert date is not known.</p>
@@ -74,3 +74,5 @@
 <p class="refresh-note">New files settle for two minutes before processing. Refresh to check for changes after validation.</p>
 {{end}}
 </main><footer>Track Tagger · Local notes. Local music. <span>FLAC audio stays unchanged; metadata edits change whole-file checksums.</span></footer></body></html>
+
+{{define "concert-date-search"}}{{with googleSearchURL .}}<a class="date-search" href="{{.}}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Search Google for concert date (opens in new tab)</a>{{end}}{{end}}

@@ -115,3 +115,45 @@ func TestTrackArtistReviewField(t *testing.T) {
 		t.Fatal("mismatched artist array accepted")
 	}
 }
+
+func TestChecksumRenameAndConcertDateDiagnostics(t *testing.T) {
+	reasons := []string{
+		"cannot rename files while checksum manifest seldomscene1990-02-11.ffp is present; approve a review to update verified FLAC fingerprints",
+		"invalid concert date: 2/31/1990", "conflicting concert dates or multi-date compilation", "concert date is missing or ambiguous",
+	}
+	for i, reason := range reasons {
+		want := "Confirm the concert date against the notes."
+		if i == 0 {
+			want = "Preview the checksum changes before approving file renames."
+		}
+		got := issueSummary(Recording{Reasons: []string{reason}})
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("summary for %q = %v, want %q", reason, got, want)
+		}
+	}
+}
+
+func TestRecordingNotesControlsAndDateSearchLocation(t *testing.T) {
+	for _, playbackOnly := range []bool{false, true} {
+		b := &fakeBackend{recording: &Recording{ID: "one", Path: "show", PlaybackOnly: playbackOnly,
+			Notes: []Note{{Path: "a.txt", Text: "first"}, {Path: "b.txt", Text: "\nsecond <note>"}}}}
+		h, err := New(Config{}, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/recording?id=one", nil))
+		body := w.Body.String()
+		for _, want := range []string{`aria-label="Copy notes from a.txt" aria-controls="original-note-0"`, `aria-label="Copy notes from b.txt" aria-controls="original-note-1"`, "<span>\nsecond &lt;note&gt;</span>"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("playback=%v: missing %q", playbackOnly, want)
+			}
+		}
+		if strings.Count(body, "https://www.google.com/search") != 1 {
+			t.Errorf("playback=%v: expected one date search", playbackOnly)
+		}
+		if !playbackOnly && !strings.Contains(body, `Album information</h2><a class="date-search"`) {
+			t.Error("date search missing beside Album information")
+		}
+	}
+}

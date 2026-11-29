@@ -215,6 +215,25 @@
   }
   if (typeof module !== "undefined") module.exports = { actionState, validDate, proposedFilename, suggestionEdit };
   if (typeof document === "undefined") return;
+  for (const button of document.querySelectorAll(".copy-note")) {
+    const note = document.getElementById(button.getAttribute("aria-controls"));
+    const status = button.closest(".original-note").querySelector('[role="status"]');
+    button.hidden = false;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(note.textContent);
+        status.textContent = "Notes copied.";
+      } catch {
+        note.focus();
+        const range = document.createRange();
+        range.selectNodeContents(note);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        status.textContent = "Notes selected. Use your browser’s Copy command.";
+      }
+    });
+  }
   const form = document.getElementById("review-form");
   if (!form) return;
   const save = document.getElementById("save-review");

@@ -69,7 +69,7 @@ function setup(options={}, fetch, checksumPreview=false) {
   }
  }
  const window = Object.assign(node(),{location:{href:'http://localhost/recording?id=1',origin:'http://localhost',pathname:'/recording',search:'?id=1'},confirm:()=>false});
- const document = Object.assign(node(),{getElementById:id=>nodes[id],createElement:node});
+ const document = Object.assign(node(),{getElementById:id=>nodes[id],createElement:node,querySelectorAll:()=>[]});
  runInNewContext(readFileSync(require('node:path').join(__dirname,'../assets/review.js'),'utf8'),{document,window,URL,URLSearchParams,FormData:class extends URLSearchParams {},Event,navigator:{},fetch});
  return {form,fields,nodes,window,document};
 }
@@ -246,4 +246,32 @@ test('a busy suggestion response allows retry without editing the draft', async 
  assert.match(nodes['note-suggestion-status'].textContent,/Try again/);
  assert.equal(request.disabled,false);
  assert.equal(fields.namedItem('album').value,'Concert');
+});
+
+test('each note copies its displayed text or selects it for manual copying without a review form', async () => {
+  const notes = [{textContent: 'first'}, {textContent: '\nsecond & <note>\n', focus() { this.focused = true; }}];
+  const statuses = [{}, {}];
+  const buttons = notes.map((_, i) => ({
+    hidden: true,
+    closest: () => ({querySelector: () => statuses[i]}),
+    getAttribute: () => String(i),
+    addEventListener(type, listener) { this.click = listener; },
+  }));
+  const range = {selectNodeContents(node) { this.node = node; }};
+  const selection = {removeAllRanges() {}, addRange(value) { this.range = value; }};
+  const document = {querySelectorAll: () => buttons, getElementById: id => notes[id], createRange: () => range};
+  const copied = [];
+  const navigator = {clipboard: {writeText: async text => copied.push(text)}};
+  runInNewContext(readFileSync(require('node:path').join(__dirname, '../assets/review.js'), 'utf8'),
+    {document, window: {getSelection: () => selection}, navigator});
+  assert.equal(buttons[1].hidden, false);
+  await buttons[1].click();
+  assert.deepEqual(copied, [notes[1].textContent]);
+  assert.equal(statuses[1].textContent, 'Notes copied.');
+  navigator.clipboard = undefined;
+  await buttons[1].click();
+  assert.equal(selection.range.node, notes[1]);
+  assert.equal(notes[1].focused, true);
+  assert.match(statuses[1].textContent, /Copy command/);
+  assert.equal(statuses[0].textContent, undefined);
 });
