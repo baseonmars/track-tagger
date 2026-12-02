@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"track-tagger/internal/app"
+	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/preferences"
 	"track-tagger/internal/service"
 )
@@ -81,6 +82,30 @@ func ttSaveRenamePreference(enabled C.int) C.int {
 		return 0
 	}
 	macUpdate(C.TTStopped, "", "")
+	return 1
+}
+
+//export ttReadFilenameFormat
+func ttReadFilenameFormat() *C.char {
+	return C.CString(preferences.FilenameFormat())
+}
+
+//export ttFilenameFormatExample
+func ttFilenameFormatExample(format *C.char) *C.char {
+	return C.CString(filenameFormatExample(C.GoString(format)))
+}
+
+//export ttSaveFilenameFormat
+func ttSaveFilenameFormat(format *C.char) C.int {
+	value := filenameformat.Default
+	if format != nil {
+		value = C.GoString(format)
+	}
+	if err := preferences.SetFilenameFormat(value); err != nil {
+		macUpdate(C.TTStopped, "", "Could not save the filename format: "+err.Error())
+		return 0
+	}
+	macUpdate(C.TTStopped, "", "Filename format saved.")
 	return 1
 }
 
@@ -163,7 +188,7 @@ func startMacSession(ctx context.Context, s Settings, renameFLACFiles, updateChe
 		}
 	}
 	session, err := service.Start(ctx, service.Options{
-		Options:             app.Options{KeepFilenames: !renameFLACFiles, DisableAutomaticChecksums: !updateChecksums, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, Mode: s.Mode, Settle: 2 * time.Minute},
+		Options:             app.Options{KeepFilenames: !renameFLACFiles, FilenameFormat: preferences.FilenameFormat(), DisableAutomaticChecksums: !updateChecksums, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, Mode: s.Mode, Settle: 2 * time.Minute},
 		FallbackPort:        true,
 		NoteSuggestionsPath: noteSuggestionsPath,
 	}, func(line string) { fmt.Fprintln(os.Stderr, line) })

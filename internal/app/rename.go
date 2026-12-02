@@ -15,33 +15,15 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 	"track-tagger/internal/catalog"
+	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/media"
 )
 
-// renameFilename produces a portable component. Keep this in sync with the
-// filename preview in internal/webui/assets/review.js.
+// renameFilename produces the default portable basename.
 func renameFilename(number int, title string) string {
-	return renameFilenameWithPrefix(fmt.Sprintf("%02d ", number), title)
+	return filenameformat.Render(filenameformat.Default, fmt.Sprintf("%02d", number), title, "", "", "flac")
 }
 
-func renameFilenameWithPrefix(prefix, title string) string {
-	title = strings.Map(func(r rune) rune {
-		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
-			return '_'
-		}
-		return r
-	}, strings.TrimSpace(title))
-	maxTitleBytes := 255 - len(prefix) - len(".flac")
-	if len(title) > maxTitleBytes {
-		for !utf8.RuneStart(title[maxTitleBytes]) {
-			maxTitleBytes--
-		}
-		title = title[:maxTitleBytes]
-	}
-	return prefix + title + ".flac"
-}
-
-// Keep this description-token check in sync with the browser review preview.
 var renameIdentifierLike = regexp.MustCompile(`(?i)(?:[^a-z0-9](?:(?:d|disc|cd|s|set)[ _-]*\d+[ _.-]*t?\d+|t\d+)|\d{4}-\d{2}-\d{2}(?:[sd]\d+)?t\d+)`)
 
 // PreserveFilenameDate reports whether changing the track's basename would
@@ -54,16 +36,64 @@ func (item Item) renameDestination(path string, t catalog.Track) string {
 	if !item.RenameFiles || t.Skip || item.PreserveFilenameDate(t) {
 		return path
 	}
-	name := renameFilename(t.Number, t.Title)
-	if item.IdentifierSafeNames && (catalog.FilenameDirectoryDisc(t.Path) != t.Disc || renameIdentifierLike.MatchString(name)) {
-		// A leading disc+track token takes precedence over description tokens
-		// and keeps a flat multidisc recording identifiable on the next scan.
-		name = renameFilenameWithPrefix(fmt.Sprintf("d%dt%02d ", t.Disc, t.Number), t.Title)
+	name := item.renderFilename(path, t)
+	if name == "" {
+		return path
 	}
 	if norm.NFC.String(name) == norm.NFC.String(filepath.Base(path)) {
 		return path
 	}
 	return filepath.Join(filepath.Dir(path), name)
+}
+
+func (item Item) renderFilename(path string, t catalog.Track) string {
+	number := fmt.Sprintf("%02d", t.Number)
+	if item.FilenameFormat == "" || item.FilenameFormat == filenameformat.Default {
+		name := renameFilename(t.Number, t.Title)
+		if item.IdentifierSafeNames && (catalog.FilenameDirectoryDisc(t.Path) != t.Disc || renameIdentifierLike.MatchString(name)) {
+			// Preserve the default prefix for flat multidisc recordings
+			// and titles containing competing identifiers.
+			number = fmt.Sprintf("d%dt%s", t.Disc, number)
+			return filenameformat.Render(filenameformat.Default, number, t.Title, "", "", "flac")
+		}
+		return name
+	}
+	return filenameformat.RenderTrack(item.FilenameFormat, path, t.Disc, t.Number, t.Title, item.Album, item.Date)
+}
+
+func (item Item) validateFilenameFormat() error {
+	if !item.RenameFiles {
+		return nil
+	}
+	if err := filenameformat.Validate(item.FilenameFormat); err != nil {
+		return err
+	}
+	for _, t := range item.Tracks {
+		if t.Skip || item.PreserveFilenameDate(t) {
+			continue
+		}
+		if err := item.validateCustomFilename(t.Path, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (item Item) validateCustomFilename(path string, t catalog.Track) error {
+	if item.FilenameFormat == "" || item.FilenameFormat == filenameformat.Default {
+		return nil
+	}
+	if filenameformat.UsesDate(item.FilenameFormat) && strings.TrimSpace(item.Date) == "" {
+		return errors.New("the filename format uses %d; enter a concert date or change the format")
+	}
+	name := item.renderFilename(path, t)
+	if name == "" {
+		return fmt.Errorf("the filename format cannot produce a safe name preserving the disc and track number for %s; change the format", filepath.Base(t.Path))
+	}
+	if item.ContinuousSetNumbering && !catalog.MatchesContinuousSetFileNumber(filepath.Join(filepath.Dir(path), name), t.Number) {
+		return fmt.Errorf("the filename format would break continuous set numbering for %s; start the format with %%n", filepath.Base(t.Path))
+	}
+	return nil
 }
 
 // ProposedFilename returns a new basename when the plan proposes renaming a track.
@@ -217,6 +247,11 @@ func (e *Engine) renameMoves(item Item) ([]renameOutput, error) {
 }
 
 func (e *Engine) renameOutputs(item Item, includeCopyCompanions bool) ([]renameOutput, bool, error) {
+	if item.RenameFiles {
+		if err := filenameformat.Validate(item.FilenameFormat); err != nil {
+			return nil, false, err
+		}
+	}
 	var outputs []renameOutput
 	changed := false
 	for _, t := range item.Tracks {
@@ -228,6 +263,11 @@ func (e *Engine) renameOutputs(item Item, includeCopyCompanions bool) ([]renameO
 		if e.Mode == Copy {
 			prior, err = e.store.copyTarget(e.completionKey(item.ID), t.Path, ordinary)
 			if err != nil {
+				return nil, false, err
+			}
+		}
+		if item.RenameFiles && !t.Skip && !item.PreserveFilenameDate(t) {
+			if err := item.validateCustomFilename(ordinary, t); err != nil {
 				return nil, false, err
 			}
 		}
@@ -268,6 +308,15 @@ func (e *Engine) renameOutputs(item Item, includeCopyCompanions bool) ([]renameO
 // Preflight checks every output before staging, using actual directory entries
 // so aliases, directories and symlinks cannot masquerade as owned files.
 func (b *renameBatch) preflight(s *Store) error {
+	return b.checkPreflight(s, true)
+}
+
+func (b renameBatch) previewPreflight(s *Store) error {
+	b.Outputs = slices.Clone(b.Outputs)
+	return b.checkPreflight(s, false)
+}
+
+func (b *renameBatch) checkPreflight(s *Store, verifyContents bool) error {
 	prior := make(map[string]renameOutput, len(b.Outputs))
 	destinations := make(map[string]renameOutput, len(b.Outputs))
 	sources := make(map[string]string, len(b.Item.Evidence))
@@ -293,7 +342,7 @@ func (b *renameBatch) preflight(s *Store) error {
 			continue
 		}
 
-		h, err := renameHash(o.Prior)
+		h, err := b.preflightPriorHash(s, o.Prior, sources[o.Prior], verifyContents)
 		if err == nil && h == "" && b.Mode == Copy && !b.Undo {
 			o.Prior = ""
 			continue
@@ -351,6 +400,30 @@ func (b *renameBatch) preflight(s *Store) error {
 		}
 	}
 	return nil
+}
+
+func (b *renameBatch) preflightPriorHash(s *Store, path, sourceHash string, verifyContents bool) (string, error) {
+	if verifyContents {
+		return renameHash(path)
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("expected a regular file: %s", path)
+	}
+	if b.Mode == Copy {
+		known, err := s.known(path)
+		if err == nil && known == "" {
+			return "", fmt.Errorf("destination collision for %s", path)
+		}
+		return known, err
+	}
+	return sourceHash, nil
 }
 
 func reserveRenamePath(dir, kind string) (string, error) {

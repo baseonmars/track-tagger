@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"fmt"
 	"net/http"
 	"os"
@@ -914,7 +915,7 @@ func TestWebSaveAndApplyKeepsIdentifierSafeFilenamePolicy(t *testing.T) {
 	e.KeepFilenames = false
 	s := realWeb(t, e, true)
 	_, page := s.recordingPage()
-	for _, snippet := range []string{`data-identifier-safe-names="true"`, `data-directory-disc="1"`, `name="rename_files" value="yes" checked`} {
+	for _, snippet := range []string{`name="filename_format" value="%n %t.%e"`, `name="rename_files" value="yes" checked`} {
 		if !strings.Contains(page, snippet) {
 			t.Fatalf("missing filename preview policy %q", snippet)
 		}
@@ -922,6 +923,10 @@ func TestWebSaveAndApplyKeepsIdentifierSafeFilenamePolicy(t *testing.T) {
 	form := renderedForm(t, page, "/apply")
 	form.Set("track_title", "Song T03 reprise")
 	form.Set("rename_files", "yes")
+	preview := s.request(http.MethodPost, "/preview-filenames", form, http.StatusOK)
+	if !strings.Contains(preview, "d1t01 Song T03 reprise.flac") {
+		t.Fatalf("wrong filename preview: %s", preview)
+	}
 	form.Set("approve", "yes")
 	s.request(http.MethodPost, "/apply", form, http.StatusSeeOther)
 	requireAbsent(t, original)
@@ -982,4 +987,134 @@ func TestWebPreviewKeepsFilenameUsedForConcertDate(t *testing.T) {
 		t.Fatalf("apply did not preserve the corroborating filename: %+v %v", info, err)
 	}
 	requireAbsent(t, filepath.Join(e.Source, "01 First Song.flac"))
+}
+
+func TestCustomFilenamesRoundTripAndKeepPlanFormat(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, original := engineFixture(t, mode)
+			originalHash := checkedHash(t, original)
+			sourceManifest, originalManifest := writeRenameManifest(t, original, "checksums.md5", "%x *%s\n")
+			e.KeepFilenames = false
+			e.filenameFormat.Store("%d - %n - %t.%e")
+			plan := fixturePlan(t, e)
+			item := plan.Recordings[0]
+			const expected = "1970-01-20 - t01 - First Song.flac"
+			if got := item.ProposedFilename(item.Tracks[0]); got != expected {
+				t.Fatalf("proposed filename = %q, want %q", got, expected)
+			}
+			e.filenameFormat.Store("%n %t.%e")
+			jobs, err := e.Apply(plan)
+			if err != nil || len(jobs) != 1 {
+				t.Fatalf("apply frozen format: %v %v", jobs, err)
+			}
+			dir := e.Source
+			if mode == Copy {
+				dir = e.Destination
+			}
+			target := filepath.Join(dir, expected)
+			if !catalog.MatchesFileNumber(target, 1, 1) {
+				t.Fatal("renamed track cannot be rediscovered")
+			}
+			tagged, err := media.Inspect(target)
+			if err != nil || tagged.Tags["TITLE"] != "First Song" {
+				t.Fatalf("renamed track metadata: %+v %v", tagged, err)
+			}
+			published, err := os.ReadFile(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := os.ReadFile(filepath.Join(dir, filepath.Base(sourceManifest)))
+			wantManifest := fmt.Sprintf("%x *%s\n", md5.Sum(published), expected)
+			if err != nil || string(manifest) != wantManifest {
+				t.Fatalf("updated checksum reference = %q, want %q: %v", manifest, wantManifest, err)
+			}
+			if _, err := e.Undo(jobs[0], true); err != nil {
+				t.Fatal(err)
+			}
+			if got := checkedHash(t, original); got != originalHash {
+				t.Fatalf("original hash after undo = %s, want %s", got, originalHash)
+			}
+			restored, err := os.ReadFile(sourceManifest)
+			if err != nil || !bytes.Equal(restored, originalManifest) {
+				t.Fatalf("source checksum reference after undo = %q, want %q: %v", restored, originalManifest, err)
+			}
+			if mode == Write {
+				requireAbsent(t, target)
+			}
+		})
+	}
+}
+
+func TestCustomFilenameUsesDiscIdentifierAndRefusesMissingDate(t *testing.T) {
+	item := Item{
+		Recording:           catalog.Recording{RenameFiles: true, Album: "Hall", Date: "1970"},
+		FilenameFormat:      "%a - %n - %t.%e",
+		IdentifierSafeNames: true,
+	}
+	track := catalog.Track{Path: filepath.Join("flat", "d2t03.flac"), Title: "Song", Disc: 2, Number: 3}
+	item.Tracks = []catalog.Track{track}
+	if err := item.validateFilenameFormat(); err != nil {
+		t.Fatal(err)
+	}
+	if got := item.ProposedFilename(track); got != "Hall - d2t03 - Song.flac" {
+		t.Fatalf("proposed filename = %q", got)
+	}
+	item.FilenameFormat = "%d - %n - %t.%e"
+	item.Date = ""
+	if err := item.validateFilenameFormat(); err == nil || !strings.Contains(err.Error(), "enter a concert date") {
+		t.Fatalf("missing date: %v", err)
+	}
+	item.Tracks[0].Skip = true
+	if err := item.validateFilenameFormat(); err != nil {
+		t.Fatalf("format should leave skipped tracks untouched: %v", err)
+	}
+}
+
+func TestCustomFilenameRetainsFlatContinuousSetMapping(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	if err := os.Rename(original, filepath.Join(e.Source, "01.flac")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 2; i <= 4; i++ {
+		renameFixtureAudio(t, filepath.Join(e.Source, fmt.Sprintf("%02d.flac", i)), byte(i))
+	}
+	notes := "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\nSet One\n01. First\n02. Second\nSet Two\n03. Third\n04. Last\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	e.KeepFilenames = false
+	const conflictingFormat = "02 - %n %t.%e"
+	plan := fixturePlan(t, e)
+	item := &plan.Recordings[0]
+	if !item.ContinuousSetNumbering {
+		t.Fatal("expected the original filenames to reconcile continuous sets")
+	}
+	e.filenameFormat.Store(conflictingFormat)
+	blocked, err := e.Scan()
+	if err != nil || len(blocked.Recordings) != 1 || blocked.Recordings[0].Status != "needs-review" ||
+		!strings.Contains(strings.Join(blocked.Recordings[0].ReviewReasons, "\n"), "would break continuous set numbering") {
+		t.Fatalf("scan accepted a conflicting numeric prefix: %+v %v", blocked, err)
+	}
+	item.FilenameFormat = conflictingFormat
+	item.ContinuousSetNumbering = false // Apply must derive this from the source.
+	if jobs, err := e.Apply(plan); err == nil || !strings.Contains(err.Error(), "would break continuous set numbering") || len(jobs) != 0 {
+		t.Fatalf("apply accepted a conflicting numeric prefix: %v %v", jobs, err)
+	}
+	e.filenameFormat.Store("%a - %n %t.%e")
+	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Discover directly from the new basenames without using saved completion.
+	recording, err := catalog.ScanRecording(e.Source, e.Source)
+	if err != nil || recording.Status != "ready" || len(recording.Tracks) != 4 {
+		t.Fatalf("rescan of renamed continuous sets: %+v %v", recording, err)
+	}
+	for i, track := range recording.Tracks {
+		want := fmt.Sprintf("1970-01-20 - Hall, London - t%02d %s.flac", i+1, track.Title)
+		if track.Disc != 1 || track.Number != i+1 || filepath.Base(track.Path) != want {
+			t.Fatalf("rescanned track %d: %+v, expected %s", i+1, track, want)
+		}
+	}
 }

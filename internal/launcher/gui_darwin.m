@@ -1,9 +1,10 @@
 //go:build cgo
 
 #import <Cocoa/Cocoa.h>
+#include <stdlib.h>
 #include "_cgo_export.h"
 
-@interface TTLauncher : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@interface TTLauncher : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) NSTextField *source;
 @property(nonatomic, strong) NSTextField *destination;
@@ -16,6 +17,11 @@
 @property(nonatomic, strong) NSButton *usDates;
 @property(nonatomic, strong) NSButton *noteSuggestions;
 @property(nonatomic, strong) NSButton *renameFLACFiles;
+@property(nonatomic, strong) NSTextField *filenameFormat;
+@property(nonatomic, copy) NSString *loadedFilenameFormat;
+@property(nonatomic, strong) NSTextField *filenameExample;
+@property(nonatomic, strong) NSButton *saveFilenameFormat;
+@property(nonatomic, strong) NSButton *resetFilenameFormat;
 @property(nonatomic, strong) NSButton *updateChecksums;
 @property(nonatomic, strong) NSTextField *status;
 @property(nonatomic, strong) NSTextField *details;
@@ -43,7 +49,7 @@ static TTLauncher *launcher;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 408)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 492)
                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                                backing:NSBackingStoreBuffered
                                                  defer:NO];
@@ -74,6 +80,20 @@ static TTLauncher *launcher;
     self.noteSuggestions = [NSButton checkboxWithTitle:@"Offer suggestions from show notes" target:self action:@selector(changeNoteSuggestionPreference:)];
     self.noteSuggestions.state = [NSUserDefaults.standardUserDefaults boolForKey:@"NoteSuggestions"] ? NSControlStateValueOn : NSControlStateValueOff;
     self.renameFLACFiles = [NSButton checkboxWithTitle:@"Rename FLAC files" target:self action:@selector(changeRenamePreference:)];
+    self.filenameFormat = [NSTextField textFieldWithString:@""];
+    self.filenameFormat.delegate = self;
+    [self.filenameFormat setAccessibilityLabel:@"Filename format"];
+    self.saveFilenameFormat = [self button:@"Save format" action:@selector(saveFormat:)];
+    self.resetFilenameFormat = [self button:@"Reset to default" action:@selector(resetFormat:)];
+    NSStackView *formatControls = [NSStackView stackViewWithViews:@[
+        [NSTextField labelWithString:@"Filename format"], self.filenameFormat, self.saveFilenameFormat, self.resetFilenameFormat,
+    ]];
+    formatControls.spacing = 8;
+    self.filenameExample = [NSTextField labelWithString:@""];
+    self.filenameExample.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSTextField *formatHelp = [NSTextField labelWithString:@"%n track number   %t title   %a album   %d date   %e extension   %% percent"];
+    formatHelp.textColor = NSColor.secondaryLabelColor;
+    [self loadFilenameFormat];
     self.updateChecksums = [NSButton checkboxWithTitle:@"Automatically update verified checksums" target:self action:@selector(changeChecksumPreference:)];
     NSGridView *folders = [NSGridView gridViewWithViews:@[
         @[[NSTextField labelWithString:@"Music folder"], self.source, self.chooseSource],
@@ -106,7 +126,7 @@ static TTLauncher *launcher;
     self.details.textColor = NSColor.secondaryLabelColor;
     self.details.selectable = YES;
 
-    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, self.updateChecksums, actions, state, self.details]];
+    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, formatControls, formatHelp, self.filenameExample, self.updateChecksums, actions, state, self.details]];
     layout.orientation = NSUserInterfaceLayoutOrientationVertical;
     layout.alignment = NSLayoutAttributeLeading;
     layout.spacing = 14;
@@ -118,6 +138,8 @@ static TTLauncher *launcher;
         [layout.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20],
         [layout.topAnchor constraintEqualToAnchor:content.topAnchor constant:20],
         [folders.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
+        [formatControls.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
+        [self.filenameExample.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
         [self.details.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
     ]];
 
@@ -144,6 +166,9 @@ static TTLauncher *launcher;
     self.usDates.enabled = stopped;
     self.noteSuggestions.enabled = stopped;
     self.renameFLACFiles.enabled = stopped;
+    self.filenameFormat.enabled = stopped;
+    self.saveFilenameFormat.enabled = stopped;
+    self.resetFilenameFormat.enabled = stopped;
     self.updateChecksums.enabled = stopped;
     self.mode.enabled = stopped;
     self.source.enabled = stopped;
@@ -167,6 +192,43 @@ static TTLauncher *launcher;
     BOOL enabled = self.renameFLACFiles.state == NSControlStateValueOn;
     if (!ttSaveRenamePreference(enabled)) {
         self.renameFLACFiles.state = enabled ? NSControlStateValueOff : NSControlStateValueOn;
+    }
+}
+
+- (void)loadFilenameFormat {
+    char *format = ttReadFilenameFormat();
+    self.loadedFilenameFormat = [NSString stringWithUTF8String:format];
+    free(format);
+    self.filenameFormat.stringValue = self.loadedFilenameFormat;
+    [self updateFilenameExample];
+}
+
+- (NSString *)editedFilenameFormat {
+    return self.filenameFormat.currentEditor.string ?: self.filenameFormat.stringValue;
+}
+
+- (void)updateFilenameExample {
+    NSString *format = [self editedFilenameFormat];
+    char *example = ttFilenameFormatExample((char *)format.UTF8String);
+    self.filenameExample.stringValue = [NSString stringWithUTF8String:example];
+    self.filenameExample.toolTip = self.filenameExample.stringValue;
+    free(example);
+}
+
+- (void)controlTextDidChange:(NSNotification *)notification {
+    [self updateFilenameExample];
+}
+
+- (void)saveFormat:(id)sender {
+    NSString *format = [self editedFilenameFormat];
+    if (ttSaveFilenameFormat((char *)format.UTF8String)) {
+        [self loadFilenameFormat];
+    }
+}
+
+- (void)resetFormat:(id)sender {
+    if (ttSaveFilenameFormat(NULL)) {
+        [self loadFilenameFormat];
     }
 }
 
@@ -210,6 +272,11 @@ static TTLauncher *launcher;
 }
 
 - (void)startService:(id)sender {
+    NSString *format = [self editedFilenameFormat];
+    if (![format isEqualToString:self.loadedFilenameFormat] && !ttSaveFilenameFormat((char *)format.UTF8String)) {
+        return;
+    }
+    [self loadFilenameFormat];
     int renameFLACFiles = ttReadRenamePreference();
     if (renameFLACFiles < 0) {
         return;

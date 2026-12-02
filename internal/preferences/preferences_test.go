@@ -3,7 +3,35 @@ package preferences
 import (
 	"os"
 	"testing"
+
+	"track-tagger/internal/filenameformat"
 )
+
+func TestFilenameFormatPreference(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, dir)
+	}
+	if got := FilenameFormat(); got != filenameformat.Default {
+		t.Fatalf("initial filename format = %q", got)
+	}
+	custom := "%n - %t (%a).%e"
+	if err := SetFilenameFormat(custom); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetFilenameFormat("%n %q.%e"); err == nil {
+		t.Fatal("saved a format with an unknown token")
+	}
+	if got := FilenameFormat(); got != custom {
+		t.Fatalf("filename format = %q; want %q", got, custom)
+	}
+	if err := SetFilenameFormat(filenameformat.Default); err != nil {
+		t.Fatal(err)
+	}
+	if got := FilenameFormat(); got != filenameformat.Default {
+		t.Fatalf("reset filename format = %q", got)
+	}
+}
 
 func TestRenamePreference(t *testing.T) {
 	dir := t.TempDir()

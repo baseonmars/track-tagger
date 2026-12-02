@@ -32,35 +32,6 @@
     else if (approved) help = "Save your review, or save it and apply now.";
     return { save, apply, label: !approved && saved ? "Apply saved review" : "Save and apply", help };
   }
-  // Match the portable component and identifier policy in internal/app/rename.go.
-  const filenameIdentifier = /[^a-z0-9](?:(?:d|disc|cd|s|set)[ _-]*\d+[ _.-]*t?\d+|t\d+)|\d{4}-\d{2}-\d{2}(?:[sd]\d+)?t\d+/iu;
-  function proposedFilename(number, title, disc, directoryDisc) {
-    const digits = String(number).replace(/^0+(?=\d)/, "");
-    const clean = title
-      .replace(/^[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g, "")
-      .replace(/[\x00-\x1f<>:"/\\|?*]/g, "_");
-    if (!/^[1-9]\d*$/.test(digits) || !clean) return "";
-    const track = digits.padStart(2, "0");
-    function render(prefix) {
-      let remaining = 255 - prefix.length - ".flac".length;
-      let fitting = "";
-      for (const char of clean) {
-        const point = char.codePointAt(0);
-        remaining -= point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
-        if (remaining < 0) break;
-        fitting += char;
-      }
-      return prefix + fitting + ".flac";
-    }
-    const candidate = render(track + " ");
-    if (disc === undefined) return candidate;
-    const discDigits = String(disc).replace(/^0+(?=\d)/, "");
-    if (!/^[1-9]\d*$/.test(discDigits)) return "";
-    if (discDigits !== directoryDisc || filenameIdentifier.test(candidate)) {
-      return render("d" + discDigits + "t" + track + " ");
-    }
-    return candidate;
-  }
   function suggestionEdit(proposal, draft, selected) {
     const locations = proposal.field === "VENUE" || proposal.field === "CITY";
     const albumManaged = selected.album !== null && selected.album === draft.album;
@@ -214,7 +185,7 @@
       }
     });
   }
-  if (typeof module !== "undefined") module.exports = { actionState, validDate, proposedFilename, suggestionEdit };
+  if (typeof module !== "undefined") module.exports = { actionState, validDate, suggestionEdit };
   if (typeof document === "undefined") return;
   for (const button of document.querySelectorAll(".copy-note")) {
     const note = document.getElementById(button.getAttribute("aria-controls"));
@@ -234,6 +205,35 @@
         status.textContent = "Notes selected. Use your browser’s Copy command.";
       }
     });
+  }
+  const settings = document.getElementById("filename-settings");
+  if (settings) {
+    const input = settings.elements.namedItem("filename_format");
+    const output = document.getElementById("filename-example");
+    let timer;
+    function previewFormat() {
+      const value = input.value;
+      input.setCustomValidity("");
+      output.textContent = "";
+      window.clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        try {
+          const response = await fetch("/settings/filename-example", {method: "POST", body: new URLSearchParams(new FormData(settings))});
+          const message = (await response.text()).trim();
+          if (input.value !== value) return;
+          output.textContent = response.ok ? "Example: " + message : message;
+          if (response.status === 400) input.setCustomValidity(message);
+        } catch {
+          if (input.value === value) output.textContent = "Could not load the example.";
+        }
+      }, 150);
+    }
+    input.addEventListener("input", previewFormat);
+    document.getElementById("filename-reset").addEventListener("click", () => {
+      input.value = "%n %t.%e";
+      previewFormat();
+    });
+    previewFormat();
   }
   const form = document.getElementById("review-form");
   if (!form) return;
@@ -370,6 +370,42 @@
     }
     return keys.size > 0 && form.checkValidity();
   }
+  let nameDraft, nameTimer, nameRequest = 0, nameError = "", namesPending = false;
+  function previewNames(draft) {
+    if (draft === nameDraft) return;
+    nameDraft = draft;
+    const request = ++nameRequest;
+    window.clearTimeout(nameTimer);
+    nameError = "";
+    namesPending = Boolean(draft);
+    const labels = files.map(file => file.closest("td").querySelector(".proposed-filename"));
+    for (const label of labels) {
+      label.hidden = true;
+      label.textContent = "";
+    }
+    if (!draft) return;
+    const body = new URLSearchParams(new FormData(form));
+    nameTimer = window.setTimeout(async () => {
+      try {
+        const response = await fetch("/preview-filenames", { method: "POST", body });
+        if (!response.ok) throw new Error((await response.text()).trim());
+        const names = await response.json();
+        if (request !== nameRequest) return;
+        labels.forEach((label, i) => {
+          const keepDate = !skips[i].checked && label.dataset.preserveFilenameDate === "true";
+          label.hidden = !keepDate && names[i] === label.dataset.original;
+          label.textContent = keepDate ? "Keep filename for the concert date" : "Proposed: " + names[i];
+        });
+      } catch (error) {
+        if (request === nameRequest) nameError = error.message || "Could not preview filenames. Refresh to retry.";
+      } finally {
+        if (request === nameRequest) {
+          namesPending = false;
+          update();
+        }
+      }
+    }, 150);
+  }
   function update(refreshCompanions = false) {
     updateArtworkPreview();
     updateNotesPreview();
@@ -378,21 +414,11 @@
         field.required = !el.checked;
         field.readOnly = el.checked;
       }
-      const name = files[i].closest("td");
-      const preview = name.querySelector(".proposed-filename");
-      const original = preview.dataset.original;
-      const identifierSafe = form.dataset.identifierSafeNames === "true";
-      const keepDate = !el.checked && preview.dataset.preserveFilenameDate === "true";
-      const proposed = el.checked || keepDate ? original : proposedFilename(numbers[i].value, titles[i].value,
-        identifierSafe ? discs[i].value : undefined, preview.dataset.directoryDisc);
-      const moves = Boolean(proposed && proposed.normalize("NFC") !== original.normalize("NFC"));
-      preview.hidden = !rename.checked || (Boolean(proposed) && !moves && !keepDate);
-      preview.textContent = keepDate ? "Keep filename for the concert date" :
-        proposed ? "Proposed: " + proposed : "Enter a track number and title";
     });
     const formValid = valid();
     const draft = snapshot();
     const validated = form.dataset.validated !== "false";
+    if (form.elements.namedItem("filename_format")) previewNames(validated && formValid && rename.checked ? draft : null);
     if (checksumResult) scheduleChecksumPreview(validated && formValid ? draft : null, refreshCompanions);
     const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== baseline, approved: approve.checked, valid: formValid, submitting, validated, noShowNotes: form.dataset.noShowNotes === "true" });
     if (state.apply && previewPending) {
@@ -402,6 +428,10 @@
     if (manifestBlocker) {
       state.apply = false;
       state.help = manifestBlocker;
+    }
+    if (namesPending || nameError) {
+      state.save = state.apply = false;
+      state.help = nameError || "Checking proposed filenames…";
     }
     save.disabled = !state.save;
     if (apply) { apply.disabled = !state.apply; apply.textContent = state.label; }

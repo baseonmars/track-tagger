@@ -521,3 +521,30 @@ func TestDatePreferenceRequiresSettingsForm(t *testing.T) {
 		t.Fatal("checked date preference was not applied")
 	}
 }
+
+type filenameSettings struct {
+	fakeBackend
+	format string
+}
+
+func (b *filenameSettings) FilenameFormat() string                { return b.format }
+func (b *filenameSettings) SetFilenameFormat(format string) error { b.format = format; return nil }
+
+func TestFilenameSettingsPreviewAndSave(t *testing.T) {
+	b := &filenameSettings{format: "%n %t.%e"}
+	h, err := New(Config{}, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"csrf": {csrfFrom(t, h)}, "filename_format": {"%d - %n %t.%e"}}
+	if w := post(h, "/settings/filename-example", form, "http://localhost"); w.Code != 200 || w.Body.String() != "1977-05-08 - t01 Morning Dew.flac" || b.format != "%n %t.%e" {
+		t.Fatalf("example: %d %q", w.Code, w.Body.String())
+	}
+	if w := post(h, "/settings/filename-format", form, "http://localhost"); w.Code != 303 || b.format != form.Get("filename_format") {
+		t.Fatalf("save: %d %q", w.Code, b.format)
+	}
+	form.Set("filename_format", "%x")
+	if w := post(h, "/settings/filename-format", form, "http://localhost"); w.Code != 400 || b.format == "%x" {
+		t.Fatalf("invalid format: %d", w.Code)
+	}
+}

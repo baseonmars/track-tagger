@@ -18,6 +18,7 @@ func TestContinuousSetNumberingMatchesFlatFiles(t *testing.T) {
 	}{
 		{"continuous sets", continuous, []string{"04 Last.flac", "02 Second.flac", "01 First.flac", "03 set 2 intro.flac"}, true},
 		{"identifier-safe rename", continuous, []string{"01 First.flac", "02 Second.flac", "d1t03 Third on CD 2 03.flac", "04 Last.flac"}, true},
+		{"custom name with a non-leading track token", continuous, []string{"Album - t01 First.flac", "Album - t02 Second.flac", "1977-05-08t03 Third.flac", "Album - d1t04 Last.flac"}, true},
 		{"empty set", strings.Replace(continuous, "Set 2", "Set 2\nSet 3", 1), []string{"01.flac", "02.flac", "03.flac", "04.flac"}, false},
 		{"explicit disc heading", strings.Replace(continuous, "Set 2", "Disc 2", 1), []string{"01.flac", "02.flac", "03.flac", "04.flac"}, false},
 		{"explicit note disc", strings.Replace(continuous, "03.", "d2t03", 1), []string{"01.flac", "02.flac", "03.flac", "04.flac"}, false},

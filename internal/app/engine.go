@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"track-tagger/internal/catalog"
+	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/media"
 )
 
@@ -34,6 +35,7 @@ type Options struct {
 	Settle                     time.Duration
 	ReviewAmbiguousDates       bool
 	KeepFilenames              bool
+	FilenameFormat             string
 	DisableAutomaticChecksums  bool
 }
 type Item struct {
@@ -42,6 +44,7 @@ type Item struct {
 	AutomaticChecksums    bool          `json:"-"` // Use the current setting when applying a saved plan.
 	Reviewed              bool          `json:"Reviewed"`
 	IdentifierSafeNames   bool          `json:"identifier_safe_names,omitempty"`
+	FilenameFormat        string        `json:"filename_format,omitempty"`
 	AddNotesSignature     bool          `json:"add_notes_signature,omitempty"`
 	NotesTarget           string        `json:"notes_target,omitempty"`
 	NotesPreview          *NotesPreview `json:"notes_preview,omitempty"`
@@ -59,6 +62,7 @@ type Plan struct {
 }
 type Engine struct {
 	reviewAmbiguousDates atomic.Bool
+	filenameFormat       atomic.Value
 	noteSuggestionsBusy  atomic.Bool
 	strictFingerprint    func(string) (catalog.Evidence, error)
 	Options
@@ -125,7 +129,12 @@ func New(o Options) (*Engine, error) {
 			return nil, err
 		}
 	}
+	o.FilenameFormat = effectiveFilenameFormat(o.FilenameFormat)
+	if err := filenameformat.Validate(o.FilenameFormat); err != nil {
+		return nil, err
+	}
 	e := &Engine{Options: o}
+	e.filenameFormat.Store(o.FilenameFormat)
 	e.reviewAmbiguousDates.Store(o.ReviewAmbiguousDates)
 	return e, nil
 }
@@ -186,7 +195,7 @@ func (e *Engine) scan(browse bool) (Plan, error) {
 // decorate uses current saved decisions; callers hold the writer mutex.
 func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	r.RenameFiles = !e.KeepFilenames && !r.PlaybackOnly
-	item := Item{Recording: r, IdentifierSafeNames: true}
+	item := Item{Recording: r, IdentifierSafeNames: true, FilenameFormat: e.FilenameFormat()}
 	staleReview := false
 	if e.store != nil {
 		var saved Item
@@ -197,12 +206,14 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		if ok {
 			if ev == evidence(r) && sameTrackFiles(saved.Tracks, r.Tracks) {
 				item = saved
+				item.FilenameFormat = effectiveFilenameFormat(item.FilenameFormat)
 				item.NoShowNotes = false
 				item.hasSavedReview = true
 				item.Evidence = r.Evidence
 				item.Notes = r.Notes
 				item.TechnicalReports = r.TechnicalReports
 				item.Fingerprint = r.Fingerprint
+				item.ContinuousSetNumbering = r.ContinuousSetNumbering
 				item.FilenameDateEvidence = r.FilenameDateEvidence
 				if r.Status == "waiting" {
 					item.ReviewReasons = r.ReviewReasons
@@ -365,6 +376,13 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		item.RenameFiles = false
 		item.Artwork = ""
 	}
+	if item.Status == "ready" {
+		if err := item.validateFilenameFormat(); err != nil {
+			item.Status = "needs-review"
+			item.renameBlocked = err
+			item.ReviewReasons = append(item.ReviewReasons, err.Error())
+		}
+	}
 	renaming := renameWouldChange(item)
 	if item.Status == "ready" && (renaming || (item.AutomaticChecksums && len(md5ManifestPaths(item)) > 0)) {
 		var removals []string
@@ -418,14 +436,6 @@ func validateReview(base catalog.Recording, item *Item) error {
 	if base.PlaybackOnly {
 		return errors.New("this recording is playback-only; metadata writing currently supports FLAC-only recordings")
 	}
-	if len(base.Tracks) != len(item.Tracks) {
-		return errors.New("review must map every discovered audio file")
-	}
-	files := map[string]bool{}
-	for _, t := range base.Tracks {
-		files[t.Path] = true
-	}
-	keys := map[string]string{}
 	if strings.TrimSpace(item.Artist) == "" || strings.TrimSpace(item.Album) == "" {
 		return errors.New("artist and album are required")
 	}
@@ -442,7 +452,36 @@ func validateReview(base catalog.Recording, item *Item) error {
 			return err
 		}
 	}
-	for _, t := range item.Tracks {
+	if err := validateTrackMappings(base.Tracks, item.Tracks); err != nil {
+		return err
+	}
+	if item.Artwork != "" {
+		found := false
+		for _, a := range base.ArtworkCandidates {
+			if a == item.Artwork {
+				found = true
+			}
+		}
+		if !found {
+			return errors.New("artwork must be a discovered image")
+		}
+	}
+	for i := range item.Tracks {
+		item.Tracks[i].Artist = strings.TrimSpace(item.Tracks[i].Artist)
+	}
+	catalog.RefreshPlan(&item.Recording)
+	return nil
+}
+func validateTrackMappings(base, proposed []catalog.Track) error {
+	if len(base) != len(proposed) {
+		return errors.New("review must map every discovered audio file")
+	}
+	files := map[string]bool{}
+	for _, t := range base {
+		files[t.Path] = true
+	}
+	keys := map[string]string{}
+	for _, t := range proposed {
 		if !files[t.Path] {
 			return fmt.Errorf("duplicate or unknown file %s", t.Path)
 		}
@@ -462,23 +501,9 @@ func validateReview(base catalog.Recording, item *Item) error {
 	if len(keys) == 0 {
 		return errors.New("map at least one audio file")
 	}
-	if item.Artwork != "" {
-		found := false
-		for _, a := range base.ArtworkCandidates {
-			if a == item.Artwork {
-				found = true
-			}
-		}
-		if !found {
-			return errors.New("artwork must be a discovered image")
-		}
-	}
-	for i := range item.Tracks {
-		item.Tracks[i].Artist = strings.TrimSpace(item.Tracks[i].Artist)
-	}
-	catalog.RefreshPlan(&item.Recording)
 	return nil
 }
+
 func (e *Engine) SaveReview(id string, item Item) error {
 	e.invalidateRecordings(id)
 	e.validationMu.Lock()
@@ -583,7 +608,15 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.Reviewed, item.Status = true, "ready"
 	item.NoShowNotes = false
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
+	if item.FilenameFormat != "" && item.FilenameFormat != previous.FilenameFormat {
+		return errors.New("the filename format changed; refresh before reviewing")
+	}
+	item.FilenameFormat = previous.FilenameFormat
+	item.ContinuousSetNumbering = r.ContinuousSetNumbering
 	item.FilenameDateEvidence = r.FilenameDateEvidence
+	if err := item.validateFilenameFormat(); err != nil {
+		return err
+	}
 	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item))
 }
 
@@ -595,11 +628,12 @@ func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
 			return Item{}, err
 		}
 		if existed && previousEvidence == evidence(r) && sameTrackFiles(previous.Tracks, r.Tracks) {
+			previous.FilenameFormat = effectiveFilenameFormat(previous.FilenameFormat)
 			return previous, nil
 		}
 	}
 	r.RenameFiles = !e.KeepFilenames
-	return Item{Recording: r, IdentifierSafeNames: true}, nil
+	return Item{Recording: r, IdentifierSafeNames: true, FilenameFormat: e.FilenameFormat()}, nil
 }
 
 func planIDs(p Plan) []string {
@@ -705,6 +739,11 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 			return ids, errors.New("recording is waiting for local complete files")
 		}
 		// A frozen plan keeps its own filename policy.
+		item.FilenameFormat = effectiveFilenameFormat(item.FilenameFormat)
+		if err := filenameformat.Validate(item.FilenameFormat); err != nil {
+			return ids, fmt.Errorf("invalid saved filename format: %w", err)
+		}
+		item.ContinuousSetNumbering = base.ContinuousSetNumbering
 		item.FilenameDateEvidence = base.FilenameDateEvidence
 		item.AutomaticChecksums = !e.DisableAutomaticChecksums
 		item.pcmProofs = &e.pcmProofs
@@ -733,7 +772,7 @@ func (e *Engine) destination(src string) (string, error) {
 	if err := safePath(e.Source, src); err != nil {
 		return "", err
 	}
-	if e.Mode == Write {
+	if e.Mode != Copy {
 		return src, nil
 	}
 	rel, err := filepath.Rel(e.Source, src)
@@ -1325,7 +1364,7 @@ func sameTagProposal(a, b catalog.Recording) bool {
 	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
 }
 func sameItemProposal(a, b Item) bool {
-	return a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && a.IdentifierSafeNames == b.IdentifierSafeNames && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
+	return a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
 }
 
 func (e *Engine) revalidate(item Item) error {

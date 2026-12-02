@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {runInNewContext} = require('node:vm');
-const {actionState, validDate, proposedFilename, suggestionEdit} = require('../assets/review.js');
+const {actionState, validDate, suggestionEdit} = require('../assets/review.js');
 const base = {reviewed:true,writable:true,status:'ready',changed:false,approved:false,valid:true,submitting:false};
 test('saved review and approval govern actions', () => {
   assert.equal(actionState(base).apply,true);
@@ -27,22 +27,6 @@ test('a completed recording without show notes offers optional manual tagging', 
   });
   assert.equal(actionState({...passed, changed:true, approved:true}).apply,true);
 });
-test('filename preview uses portable names and preserves valid punctuation and Unicode', () => {
- assert.equal(proposedFilename('01', "Uncle John's Band"), "01 Uncle John's Band.flac");
- assert.equal(proposedFilename('2', 'Déjà Vu.'), '02 Déjà Vu..flac');
- assert.equal(proposedFilename('123', '  reprise / part 2: a?  '), '123 reprise _ part 2_ a_.flac');
- assert.equal(proposedFilename('0', 'No mapped song'), '');
- assert.equal(proposedFilename('99', '🎶'.repeat(70)), '99 ' + '🎶'.repeat(61) + '.flac');
-});
-test('filename preview preserves track identifiers when a folder or title could change the mapping', () => {
- assert.equal(proposedFilename('1', 'First Song', '01', '1'), '01 First Song.flac');
- assert.equal(proposedFilename('1', 'Second Song', '2', '1'), 'd2t01 Second Song.flac');
- assert.equal(proposedFilename('1', 'Second Song', '2', '2'), '01 Second Song.flac');
- assert.equal(proposedFilename('1', 'Song T03 reprise', '1', '1'), 'd1t01 Song T03 reprise.flac');
- assert.equal(proposedFilename('1', 'gd1977-05-08t02 rehearsal', '1', '1'), 'd1t01 gd1977-05-08t02 rehearsal.flac');
- assert.equal(proposedFilename('1', 'Song T03 reprise'), '01 Song T03 reprise.flac');
-});
-
 function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
  const node = tag => ({tag, disabled:true, textContent:'', events:{}, children:[],
    addEventListener(name,fn){
@@ -67,8 +51,9 @@ function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
   preview.querySelector = () => preview.children[0];
   preview.replaceChildren = (...children) => { preview.children = children; };
  }
- if (checksumPreview) {
-  for (const id of ['refresh-checksum-preview','checksum-preview']) nodes[id]=node();
+ if (options.filenamePreview || checksumPreview) {
+  if (options.filenamePreview) fields.push(input('filename_format','%d - %n %t.%e'));
+  if (checksumPreview) for (const id of ['refresh-checksum-preview','checksum-preview']) nodes[id]=node();
   fields.push(
     Object.assign(input('rename_files','yes','checkbox'), {checked:true}),
     Object.assign(input('cleanup_md5','yes','checkbox'), {checked:true}),
@@ -198,6 +183,27 @@ test('artwork preview follows the selection and ignores late image events', () =
  failed.events.error();
  assert.equal(failed.hidden,true);
  assert.match(status.textContent,/Could not load/);
+});
+test('review displays the planned filenames and blocks approval on a filename conflict', async () => {
+ let conflict = false;
+ const fetch = async url => {
+  assert.equal(url, '/preview-filenames');
+  return conflict ? {ok:false,text:async () => 'Destination exists'} :
+    {ok:true,json:async () => ['1977-05-08 - t01 Song.flac']};
+ };
+ const {fields,form,nodes,checkCompanions} = setup({filenamePreview:true},fetch);
+ assert.equal(nodes['apply-review'].disabled,true);
+ await checkCompanions();
+ const label = fields.namedItem('track_file').closest().querySelector();
+ assert.equal(label.textContent,'Proposed: 1977-05-08 - t01 Song.flac');
+ assert.equal(label.hidden,false);
+ conflict = true;
+ fields.namedItem('track_title').value='Another song';
+ form.events.input();
+ await checkCompanions();
+ assert.equal(nodes['review-help'].textContent,'Destination exists');
+ assert.equal(nodes['apply-review'].disabled,true);
+ assert.equal(label.hidden,true);
 });
 test('companion preview checks the draft automatically and replaces stale results', async () => {
  const blocker = 'This manifest blocks renaming';
