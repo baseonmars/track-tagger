@@ -107,6 +107,61 @@ func TestContinuousSetNumberingMatchesSetLocalFiles(t *testing.T) {
 	}
 }
 
+func TestContinuousSetNumberingWithCompanionNotes(t *testing.T) {
+	const show = "Set I\n01. First\n02. Second\nSet II\n03. Third\n04. Fourth\n05. Fifth\n06. Sixth\nSet III\n07. Seventh\n"
+	for _, tc := range []struct {
+		name, companionName, companion, showNotes, wantReason string
+		wantTitles                                            map[string]string
+	}{
+		{
+			name:          "standalone technical report",
+			companionName: "shntool_len.txt",
+			companion: "length expanded size cdr WAVE problems fmt ratio filename\r\n" +
+				"0:04.40 2604 B cxx -- ---xx flac 0.5111 demo1970-01-20s2t01.flac\r\n" +
+				"5:05.45 2673 B 0.5111 (8 files)\r\n",
+			showNotes:  show,
+			wantReason: "set 2 track count mismatch: 4 listed titles, 5 audio files",
+			wantTitles: map[string]string{"demo1970-01-20s1t01.flac": "First", "demo1970-01-20s1t02.flac": "Second", "demo1970-01-20s3t01.flac": "Seventh"},
+		},
+		{
+			name:          "multiple possible show notes",
+			companionName: "companion.txt",
+			companion:     "Alternate show notes need verification.\n",
+			showNotes:     show,
+			wantReason:    "set-local filenames require a complete continuous show-note sequence",
+		},
+		{
+			name:       "broken note sequence with explicit local filenames",
+			showNotes:  strings.Replace(show, "04. Fourth\n", "", 1),
+			wantReason: "set-local filenames require a complete continuous show-note sequence",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fixture(t, "show", 0, notes("Example Band", 0)+tc.showNotes)
+			if tc.companion != "" {
+				if err := os.WriteFile(filepath.Join(dir, tc.companionName), []byte(tc.companion), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{"demo1970-01-20s1t01.flac", "demo1970-01-20s1t02.flac", "demo1970-01-20s2t01.flac", "demo1970-01-20s2t02.flac", "demo1970-01-20s2t03.flac", "demo1970-01-20s2t04.flac", "demo1970-01-20s2t05.flac", "demo1970-01-20s3t01.flac"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture audio"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := only(t, dir)
+			if r.Status != "needs-review" || !hasReason(r, tc.wantReason) {
+				t.Errorf("got %q with reasons %v, want review reason %q", r.Status, r.ReviewReasons, tc.wantReason)
+			}
+			for _, track := range r.Tracks {
+				base := filepath.Base(track.Path)
+				if want := tc.wantTitles[base]; track.Title != want {
+					t.Errorf("%s mapped to %q, want %q", base, track.Title, want)
+				}
+			}
+		})
+	}
+}
+
 func TestContinuousSetNumberingRejectsConflictingEvidence(t *testing.T) {
 	const show = "Set I\n01. First\n02. Second\nSet II\n03. Third\n04. Fourth\n05. Fifth\n06. Sixth\nSet III\n07. Seventh\n"
 	for _, tc := range []struct {

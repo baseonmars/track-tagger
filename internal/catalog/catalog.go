@@ -306,7 +306,7 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 		reason(&r, SymlinkReviewReason)
 	}
 	titles := map[string]string{}
-	listedTitles := 0
+	listedTitles, showNotesSources := 0, 0
 	var noteNumbering []noteLine
 	dates := map[string]bool{}
 	var candidates noteDateCandidates
@@ -322,6 +322,7 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 		switch ext {
 		case ".txt", ".nfo":
 			r.Notes = append(r.Notes, p)
+			showNotesSources++
 			namedReport := strings.EqualFold(strings.TrimPrefix(filepath.Base(p), "."), "shntool_len.txt")
 			if namedReport {
 				r.TechnicalReports = append(r.TechnicalReports, p)
@@ -346,8 +347,11 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 			if !utf8.Valid(b) {
 				s, _ = charmap.Windows1252.NewDecoder().String(s)
 			}
-			if !namedReport && technicalNotesReport(s) {
-				r.TechnicalReports = append(r.TechnicalReports, p)
+			if technicalNotesReport(s) {
+				showNotesSources--
+				if !namedReport {
+					r.TechnicalReports = append(r.TechnicalReports, p)
+				}
 			}
 			if artist := firstLineArtist(s); artist != "" {
 				fallbackArtists[artist] = true
@@ -415,12 +419,12 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 	if len(r.Notes) == 0 {
 		reason(&r, "no local concert notes")
 	}
-	if sets := continuousNoteSets(noteNumbering, titles); len(r.Notes) == 1 && len(sets) > 0 {
+	if sets := continuousNoteSets(noteNumbering, titles); showNotesSources == 1 && len(sets) > 0 {
 		titles, r.ContinuousSetNumbering = reconcileContinuousSets(dir, files, sets, titles)
 		if !r.ContinuousSetNumbering {
 			titles = reconcileSetLocalFiles(&r, dir, files, sets, titles)
 		}
-	} else if hasContinuousNoteSection(noteNumbering) && slices.ContainsFunc(files, isCompactSetFile) {
+	} else if hasUnverifiedSetLocalNumbering(noteNumbering, files) {
 		reason(&r, "set-local filenames require a complete continuous show-note sequence")
 		titles = nil
 	}
@@ -525,21 +529,38 @@ func continuousNoteSets(numbering []noteLine, titles map[string]string) []contin
 	return sets
 }
 
-// A later set starting above 1 can be a broken continuous sequence.
-// Its printed numbers can overlap local filenames without identifying them.
-func hasContinuousNoteSection(numbering []noteLine) bool {
-	laterSet := false
+// A later set starting above 1 may continue the previous set. Compact
+// names and file numbers below that start are evidence against interpreting
+// overlapping printed numbers as local IDs without complete reconciliation.
+func hasUnverifiedSetLocalNumbering(numbering []noteLine, files []string) bool {
+	firstBySet := make(map[int]int)
+	disc := 0
 	for _, line := range numbering {
 		switch line.kind {
 		case noteSection:
-			laterSet = line.isSet && line.disc > 1
-		case noteEntry:
-			if laterSet && line.number > 1 {
-				return true
+			disc = 0
+			if line.isSet && line.disc > 1 {
+				disc = line.disc
 			}
-			laterSet = false
+		case noteEntry:
+			if disc != 0 && line.number > 1 {
+				old := firstBySet[disc]
+				if old == 0 || line.number > old {
+					firstBySet[disc] = line.number
+				}
+			}
+			disc = 0
 		case noteExplicitEntry, noteAmbiguousSection:
-			laterSet = false
+			disc = 0
+		}
+	}
+	if len(firstBySet) == 0 {
+		return false
+	}
+	for _, path := range files {
+		disc, number := fileNumber(path)
+		if isCompactSetFile(path) || (number > 0 && number < firstBySet[disc]) {
+			return true
 		}
 	}
 	return false
