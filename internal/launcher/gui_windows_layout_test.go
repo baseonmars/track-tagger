@@ -43,11 +43,12 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 				// Leave room for the native button border and text padding.
 				requireNativeControlTextFits(t, id, int32(12*dpi/96), false)
 			}
-			for _, id := range []int{33, 34, 35, filenameFormatExampleLabel} {
-				requireNativeControlTextFits(t, id, 0, true)
+			requireNativeControlTextFits(t, 33, 0, true)
+			for _, id := range []int{34, 35, filenameFormatExampleLabel} {
+				requireNativeControlTextFits(t, id, 0, false)
 			}
 			set(filenameFormatExampleLabel, filenameFormatExample("%d - %n %t.%e"))
-			requireNativeControlTextFits(t, filenameFormatExampleLabel, 0, true)
+			requireNativeControlTextFits(t, filenameFormatExampleLabel, 0, false)
 		})
 	}
 }
@@ -88,16 +89,22 @@ func createNativeLayoutFixture(t *testing.T, dpi, height int) {
 	t.Cleanup(runtime.UnlockOSThread)
 	oldWindow, oldControls, oldScale := win, controls, scale
 	oldPosition, oldMaximum := scrollPosition, scrollMaximum
-	oldDetails := details
+	oldDetails, oldConfig := details, config
+	// Keep the forced test scale independent of the runner's desktop scale.
+	oldDPIContext := call(user, "SetThreadDpiAwarenessContext", -4) // PER_MONITOR_AWARE_V2
+	if oldDPIContext == 0 {
+		t.Fatal("failed to make the layout test thread DPI-aware")
+	}
+	t.Cleanup(func() { call(user, "SetThreadDpiAwarenessContext", oldDPIContext) })
 	t.Cleanup(func() {
 		win, controls, scale = oldWindow, oldControls, oldScale
 		scrollPosition, scrollMaximum = oldPosition, oldMaximum
-		details = oldDetails
+		details, config = oldDetails, oldConfig
 	})
 	scale = float64(dpi) / 96
 	controls = map[int]uintptr{}
 	scrollPosition, scrollMaximum = 0, 0
-	details = false
+	details, config = false, defaultSettings()
 	instance := call(kernel, "GetModuleHandleW", 0)
 	win = call(user, "CreateWindowExW", 0, ptr("STATIC"), ptr("Launcher layout test"), 0x00200000,
 		0, 0, 760*dpi/96, height*dpi/96, 0, 0, instance, 0)
