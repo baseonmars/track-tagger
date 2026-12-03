@@ -65,6 +65,11 @@ type msg struct {
 	private        uint32
 }
 type rect struct{ left, top, right, bottom int32 }
+type monitorInfo struct {
+	size          uint32
+	monitor, work rect
+	flags         uint32
+}
 type wc struct {
 	size, style                        uint32
 	proc                               uintptr
@@ -149,36 +154,34 @@ func toggleDetails() {
 		title = "Hide details"
 	}
 	set(15, title)
+	resizeLauncherWindow()
+}
+
+func resizeLauncherWindow() {
 	var bounds rect
 	call(user, "GetWindowRect", win, unsafe.Pointer(&bounds))
-	height := int(710 * scale)
-	if details {
-		height = int(840 * scale)
-	}
-	available := int(call(user, "GetSystemMetrics", 1)) - 60
-	if height > available {
-		height = available
-	}
-	y := int(bounds.top)
-	if y+height > available {
-		y = available - height
-	}
-	if y < 0 {
-		y = 0
-	}
-	call(user, "SetWindowPos", win, 0, int(bounds.left), y, int(bounds.right-bounds.left), height, 0x14)
 	var client rect
 	call(user, "GetClientRect", win, unsafe.Pointer(&client))
-	content := 665
-	if details {
-		content = 790
+	monitor := call(user, "MonitorFromWindow", win, 2)
+	info := monitorInfo{size: uint32(unsafe.Sizeof(monitorInfo{}))}
+	if call(user, "GetMonitorInfoW", monitor, unsafe.Pointer(&info)) != 0 {
+		frameHeight := int(bounds.bottom - bounds.top - client.bottom)
+		width := int(bounds.right - bounds.left)
+		height := min(int(float64(launcherContentHeight(details))*scale)+frameHeight, int(info.work.bottom-info.work.top))
+		x := max(int(info.work.left), min(int(bounds.left), int(info.work.right)-width))
+		y := max(int(info.work.top), min(int(bounds.top), int(info.work.bottom)-height))
+		call(user, "SetWindowPos", win, 0, x, y, width, height, 0x14)
 	}
-	scrollMaximum = int(float64(content)*scale) - int(client.bottom)
-	if scrollMaximum < 0 {
-		scrollMaximum = 0
-	}
-	scrollTo(0)
+	updateLauncherScrollRange()
+}
+
+func updateLauncherScrollRange() {
+	var client rect
+	call(user, "GetClientRect", win, unsafe.Pointer(&client))
+	content := int(float64(launcherContentHeight(details)) * scale)
+	scrollMaximum = max(0, content-int(client.bottom))
 	call(user, "SetScrollRange", win, 1, 0, scrollMaximum, 1)
+	scrollTo(scrollPosition)
 }
 
 func scrollTo(position int) {
@@ -190,8 +193,32 @@ func scrollTo(position int) {
 	}
 	delta := scrollPosition - position
 	scrollPosition = position
-	call(user, "ScrollWindowEx", win, 0, delta, 0, 0, 0, 0, 7)
+	if delta != 0 {
+		for _, control := range controls {
+			var bounds rect
+			if call(user, "GetWindowRect", control, unsafe.Pointer(&bounds)) != 0 {
+				call(user, "MapWindowPoints", 0, win, unsafe.Pointer(&bounds), 2)
+				call(user, "SetWindowPos", control, 0, int(bounds.left), int(bounds.top)+delta, 0, 0, 0x15)
+			}
+		}
+	}
 	call(user, "SetScrollPos", win, 1, position, 1)
+}
+
+func scrollFocusedControlIntoView() {
+	focus := call(user, "GetFocus")
+	if focus == 0 || call(user, "IsChild", win, focus) == 0 {
+		return
+	}
+	var bounds, client rect
+	call(user, "GetWindowRect", focus, unsafe.Pointer(&bounds))
+	call(user, "MapWindowPoints", 0, win, unsafe.Pointer(&bounds), 2)
+	call(user, "GetClientRect", win, unsafe.Pointer(&client))
+	if bounds.top < client.top {
+		scrollTo(scrollPosition + int(bounds.top-client.top))
+	} else if bounds.bottom > client.bottom {
+		scrollTo(scrollPosition + int(bounds.bottom-client.bottom))
+	}
 }
 
 func post(f func()) {
@@ -651,6 +678,69 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 
 var noteSuggestionsPath string
 
+func launcherContentHeight(showDetails bool) int {
+	if showDetails {
+		return 767
+	}
+	return 650
+}
+
+func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
+	px := func(n int) uintptr { return uintptr(float64(n) * dpiScale) }
+	add := func(id int, kind, text string, style uintptr, x, y, width, height int) {
+		h := call(user, "CreateWindowExW", 0, ptr(kind), ptr(text), 0x50000000|style, px(x), px(y), px(width), px(height), window, uintptr(id), instance, 0)
+		controls[id] = h
+		call(user, "SendMessageW", h, 0x30, font, 1)
+	}
+	add(40, "STATIC", "Version "+appVersion, 0, 20, 12, 165, 26)
+	add(41, "BUTTON", "Check for updates", 0x10000, 190, 7, 165, 30)
+	add(42, "BUTTON", "Check automatically at startup", 0x10003, 370, 9, 350, 27)
+	add(43, "STATIC", "Updates are installed only when you choose Install update.", 0, 20, 43, 430, 34)
+	add(44, "BUTTON", "Release notes", 0x10000, 460, 42, 125, 30)
+	add(45, "BUTTON", "Install update", 0x10000, 595, 42, 125, 30)
+	add(30, "STATIC", "Music folder", 0, 20, 77, 700, 22)
+	add(1, "EDIT", config.Source, 0x810080, 20, 99, 590, 28)
+	add(3, "BUTTON", "Browse…", 0x10000, 620, 99, 100, 28)
+	add(31, "STATIC", "Processing mode — choose carefully before starting", 0, 20, 133, 700, 22)
+	add(4, "BUTTON", "Preview — review without changing music", 0x10009, 20, 155, 700, 24)
+	add(5, "BUTTON", "Copy to another folder — sources stay unchanged", 0x10009, 20, 179, 700, 24)
+	add(6, "BUTTON", "Update originals — change files in the music folder", 0x10009, 20, 203, 700, 24)
+	add(32, "STATIC", "Copy destination", 0, 20, 234, 700, 22)
+	add(2, "EDIT", config.Destination, 0x810080, 20, 256, 590, 28)
+	add(8, "BUTTON", "Browse…", 0x10000, 620, 256, 100, 28)
+	add(7, "BUTTON", "Use polling (network shares and mapped drives)", 0x10003, 20, 291, 375, 26)
+	add(9, "BUTTON", "Use US format for ambiguous dates", 0x10003, 402, 291, 318, 26)
+	add(17, "BUTTON", "Offer suggestions from show notes", 0x10003, 20, 317, 375, 26)
+	add(18, "BUTTON", "Rename FLAC files", 0x10003, 402, 317, 318, 26)
+	add(19, "BUTTON", "Automatically update verified checksums", 0x10003, 20, 343, 700, 26)
+	add(34, "STATIC", "Filename format", 0, 20, 378, 145, 27)
+	add(filenameFormatEdit, "EDIT", "", 0x810080, 165, 375, 285, 28)
+	add(filenameFormatSave, "BUTTON", "Save format", 0x10000, 460, 375, 115, 28)
+	add(filenameFormatReset, "BUTTON", "Reset to default", 0x10000, 585, 375, 135, 28)
+	add(35, "STATIC", "%n track   %t title   %a album   %d date   %e extension   %% percent", 0, 20, 408, 700, 24)
+	add(filenameFormatExampleLabel, "STATIC", "", 0x4000, 20, 432, 700, 24)
+	add(33, "STATIC", "Copy and Update process eligible recordings after they settle. Conflicting evidence requires review.", 0, 20, 457, 700, 42)
+	label := "Start preview"
+	if config.Mode == app.Copy {
+		label = "Start copying eligible recordings"
+	}
+	if config.Mode == app.Write {
+		label = "Start updating originals"
+	}
+	add(10, "BUTTON", label, 0x10001, 20, 505, 350, 32)
+	add(11, "BUTTON", "Stop", 0x10000, 380, 505, 90, 32)
+	add(12, "BUTTON", "Open browser", 0x10000, 480, 505, 140, 32)
+	add(14, "BUTTON", "Quit", 0x10000, 630, 505, 90, 32)
+	add(20, "STATIC", "Stopped", 0, 20, 547, 700, 24)
+	add(21, "EDIT", "Choose folders and click Start.", 0x808080, 20, 573, 700, 27)
+	add(15, "BUTTON", "Show details", 0x10000, 20, 610, 140, 28)
+	add(16, "BUTTON", "Help", 0x10000, 170, 610, 100, 28)
+	add(22, "EDIT", "", 0xa10844, 20, 650, 700, 65)
+	add(13, "BUTTON", "Copy details", 0x10000, 580, 725, 140, 28)
+	call(user, "ShowWindow", controls[22], 0)
+	call(user, "ShowWindow", controls[13], 0)
+}
+
 func Run(version string, resumeServer bool, packagePath string) {
 	noteSuggestionsPath = packagePath
 	appVersion = version
@@ -714,57 +804,17 @@ func Run(version string, resumeServer bool, packagePath string) {
 	dc := call(user, "GetDC", 0)
 	scale = float64(call(gdi, "GetDeviceCaps", dc, 88)) / 96
 	call(user, "ReleaseDC", 0, dc)
-	px := func(n int) uintptr { return uintptr(float64(n) * scale) }
-	height := px(710)
-	screen := call(user, "GetSystemMetrics", 1)
-	if height > screen-60 {
-		height = screen - 60
-	}
-	win = call(user, "CreateWindowExW", 0, ptr("TrackTaggerLauncher"), ptr("Track Tagger"), 0xea0000, 0x80000000, 0x80000000, px(760), height, 0, 0, instance, 0)
+	win = call(user, "CreateWindowExW", 0, ptr("TrackTaggerLauncher"), ptr("Track Tagger"), 0xea0000, 0x80000000, 0x80000000, int(760*scale), int(450*scale), 0, 0, instance, 0)
 	if win == 0 {
 		box("Cannot create the Track Tagger window. Restart Windows and try again.")
 		return
 	}
 	font := call(gdi, "CreateFontW", uintptr(int32(-int32(16*scale))), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, ptr("Segoe UI"))
 	defer call(gdi, "DeleteObject", font)
-	add := func(id int, kind, text string, style uintptr, x, y, width, height int) {
-		if id < 40 {
-			y += 80
-		}
-		h := call(user, "CreateWindowExW", 0, ptr(kind), ptr(text), 0x50000000|style, px(x), px(y), px(width), px(height), win, uintptr(id), instance, 0)
-		controls[id] = h
-		call(user, "SendMessageW", h, 0x30, font, 1)
-	}
-	add(40, "STATIC", "Version "+appVersion, 0, 20, 15, 165, 25)
-	add(41, "BUTTON", "Check for updates", 0x10000, 190, 10, 165, 30)
-	add(42, "BUTTON", "Check automatically at startup", 0x10003, 370, 12, 350, 27)
+	createLauncherControls(win, instance, font, scale)
 	check(42, config.AutoCheckUpdates)
-	add(43, "STATIC", "Updates are installed only when you choose Install update.", 0, 20, 48, 430, 38)
-	add(44, "BUTTON", "Release notes", 0x10000, 460, 48, 125, 30)
-	add(45, "BUTTON", "Install update", 0x10000, 595, 48, 125, 30)
-	add(30, "STATIC", "Music folder", 0, 20, 15, 650, 22)
-	add(1, "EDIT", config.Source, 0x810080, 20, 40, 590, 27)
-	add(3, "BUTTON", "Browse…", 0x10000, 620, 40, 100, 28)
-	add(31, "STATIC", "Processing mode — choose carefully before starting", 0, 20, 85, 700, 22)
-	add(4, "BUTTON", "Preview — review without changing music", 0x10009, 20, 112, 700, 26)
-	add(5, "BUTTON", "Copy to another folder — sources stay unchanged", 0x10009, 20, 142, 700, 26)
-	add(6, "BUTTON", "Update originals — change files in the music folder", 0x10009, 20, 172, 700, 26)
-	add(32, "STATIC", "Copy destination", 0, 20, 211, 690, 22)
-	add(2, "EDIT", config.Destination, 0x810080, 20, 236, 590, 27)
-	add(8, "BUTTON", "Browse…", 0x10000, 620, 236, 100, 28)
-	add(7, "BUTTON", "Use polling (network shares and mapped drives)", 0x10003, 20, 278, 355, 26)
-	add(9, "BUTTON", "Use US format for ambiguous dates", 0x10003, 385, 278, 340, 26)
-	add(17, "BUTTON", "Offer suggestions from show notes", 0x10003, 20, 307, 355, 26)
-	add(18, "BUTTON", "Rename FLAC files", 0x10003, 385, 307, 340, 26)
 	renameFLACFiles, renameErr := preferences.RenameFiles()
 	check(18, renameErr == nil && renameFLACFiles)
-	add(19, "BUTTON", "Automatically update verified checksums", 0x10003, 20, 337, 355, 26)
-	add(34, "STATIC", "Filename format", 0, 385, 340, 110, 22)
-	add(filenameFormatEdit, "EDIT", "", 0x810080, 505, 335, 215, 27)
-	add(filenameFormatSave, "BUTTON", "Save format", 0x10000, 500, 366, 100, 25)
-	add(filenameFormatReset, "BUTTON", "Reset to default", 0x10000, 607, 366, 113, 25)
-	add(filenameFormatExampleLabel, "STATIC", "", 0x4000, 385, 395, 335, 22)
-	add(35, "STATIC", "%n track   %t title   %a album   %d date   %e extension   %% percent", 0, 20, 366, 470, 22)
 	loadFilenameFormat()
 	updateChecksums, checksumErr := preferences.AutomaticChecksums()
 	check(19, checksumErr == nil && updateChecksums)
@@ -779,33 +829,7 @@ func Run(version string, resumeServer bool, packagePath string) {
 		id = 6
 	}
 	check(id, true)
-	add(33, "STATIC", "Copy and Update process eligible recordings after they settle. Conflicting evidence requires review.", 0, 20, 390, 355, 36)
-	label := "Start preview"
-	if id == 5 {
-		label = "Start copying eligible recordings"
-	}
-	if id == 6 {
-		label = "Start updating originals"
-	}
-	add(10, "BUTTON", label, 0x10001, 20, 432, 350, 32)
-	add(11, "BUTTON", "Stop", 0x10000, 380, 432, 90, 32)
-	add(12, "BUTTON", "Open browser", 0x10000, 480, 432, 140, 32)
-	add(14, "BUTTON", "Quit", 0x10000, 630, 432, 90, 32)
-	add(20, "STATIC", "Stopped", 0, 20, 478, 700, 24)
-	add(21, "EDIT", "Choose folders and click Start.", 0x808080, 20, 507, 700, 36)
-	add(15, "BUTTON", "Show details", 0x10000, 20, 552, 140, 28)
-	add(16, "BUTTON", "Help", 0x10000, 170, 552, 100, 28)
-	add(22, "EDIT", "", 0xa10844, 20, 590, 700, 65)
-	add(13, "BUTTON", "Copy details", 0x10000, 580, 663, 140, 28)
-	call(user, "ShowWindow", controls[22], 0)
-	call(user, "ShowWindow", controls[13], 0)
-	var client rect
-	call(user, "GetClientRect", win, unsafe.Pointer(&client))
-	scrollMaximum = int(px(665)) - int(client.bottom)
-	if scrollMaximum < 0 {
-		scrollMaximum = 0
-	}
-	call(user, "SetScrollRange", win, 1, 0, scrollMaximum, 1)
+	resizeLauncherWindow()
 	taskbar = uint32(call(user, "RegisterWindowMessageW", ptr("TaskbarCreated")))
 	addTray()
 	initializeUpdates()
@@ -834,6 +858,8 @@ func Run(version string, resumeServer bool, packagePath string) {
 		if call(user, "IsDialogMessageW", win, unsafe.Pointer(&message)) == 0 {
 			call(user, "TranslateMessage", unsafe.Pointer(&message))
 			call(user, "DispatchMessageW", unsafe.Pointer(&message))
+		} else if message.message == 0x100 {
+			scrollFocusedControlIntoView()
 		}
 	}
 }
