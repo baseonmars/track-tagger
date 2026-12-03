@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -305,13 +306,12 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 	if symlinks {
 		reason(&r, SymlinkReviewReason)
 	}
-	titles := map[string]string{}
-	listedTitles, showNotesSources := 0, 0
-	var noteNumbering []noteLine
+	var trackListings []noteTrackListing
 	dates := map[string]bool{}
 	var candidates noteDateCandidates
 	artists := map[string]bool{}
 	fallbackArtists := map[string]bool{}
+	concertFallbackArtists := map[string]bool{}
 	for _, p := range paths {
 		if err := media.CheckLocal(p); err != nil {
 			r.Status = "waiting"
@@ -322,7 +322,6 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 		switch ext {
 		case ".txt", ".nfo":
 			r.Notes = append(r.Notes, p)
-			showNotesSources++
 			namedReport := strings.EqualFold(strings.TrimPrefix(filepath.Base(p), "."), "shntool_len.txt")
 			if namedReport {
 				r.TechnicalReports = append(r.TechnicalReports, p)
@@ -347,16 +346,25 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 			if !utf8.Valid(b) {
 				s, _ = charmap.Windows1252.NewDecoder().String(s)
 			}
-			if technicalNotesReport(s) {
-				showNotesSources--
-				if !namedReport {
-					r.TechnicalReports = append(r.TechnicalReports, p)
-				}
+			if !namedReport && technicalNotesReport(s) {
+				r.TechnicalReports = append(r.TechnicalReports, p)
 			}
+			name, _ := filepath.Rel(dir, p)
+			listing := noteTrackListing{name: name, titles: make(map[string]string)}
+			priorDates := len(candidates)
+			listing.count = parseNotesCandidates(&r, s, listing.titles, &candidates, artists, &listing.numbering)
 			if artist := firstLineArtist(s); artist != "" {
 				fallbackArtists[artist] = true
+				hasConcertDate := slices.ContainsFunc(candidates[priorDates:], func(candidate noteDateCandidate) bool {
+					return !candidate.tapeLabel && len(candidate.options) > 0
+				})
+				if listing.count > 0 || hasConcertDate {
+					concertFallbackArtists[artist] = true
+				}
 			}
-			listedTitles += parseNotesCandidates(&r, s, titles, &candidates, artists, &noteNumbering)
+			if listing.count > 0 && !slices.ContainsFunc(trackListings, listing.equivalent) {
+				trackListings = append(trackListings, listing)
+			}
 		case ".jpg", ".jpeg", ".png":
 			r.ArtworkCandidates = append(r.ArtworkCandidates, p)
 		case ".part", ".partial", ".tmp", ".download", ".icloud":
@@ -402,6 +410,9 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 	if r.Date == "" {
 		reason(&r, "concert date is missing or ambiguous")
 	}
+	if len(concertFallbackArtists) > 0 {
+		fallbackArtists = concertFallbackArtists
+	}
 	if len(artists) == 0 && len(fallbackArtists) > 0 {
 		artists = fallbackArtists
 		reason(&r, "artist inferred from first line of concert notes; verify before applying")
@@ -419,15 +430,7 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 	if len(r.Notes) == 0 {
 		reason(&r, "no local concert notes")
 	}
-	if sets := continuousNoteSets(noteNumbering, titles); showNotesSources == 1 && len(sets) > 0 {
-		titles, r.ContinuousSetNumbering = reconcileContinuousSets(dir, files, sets, titles)
-		if !r.ContinuousSetNumbering {
-			titles = reconcileSetLocalFiles(&r, dir, files, sets, titles)
-		}
-	} else if hasUnverifiedSetLocalNumbering(noteNumbering, files) {
-		reason(&r, "set-local filenames require a complete continuous show-note sequence")
-		titles = nil
-	}
+	titles, listedTitles, competing := reconcileNoteTrackListings(&r, dir, files, trackListings)
 	seen := map[string]bool{}
 	for _, p := range files {
 		if !CanTag(p) {
@@ -457,7 +460,7 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 			reason(&r, "listed track has no audio file: "+key)
 		}
 	}
-	if listedTitles != len(files) {
+	if !competing && listedTitles != len(files) {
 		reason(&r, fmt.Sprintf("track count mismatch: %d listed titles, %d audio files", listedTitles, len(files)))
 	}
 	sort.Slice(r.Tracks, func(i, j int) bool {
@@ -496,6 +499,68 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 func MatchesFileNumber(path string, disc, track int) bool {
 	d, n := fileNumber(path)
 	return d == disc && n == track
+}
+
+// Track listings are considered separately from concert metadata. A companion
+// can corroborate the date or supply a venue without claiming any track IDs.
+type noteTrackListing struct {
+	name      string
+	titles    map[string]string
+	numbering []noteLine
+	count     int
+}
+
+func (listing noteTrackListing) equivalent(other noteTrackListing) bool {
+	return listing.count == len(listing.titles) && listing.count == other.count &&
+		maps.Equal(listing.titles, other.titles) && slices.EqualFunc(listing.numbering, other.numbering, func(a, b noteLine) bool {
+		return a.kind != noteAmbiguousSection && a.kind == b.kind && a.isSet == b.isSet &&
+			a.disc == b.disc && a.number == b.number
+	})
+}
+
+func reconcileNoteTrackListings(r *Recording, dir string, files []string, listings []noteTrackListing) (titles map[string]string, count int, competing bool) {
+	if len(listings) == 0 {
+		return nil, 0, false
+	}
+
+	if len(listings) == 1 {
+		listing := listings[0]
+		titles, count = listing.titles, listing.count
+		if sets := continuousNoteSets(listing.numbering, titles); len(sets) > 0 {
+			titles, r.ContinuousSetNumbering = reconcileContinuousSets(dir, files, sets, titles)
+			if !r.ContinuousSetNumbering {
+				titles = reconcileSetLocalFiles(r, dir, files, sets, titles)
+			}
+			return titles, count, false
+		}
+	} else {
+		titles = make(map[string]string)
+		owners := make(map[string]string)
+		conflicting := make(map[string]bool)
+		for _, listing := range listings {
+			count += listing.count
+			for key, title := range listing.titles {
+				if owner, exists := owners[key]; exists {
+					conflicting[owner] = true
+					conflicting[listing.name] = true
+				}
+				owners[key] = listing.name
+				titles[key] = title
+			}
+		}
+		if len(conflicting) > 0 {
+			reason(r, "competing track listings in show notes: "+strings.Join(slices.Sorted(maps.Keys(conflicting)), ", "))
+			return nil, 0, true
+		}
+	}
+
+	for _, listing := range listings {
+		if hasUnverifiedSetLocalNumbering(listing.numbering, files) {
+			reason(r, "set-local filenames require a complete continuous show-note sequence")
+			return nil, count, false
+		}
+	}
+	return titles, count, false
 }
 
 type continuousNoteSet struct {
