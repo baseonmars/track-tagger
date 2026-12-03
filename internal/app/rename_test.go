@@ -15,6 +15,7 @@ import (
 
 	flac "github.com/go-flac/go-flac/v2"
 	"track-tagger/internal/catalog"
+	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/media"
 )
 
@@ -1116,5 +1117,68 @@ func TestCustomFilenameRetainsFlatContinuousSetMapping(t *testing.T) {
 		if track.Disc != 1 || track.Number != i+1 || filepath.Base(track.Path) != want {
 			t.Fatalf("rescanned track %d: %+v, expected %s", i+1, track, want)
 		}
+	}
+}
+
+func TestDefaultRenamePreservesContinuousNotesWithCompactSetFilenames(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	e.KeepFilenames = false
+	e.filenameFormat.Store(filenameformat.Default)
+	audio, err := os.ReadFile(filepath.Join("..", "..", "tests", "testdata", "tone.flac"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracks := []struct {
+		original string
+		renamed  string
+		disc     int
+		number   int
+		title    string
+	}{
+		{"set 101.flac", "01 Opening.flac", 1, 1, "Opening"},
+		{"set 102.flac", "02 Second.flac", 1, 2, "Second"},
+		{"set 201.flac", "d2t01 Interlude.flac", 2, 1, "Interlude"},
+		{"set 202.flac", "d2t02 Fourth.flac", 2, 2, "Fourth"},
+		{"set 301.flac", "d3t01 Finale.flac", 3, 1, "Finale"},
+	}
+	for _, track := range tracks {
+		if err := os.WriteFile(filepath.Join(e.Source, track.original), audio, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const notes = "Artist: Band\nDate: 1985-05-04\nVenue: Hall\nCity: London\n" +
+		"Set I\n01. Opening\n02. Second\nSet II\n03. Interlude\n04. Fourth\nSet III\n05. Finale\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	plan := fixturePlan(t, e)
+	item := plan.Recordings[0]
+	if len(item.Tracks) != len(tracks) {
+		t.Fatalf("planned tracks = %+v", item.Tracks)
+	}
+	for i, track := range item.Tracks {
+		want := tracks[i]
+		if filepath.Base(track.Path) != want.original || track.Disc != want.disc || track.Number != want.number || track.Title != want.title {
+			t.Fatalf("planned track %d = %+v, want %s for %s", i+1, track, want.title, want.original)
+		}
+	}
+	if _, err := e.Apply(plan); err != nil {
+		t.Fatal(err)
+	}
+
+	// Read current files and notes directly so completion state cannot hide a failed rediscovery.
+	recording, err := catalog.ScanRecording(e.Source, e.Source)
+	if err != nil || recording.Status != "ready" || len(recording.Tracks) != len(tracks) {
+		t.Fatalf("rescan of renamed continuous sets: %+v, %v", recording, err)
+	}
+	for i, track := range recording.Tracks {
+		want := tracks[i]
+		if filepath.Base(track.Path) != want.renamed || track.Disc != want.disc || track.Number != want.number || track.Title != want.title {
+			t.Fatalf("rescanned track %d = %+v, want %s", i+1, track, want.renamed)
+		}
+		requireAbsent(t, filepath.Join(e.Source, want.original))
 	}
 }

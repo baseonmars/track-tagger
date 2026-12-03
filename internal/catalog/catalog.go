@@ -70,6 +70,7 @@ type Recording struct {
 }
 
 var discDir = regexp.MustCompile(`(?i)^(?:disc|disk|cd|set)[ _-]*(\d+)$`)
+var compactSetFile = regexp.MustCompile(`(?i)^set[ _-]*([1-9])([0-9]{2})$`)
 var fileDT = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:d|disc|cd|s|set)[ _-]*(\d+)[ _.-]*t?(\d+)(?:[^0-9]|$)`)
 var fileNumericDT = regexp.MustCompile(`^(\d{1,2})[-_.](\d{2,3})(?:[^0-9]|$)`)
 var fileT = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])t(\d+)(?:[^0-9]|$)`)
@@ -414,8 +415,14 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 	if len(r.Notes) == 0 {
 		reason(&r, "no local concert notes")
 	}
-	if len(r.Notes) == 1 {
-		titles, r.ContinuousSetNumbering = reconcileContinuousSets(dir, files, noteNumbering, titles)
+	if sets := continuousNoteSets(noteNumbering, titles); len(r.Notes) == 1 && len(sets) > 0 {
+		titles, r.ContinuousSetNumbering = reconcileContinuousSets(dir, files, sets, titles)
+		if !r.ContinuousSetNumbering {
+			titles = reconcileSetLocalFiles(&r, dir, files, sets, titles)
+		}
+	} else if hasContinuousNoteSection(noteNumbering) && slices.ContainsFunc(files, isCompactSetFile) {
+		reason(&r, "set-local filenames require a complete continuous show-note sequence")
+		titles = nil
 	}
 	seen := map[string]bool{}
 	for _, p := range files {
@@ -487,44 +494,144 @@ func MatchesFileNumber(path string, disc, track int) bool {
 	return d == disc && n == track
 }
 
-// A numbered Set can mark a performance break rather than a physical disc.
-// Use one disc only when chronologically numbered sets share a complete,
-// continuous sequence and the flat files independently have those same IDs.
-func reconcileContinuousSets(dir string, files []string, numbering []noteLine, titles map[string]string) (map[string]string, bool) {
-	set, previousNumber := 0, 0
-	emptySet := false
-	flatTitles := make(map[string]string, len(titles))
+type continuousNoteSet struct {
+	first int
+	last  int
+}
+
+func continuousNoteSets(numbering []noteLine, titles map[string]string) []continuousNoteSet {
+	var sets []continuousNoteSet
+	previous := 0
 	for _, line := range numbering {
 		switch line.kind {
 		case noteSection:
-			if !line.isSet || line.disc != set+1 || emptySet {
-				return titles, false
+			if !line.isSet || line.disc != len(sets)+1 || (len(sets) > 0 && sets[len(sets)-1].last == 0) {
+				return nil
 			}
-			set = line.disc
-			emptySet = true
+			sets = append(sets, continuousNoteSet{first: previous + 1})
 		case noteEntry:
-			if set == 0 || line.number != previousNumber+1 {
-				return titles, false
+			if len(sets) == 0 || line.number != previous+1 {
+				return nil
 			}
-			previousNumber = line.number
-			emptySet = false
-			flatTitles[fmt.Sprintf("1:%d", line.number)] = titles[fmt.Sprintf("%d:%d", set, line.number)]
+			previous = line.number
+			sets[len(sets)-1].last = previous
 		default:
-			return titles, false
+			return nil
 		}
 	}
-	if set < 2 || emptySet || len(flatTitles) != len(files) || len(flatTitles) != len(titles) {
+	if len(sets) < 2 || sets[len(sets)-1].last == 0 || previous != len(titles) {
+		return nil
+	}
+	return sets
+}
+
+// A later set starting above 1 can be a broken continuous sequence.
+// Its printed numbers can overlap local filenames without identifying them.
+func hasContinuousNoteSection(numbering []noteLine) bool {
+	laterSet := false
+	for _, line := range numbering {
+		switch line.kind {
+		case noteSection:
+			laterSet = line.isSet && line.disc > 1
+		case noteEntry:
+			if laterSet && line.number > 1 {
+				return true
+			}
+			laterSet = false
+		case noteExplicitEntry, noteAmbiguousSection:
+			laterSet = false
+		}
+	}
+	return false
+}
+
+// A numbered Set can mark a performance break rather than a physical disc.
+// Use one disc only when the flat files independently carry the continuous IDs.
+func reconcileContinuousSets(dir string, files []string, sets []continuousNoteSet, titles map[string]string) (map[string]string, bool) {
+	if len(titles) != len(files) {
 		return titles, false
 	}
 	seen := make(map[int]bool, len(files))
 	for _, path := range files {
 		number := continuousSetFileNumber(path)
-		if filepath.Dir(path) != dir || number < 1 || number > previousNumber || seen[number] {
+		if filepath.Dir(path) != dir || number < 1 || number > len(titles) || seen[number] {
 			return titles, false
 		}
 		seen[number] = true
 	}
-	return flatTitles, true
+	flat := make(map[string]string, len(titles))
+	for i, set := range sets {
+		for n := set.first; n <= set.last; n++ {
+			flat[fmt.Sprintf("1:%d", n)] = titles[fmt.Sprintf("%d:%d", i+1, n)]
+		}
+	}
+	return flat, true
+}
+
+// When flat filenames carry set-local IDs, project the printed numbers by
+// each set's offset only after its files independently cover every local ID.
+func reconcileSetLocalFiles(r *Recording, dir string, files []string, sets []continuousNoteSet, titles map[string]string) map[string]string {
+	fileNumbers := make([][]int, len(sets))
+	hasLocalIDs, hasCompactFiles, outsideSets := false, false, false
+	for _, path := range files {
+		hasCompactFiles = hasCompactFiles || isCompactSetFile(path)
+		disc, number := fileNumber(path)
+		if filepath.Dir(path) != dir || disc < 1 || disc > len(sets) {
+			outsideSets = true
+			continue
+		}
+		fileNumbers[disc-1] = append(fileNumbers[disc-1], number)
+		hasLocalIDs = hasLocalIDs || (disc > 1 && number > 0 && number < sets[disc-1].first)
+	}
+	if !hasLocalIDs && !hasCompactFiles {
+		return titles
+	}
+	if outsideSets {
+		reason(r, "audio files fall outside the flat set numbering")
+		return nil
+	}
+	anyGlobal, allGlobal := false, true
+	for i, set := range sets[1:] {
+		covered := coversNumbers(fileNumbers[i+1], set.first, set.last)
+		anyGlobal = anyGlobal || covered
+		allGlobal = allGlobal && covered
+	}
+	if !hasLocalIDs && allGlobal && coversNumbers(fileNumbers[0], 1, sets[0].last) {
+		return titles
+	}
+	if anyGlobal {
+		reason(r, "conflicting continuous and set-local filename numbering")
+	}
+	local := make(map[string]string, len(titles))
+	for i, set := range sets {
+		disc, count := i+1, set.last-set.first+1
+		numbers := fileNumbers[i]
+		switch {
+		case len(numbers) != count:
+			reason(r, fmt.Sprintf("set %d track count mismatch: %d listed titles, %d audio files", disc, count, len(numbers)))
+		case !coversNumbers(numbers, 1, count):
+			reason(r, fmt.Sprintf("set %d filenames do not uniquely cover track numbers 1–%d", disc, count))
+		case !anyGlobal || disc == 1:
+			for n := 1; n <= count; n++ {
+				local[fmt.Sprintf("%d:%d", disc, n)] = titles[fmt.Sprintf("%d:%d", disc, set.first+n-1)]
+			}
+		}
+	}
+	return local
+}
+
+func coversNumbers(numbers []int, first, last int) bool {
+	if len(numbers) != last-first+1 {
+		return false
+	}
+	seen := make(map[int]bool, len(numbers))
+	for _, n := range numbers {
+		if n < first || n > last || seen[n] {
+			return false
+		}
+		seen[n] = true
+	}
+	return true
 }
 
 // MatchesContinuousSetFileNumber reports whether a flat filename can still be
@@ -561,10 +668,20 @@ func FilenameDirectoryDisc(path string) int {
 	return 1
 }
 
+func isCompactSetFile(path string) bool {
+	base := filepath.Base(path)
+	return compactSetFile.MatchString(strings.TrimSuffix(base, filepath.Ext(base)))
+}
+
 func fileNumber(path string) (int, int) {
 	base := filepath.Base(path)
 	d := FilenameDirectoryDisc(path)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if m := compactSetFile.FindStringSubmatch(stem); m != nil {
+		dd, _ := strconv.Atoi(m[1])
+		n, _ := strconv.Atoi(m[2])
+		return dd, n
+	}
 	dated := datedFileIdentifier.FindStringSubmatch(stem)
 	numberedPart := base
 	if dated != nil {

@@ -1,12 +1,159 @@
 package catalog
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestContinuousSetNumberingMatchesSetLocalFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		setTwoFiles    int
+		skipSetTwoFile int
+		extraFile      string
+		ambiguousDate  bool
+		wantReason     string
+	}{
+		{name: "complete", setTwoFiles: 10},
+		{name: "extra file with ambiguous date", setTwoFiles: 11, ambiguousDate: true, wantReason: "set 2 track count mismatch: 10 listed titles, 11 audio files"},
+		{name: "missing last file", setTwoFiles: 9, wantReason: "set 2 track count mismatch: 10 listed titles, 9 audio files"},
+		{name: "gap with equal counts", setTwoFiles: 11, skipSetTwoFile: 4, wantReason: "unmatched audio file: set 201.flac"},
+		{name: "duplicate with equal counts", setTwoFiles: 10, skipSetTwoFile: 4, extraFile: "set_202.flac", wantReason: "duplicate file numbering: 2:2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			review := tc.wantReason != ""
+			var showNotes, report strings.Builder
+			header := notes("Example Band", 0)
+			if tc.ambiguousDate {
+				header = strings.Replace(header, "1970-01-20", "05/04/1985", 1)
+			}
+			showNotes.WriteString(header)
+
+			expected := make(map[string]Track)
+			globalNumber := 0
+			for set, listedCount := range []int{8, 10, 14} {
+				disc := set + 1
+				fmt.Fprintf(&showNotes, "\nSet %s\n", []string{"I", "II", "III"}[set])
+				fileCount := listedCount
+				if disc == 2 {
+					fileCount = tc.setTwoFiles
+				}
+				for fileNumber := 1; fileNumber <= fileCount; fileNumber++ {
+					if disc == 2 && fileNumber == tc.skipSetTwoFile {
+						continue
+					}
+					base := fmt.Sprintf("set %d%02d.flac", disc, fileNumber)
+					duration := "3:25.00"
+					if disc == 2 && fileNumber == 1 {
+						duration = "0:04.40"
+					}
+					fmt.Fprintf(&report, " %s 2604 B cxx -- ---xx flac 0.5111 %s\n", duration, base)
+					want := Track{Disc: disc, Number: fileNumber}
+					if disc != 2 || !review {
+						want.Title = fmt.Sprintf("Concert song %d", globalNumber+fileNumber)
+					}
+					expected[base] = want
+				}
+				for range listedCount {
+					globalNumber++
+					fmt.Fprintf(&showNotes, "%02d. Concert song %d\n", globalNumber, globalNumber)
+				}
+			}
+			if tc.extraFile != "" {
+				expected[tc.extraFile] = Track{Disc: 2, Number: 2}
+			}
+			fmt.Fprintf(&showNotes, "\nCredits: Example Crew\nLineage: DAT > FLAC\n\nflac fingerprints:\n%s\nflac fingerprints:\n%s", report.String(), report.String())
+			dir := fixture(t, "show", 0, showNotes.String())
+			for base := range expected {
+				if err := os.WriteFile(filepath.Join(dir, base), []byte("fixture audio"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			recordings, err := ReviewAmbiguous.Scan(dir)
+			if err != nil || len(recordings) != 1 {
+				t.Fatalf("expected one recording, got %d and error %v", len(recordings), err)
+			}
+			r := recordings[0]
+			wantStatus := "ready"
+			if review {
+				wantStatus = "needs-review"
+			}
+			if r.Status != wantStatus || len(r.Tracks) != len(expected) {
+				t.Errorf("got status %q and %d tracks, want %q and %d: %v", r.Status, len(r.Tracks), wantStatus, len(expected), r.ReviewReasons)
+			}
+			if tc.wantReason != "" && !hasReason(r, tc.wantReason) {
+				t.Errorf("missing review reason %q: %v", tc.wantReason, r.ReviewReasons)
+			}
+			if tc.ambiguousDate && (!hasReason(r, "ambiguous numeric concert date: 05/04/1985") || !hasReason(r, "unmatched audio file: set 201.flac")) {
+				t.Errorf("review must retain the printed date and identify the unmatched short file: %v", r.ReviewReasons)
+			}
+			for _, track := range r.Tracks {
+				base := filepath.Base(track.Path)
+				want, ok := expected[base]
+				if !ok || track.Disc != want.Disc || track.Number != want.Number || track.Title != want.Title {
+					t.Errorf("%s mapped to %d:%d %q, want %d:%d %q", base, track.Disc, track.Number, track.Title, want.Disc, want.Number, want.Title)
+				}
+				delete(expected, base)
+			}
+			if len(expected) != 0 {
+				t.Errorf("files missing from scan: %v", expected)
+			}
+		})
+	}
+}
+
+func TestContinuousSetNumberingRejectsConflictingEvidence(t *testing.T) {
+	const show = "Set I\n01. First\n02. Second\nSet II\n03. Third\n04. Fourth\n05. Fifth\n06. Sixth\nSet III\n07. Seventh\n"
+	for _, tc := range []struct {
+		name, showNotes, wantReason string
+		files                       []string
+		wantTitles                  map[string]string
+	}{
+		{"stray set", show, "audio files fall outside the flat set numbering",
+			[]string{"set 101.flac", "set 102.flac", "set 201.flac", "set 202.flac", "set 203.flac", "set 204.flac", "set 301.flac", "set 401.flac"}, nil},
+		{"gapped notes", strings.Replace(show, "04. Fourth\n", "", 1), "set-local filenames require a complete continuous show-note sequence",
+			[]string{"set 101.flac", "set 102.flac", "set 201.flac", "set 202.flac", "set 203.flac", "set 204.flac", "set 301.flac"}, nil},
+		{"duplicate notes", strings.Replace(show, "04. Fourth", "03. Fourth", 1), "set-local filenames require a complete continuous show-note sequence",
+			[]string{"set 101.flac", "set 102.flac", "set 201.flac", "set 202.flac", "set 203.flac", "set 204.flac", "set 301.flac"}, nil},
+		{"mixed file numbering", show, "conflicting continuous and set-local filename numbering",
+			[]string{"set 101.flac", "set 102.flac", "s2t03.flac", "s2t04.flac", "s2t05.flac", "s2t06.flac", "set 301.flac"},
+			map[string]string{"set 101.flac": "First", "set 102.flac": "Second"}},
+		{"explicit global file numbering", show, "",
+			[]string{"s1t01.flac", "s1t02.flac", "s2t03.flac", "s2t04.flac", "s2t05.flac", "s2t06.flac", "s3t07.flac"},
+			map[string]string{"s1t01.flac": "First", "s1t02.flac": "Second", "s2t03.flac": "Third", "s2t04.flac": "Fourth", "s2t05.flac": "Fifth", "s2t06.flac": "Sixth", "s3t07.flac": "Seventh"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fixture(t, "show", 0, notes("Example Band", 0)+tc.showNotes)
+			for _, base := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, base), []byte("fixture audio"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := only(t, dir)
+			wantStatus := "ready"
+			if tc.wantReason != "" {
+				wantStatus = "needs-review"
+				if !hasReason(r, tc.wantReason) {
+					t.Errorf("missing review reason %q: %v", tc.wantReason, r.ReviewReasons)
+				}
+			}
+			if r.Status != wantStatus || len(r.Tracks) != len(tc.files) {
+				t.Errorf("got status %q and %d tracks, want %q and %d: %v", r.Status, len(r.Tracks), wantStatus, len(tc.files), r.ReviewReasons)
+			}
+			for _, track := range r.Tracks {
+				base := filepath.Base(track.Path)
+				if want := tc.wantTitles[base]; track.Title != want {
+					t.Errorf("%s mapped to %q, want %q", base, track.Title, want)
+				}
+			}
+		})
+	}
+}
 
 func TestContinuousSetNumberingMatchesFlatFiles(t *testing.T) {
 	const continuous = "Set 1\n01. First\n02. Second\nSet 2\n03. Third  4:33\n04. Last\n"
