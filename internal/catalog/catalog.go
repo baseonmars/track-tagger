@@ -45,27 +45,28 @@ type Track struct {
 	Tags         map[string]string `json:"tags"`
 }
 type Recording struct {
-	Fingerprint          string     `json:"fingerprint"`
-	ID                   string     `json:"id"`
-	Path                 string     `json:"path"`
-	RelativePath         string     `json:"relative_path"`
-	Status               string     `json:"status"`
-	PlaybackOnly         bool       `json:"playback_only"`
-	Artist               string     `json:"artist"`
-	Album                string     `json:"album"`
-	Date                 string     `json:"date"`
-	DateUnknown          bool       `json:"date_unknown,omitempty"`
-	FilenameDateEvidence string     `json:"filename_date_evidence,omitempty"`
-	RenameFiles          bool       `json:"rename_files,omitempty"`
-	Venue                string     `json:"venue"`
-	City                 string     `json:"city"`
-	Tracks               []Track    `json:"tracks"`
-	ArtworkCandidates    []string   `json:"artwork_candidates"`
-	Artwork              string     `json:"artwork"`
-	Notes                []string   `json:"notes"`
-	TechnicalReports     []string   `json:"technical_reports,omitempty"`
-	Evidence             []Evidence `json:"evidence"`
-	ReviewReasons        []string   `json:"review_reasons"`
+	Fingerprint            string     `json:"fingerprint"`
+	ID                     string     `json:"id"`
+	Path                   string     `json:"path"`
+	RelativePath           string     `json:"relative_path"`
+	Status                 string     `json:"status"`
+	PlaybackOnly           bool       `json:"playback_only"`
+	Artist                 string     `json:"artist"`
+	Album                  string     `json:"album"`
+	Date                   string     `json:"date"`
+	DateUnknown            bool       `json:"date_unknown,omitempty"`
+	ContinuousSetNumbering bool       `json:"continuous_set_numbering,omitempty"`
+	FilenameDateEvidence   string     `json:"filename_date_evidence,omitempty"`
+	RenameFiles            bool       `json:"rename_files,omitempty"`
+	Venue                  string     `json:"venue"`
+	City                   string     `json:"city"`
+	Tracks                 []Track    `json:"tracks"`
+	ArtworkCandidates      []string   `json:"artwork_candidates"`
+	Artwork                string     `json:"artwork"`
+	Notes                  []string   `json:"notes"`
+	TechnicalReports       []string   `json:"technical_reports,omitempty"`
+	Evidence               []Evidence `json:"evidence"`
+	ReviewReasons          []string   `json:"review_reasons"`
 }
 
 var discDir = regexp.MustCompile(`(?i)^(?:disc|disk|cd|set)[ _-]*(\d+)$`)
@@ -77,7 +78,7 @@ var weekdayPrefix = regexp.MustCompile(`(?i)^(?:Monday|Tuesday|Wednesday|Thursda
 var weekdaySuffix = regexp.MustCompile(`(?i)^(?:,?\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)|\s*\((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\))$`)
 var otherPerformer = regexp.MustCompile(`(?i)\b(?:opening|support)\s+set\b`)
 var leadingT = regexp.MustCompile(`^(\d+)[ ._-]`)
-var canonicalSingleDiscFile = regexp.MustCompile(`^d1t(?:0[1-9]|[1-9]\d{1,2}) \S`)
+var singleDiscTrackToken = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:d1)?t[0-9]+(?:[^0-9]|$)`)
 var suffixedT = regexp.MustCompile(`^[a-zA-Z]+[-_](\d{2,3})$`)
 var noteT = regexp.MustCompile(`^\s*(\d{1,3})\s*[.):_-]\s*(.+)$`)
 var noteSpaceT = regexp.MustCompile(`^\s*(\d{1,3})[ \t]+(\S.*)$`)
@@ -414,7 +415,7 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 		reason(&r, "no local concert notes")
 	}
 	if len(r.Notes) == 1 {
-		titles = reconcileContinuousSets(dir, files, noteNumbering, titles)
+		titles, r.ContinuousSetNumbering = reconcileContinuousSets(dir, files, noteNumbering, titles)
 	}
 	seen := map[string]bool{}
 	for _, p := range files {
@@ -489,7 +490,7 @@ func MatchesFileNumber(path string, disc, track int) bool {
 // A numbered Set can mark a performance break rather than a physical disc.
 // Use one disc only when chronologically numbered sets share a complete,
 // continuous sequence and the flat files independently have those same IDs.
-func reconcileContinuousSets(dir string, files []string, numbering []noteLine, titles map[string]string) map[string]string {
+func reconcileContinuousSets(dir string, files []string, numbering []noteLine, titles map[string]string) (map[string]string, bool) {
 	set, previousNumber := 0, 0
 	emptySet := false
 	flatTitles := make(map[string]string, len(titles))
@@ -497,42 +498,58 @@ func reconcileContinuousSets(dir string, files []string, numbering []noteLine, t
 		switch line.kind {
 		case noteSection:
 			if !line.isSet || line.disc != set+1 || emptySet {
-				return titles
+				return titles, false
 			}
 			set = line.disc
 			emptySet = true
 		case noteEntry:
 			if set == 0 || line.number != previousNumber+1 {
-				return titles
+				return titles, false
 			}
 			previousNumber = line.number
 			emptySet = false
 			flatTitles[fmt.Sprintf("1:%d", line.number)] = titles[fmt.Sprintf("%d:%d", set, line.number)]
 		default:
-			return titles
+			return titles, false
 		}
 	}
-	if set < 2 || emptySet || len(flatTitles) != len(files) || len(flatTitles) != len(titles) ||
-		discDir.MatchString(filepath.Base(dir)) {
-		return titles
+	if set < 2 || emptySet || len(flatTitles) != len(files) || len(flatTitles) != len(titles) {
+		return titles, false
 	}
 	seen := make(map[int]bool, len(files))
 	for _, path := range files {
-		base := filepath.Base(path)
-		plain := leadingT.MatchString(base) && !fileDT.MatchString(base) && !fileNumericDT.MatchString(base) &&
-			!fileT.MatchString(base) && !datedFileIdentifier.MatchString(base)
-		// The leading d1t identifier is also used for identifier-safe
-		// renames when the title itself contains identifier-like text.
-		if filepath.Dir(path) != dir || (!plain && !canonicalSingleDiscFile.MatchString(base)) {
-			return titles
-		}
-		disc, number := fileNumber(path)
-		if disc != 1 || number < 1 || number > previousNumber || seen[number] {
-			return titles
+		number := continuousSetFileNumber(path)
+		if filepath.Dir(path) != dir || number < 1 || number > previousNumber || seen[number] {
+			return titles, false
 		}
 		seen[number] = true
 	}
-	return flatTitles
+	return flatTitles, true
+}
+
+// MatchesContinuousSetFileNumber reports whether a flat filename can still be
+// matched to continuously numbered sets after a rename.
+func MatchesContinuousSetFileNumber(path string, track int) bool {
+	return track > 0 && continuousSetFileNumber(path) == track
+}
+
+func continuousSetFileNumber(path string) int {
+	base := filepath.Base(path)
+	leading := leadingT.FindStringSubmatch(base)
+	plain := leading != nil && !fileDT.MatchString(base) && !fileNumericDT.MatchString(base) &&
+		!fileT.MatchString(base) && !datedFileIdentifier.MatchString(base)
+	// Non-leading explicit identifiers can carry track identity after a
+	// metadata prefix. Short leading numbers can compete with them.
+	explicit := (singleDiscTrackToken.MatchString(base) || datedFileIdentifier.MatchString(base)) &&
+		(leading == nil || len(leading[1]) >= 4)
+	if (!plain && !explicit) || discDir.MatchString(filepath.Base(filepath.Dir(path))) {
+		return 0
+	}
+	disc, track := fileNumber(path)
+	if disc != 1 {
+		return 0
+	}
+	return track
 }
 
 // FilenameDirectoryDisc returns the disc inferred from the file's parent.

@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 4
+const completedPreviewVersion = 5
 
 type completedPreviewState struct {
 	CompletionEvidence string `json:"Evidence"`
@@ -31,6 +31,7 @@ type completedPreview struct {
 	Source                    string
 	Policy                    catalog.DatePolicy
 	KeepFilenames             bool
+	FilenameFormat            string
 	DisableAutomaticChecksums bool
 	Settle                    time.Duration
 	State                     completedPreviewState
@@ -99,7 +100,7 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	if len(raw) == 0 || json.Unmarshal(raw, &snapshot) != nil ||
 		!snapshot.currentVersion() || snapshot.Source != e.Source || snapshot.Policy != e.DatePolicy() ||
 		snapshot.KeepFilenames != e.KeepFilenames || snapshot.DisableAutomaticChecksums != e.DisableAutomaticChecksums ||
-		snapshot.Settle != e.Settle ||
+		effectiveFilenameFormat(snapshot.FilenameFormat) != e.FilenameFormat() || snapshot.Settle != e.Settle ||
 		snapshot.State != state || snapshot.Item.ID != d.ID || snapshot.Item.Path != d.Path ||
 		snapshot.Item.RelativePath != d.RelativePath || snapshot.Item.Status != "completed" {
 		return Item{}, webui.Recording{}, false
@@ -121,6 +122,8 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 			}
 		}
 	}
+	snapshot.Item.FilenameFormat = effectiveFilenameFormat(snapshot.Item.FilenameFormat)
+	snapshot.Row.FilenameFormat = snapshot.Item.FilenameFormat
 	snapshot.Item.hasSavedReview = snapshot.HasReview
 	snapshot.Item.NotesSignatureEnabled = state.NotesEnabled
 	snapshot.Item.notesChoices = snapshot.NotesChoices
@@ -128,9 +131,10 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 }
 
 func (p completedPreview) currentVersion() bool {
-	// Version 3 predates pass-through completions. Previously reviewed
-	// recordings and recordings with show notes retain their completion.
-	return p.Version == completedPreviewVersion || (p.Version == 3 && (p.Item.Reviewed || len(showNotes(p.Item)) > 0))
+	// Versions 3 and 4 predate filename formats. Version 3 also predates
+	// pass-through completions, so keep only reviewed or notes-backed rows.
+	return p.Version == completedPreviewVersion || p.Version == 4 ||
+		(p.Version == 3 && (p.Item.Reviewed || len(showNotes(p.Item)) > 0))
 }
 
 // rememberCompleted runs only after parsing against stamp-validated input
@@ -156,7 +160,7 @@ func (e *Engine) rememberCompleted(ctx context.Context, state completedPreviewSt
 		return
 	}
 	raw, err := json.Marshal(completedPreview{
-		Version: completedPreviewVersion, Source: e.Source, Policy: e.DatePolicy(), KeepFilenames: e.KeepFilenames,
+		Version: completedPreviewVersion, Source: e.Source, Policy: e.DatePolicy(), KeepFilenames: e.KeepFilenames, FilenameFormat: e.FilenameFormat(),
 		DisableAutomaticChecksums: e.DisableAutomaticChecksums, Settle: e.Settle, State: state, Inputs: inputs, Outputs: outputs,
 		Item: item, Row: row, HasReview: item.hasSavedReview, NotesChoices: item.notesChoices,
 	})

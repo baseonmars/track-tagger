@@ -36,8 +36,8 @@ func usage() {
   track-tagger undo JOB_ID [--write] [--state DIR]
 
 Common: --state DIR --settle 2m --reconcile 5m --us-dates=false
-Scan, watch, serve use saved preferences. Override them with --rename-files=true|false or --update-checksums=true|false.
-Apply uses the current --update-checksums setting and the filename choice in the saved plan.
+Scan, watch, serve use the saved filename format. Override renaming and checksum updates with --rename-files=true|false or --update-checksums=true|false.
+Apply uses the current --update-checksums setting and the filename choices in the saved plan.
 Remote UI: --remote --addr 0.0.0.0:8787 and TRACK_TAGGER_TOKEN (16+ characters).
 Preview is the default. Select --write or --copy DEST to apply tags.`)
 }
@@ -197,6 +197,9 @@ func run(args []string) error {
 		source = p.Source
 	}
 	opts := app.Options{ReviewAmbiguousDates: !*usDates, KeepFilenames: !renameFiles, DisableAutomaticChecksums: !updateChecksums, Source: source, Destination: *dest, State: *state, Mode: mode, Settle: *settle}
+	if canSetPreferences {
+		opts.FilenameFormat = preferences.FilenameFormat()
+	}
 	if cmd == "serve" {
 		s, err := service.Start(ctx, service.Options{Options: opts, Addr: *addr, Remote: *remote, Token: os.Getenv("TRACK_TAGGER_TOKEN"), NoteSuggestionsPath: noteSuggestions, Poll: *poll, Reconcile: *reconcile}, func(s string) { fmt.Fprintln(os.Stderr, s) })
 		if err != nil {

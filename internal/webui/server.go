@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"track-tagger/internal/catalog"
+	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/manual"
 )
 
@@ -31,6 +32,7 @@ type Config struct {
 }
 
 type Recording struct {
+	FilenameFormat         string
 	HasMD5, HasChecksums   bool
 	CleanupMD5             bool
 	AutomaticChecksums     bool
@@ -39,7 +41,6 @@ type Recording struct {
 	NoShowNotes            bool
 	DateUnknown            bool
 	RenameFiles            bool
-	IdentifierSafeNames    bool
 	LastModified           int64 // Unix nanoseconds from cached file evidence; zero when unavailable.
 	ID, Path, Status       string
 	RelativePath           string
@@ -66,14 +67,14 @@ type ChecksumPreview struct {
 type NotesPreview struct{ Source, Label, Target, Addition, Reason string }
 
 type Track struct {
-	PlaybackID            string
-	File, Title, Artist   string
-	Track, Disc           int
-	FilenameDirectoryDisc int
-	PreserveFilenameDate  bool
-	Skip                  bool
+	PlaybackID           string
+	File, Title, Artist  string
+	Track, Disc          int
+	PreserveFilenameDate bool
+	Skip                 bool
 }
 type Review struct {
+	FilenameFormat        string
 	CleanupMD5            bool
 	Fingerprint           string `json:"-"`
 	Approve               bool
@@ -105,6 +106,10 @@ type noteSuggestionsBackend interface {
 	Suggestions(context.Context, string, string) ([]catalog.NoteSuggestion, error)
 }
 type browseStopper interface{ StopBrowsing() }
+type filenameSettingsBackend interface {
+	FilenameFormat() string
+	SetFilenameFormat(string) error
+}
 type dateSettingsBackend interface {
 	UseUSDates() bool
 	SetUSDates(bool)
@@ -133,6 +138,7 @@ type server struct {
 	templates *template.Template
 }
 type page struct {
+	FilenameFormat         string
 	Status                 Status
 	ReviewReady            bool
 	NoteSuggestions        bool
@@ -353,6 +359,9 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		p.NoteSuggestions = s.cfg.NoteSuggestions && supportsSuggestions && p.ReviewReady && !rec.PlaybackOnly && !rec.Reviewed && rec.Status == "needs-review"
 	case "/settings":
 		p.Settings = true
+		if b, ok := s.backend.(filenameSettingsBackend); ok {
+			p.FilenameFormat = b.FilenameFormat()
+		}
 		if b, ok := s.backend.(dateSettingsBackend); ok {
 			p.DateSettingsAvailable, p.UseUSDates = true, b.UseUSDates()
 		}
@@ -435,6 +444,54 @@ func (s *server) mutate(w http.ResponseWriter, r *http.Request) {
 	id := r.PostForm.Get("id")
 	var err error
 	switch r.URL.Path {
+	case "/settings/filename-format", "/settings/filename-example":
+		b, ok := s.backend.(filenameSettingsBackend)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		format := r.PostForm.Get("filename_format")
+		if r.URL.Path == "/settings/filename-example" {
+			example, err := filenameformat.Example(format)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			fmt.Fprint(w, example)
+			return
+		}
+		if err := filenameformat.Validate(format); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := b.SetFilenameFormat(format); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+		return
+	case "/preview-filenames":
+		b, ok := s.backend.(interface {
+			PreviewFilenames(context.Context, string, Review) ([]string, error)
+		})
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		review, err := parseReview(r.PostForm)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		names, err := b.PreviewFilenames(r.Context(), id, review)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(names)
+		return
 	case "/settings/date-format":
 		b, ok := s.backend.(dateSettingsBackend)
 		if !ok {
@@ -573,7 +630,7 @@ func parseReview(form url.Values) (Review, error) {
 			return Review{}, fmt.Errorf("concert date must be YYYY, YYYY-MM, or a valid YYYY-MM-DD date")
 		}
 	}
-	review := Review{DateUnknown: dateUnknown, RenameFiles: form.Get("rename_files") == "yes", Metadata: map[string]string{"ARTIST": strings.TrimSpace(form.Get("artist")), "ALBUM": strings.TrimSpace(form.Get("album")), "DATE": date}, Artwork: form.Get("artwork")}
+	review := Review{FilenameFormat: form.Get("filename_format"), DateUnknown: dateUnknown, RenameFiles: form.Get("rename_files") == "yes", Metadata: map[string]string{"ARTIST": strings.TrimSpace(form.Get("artist")), "ALBUM": strings.TrimSpace(form.Get("album")), "DATE": date}, Artwork: form.Get("artwork")}
 	if value := form.Get("notes_signature_enabled"); value != "" {
 		enabled, err := strconv.ParseBool(value)
 		if err != nil {

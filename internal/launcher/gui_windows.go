@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"track-tagger/internal/app"
+	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/preferences"
 	"track-tagger/internal/service"
 )
@@ -215,10 +216,31 @@ func check(id int, b bool) {
 	call(user, "SendMessageW", controls[id], 0xf1, v, 0)
 }
 func box(s string) { call(user, "MessageBoxW", win, ptr(s), ptr("Track Tagger"), 0x40) }
+
+const (
+	filenameFormatEdit = 24 + iota
+	filenameFormatSave
+	filenameFormatReset
+	filenameFormatExampleLabel
+)
+
+var loadedFilenameFormat string
+
+func updateFilenameFormatExample() {
+	set(filenameFormatExampleLabel, filenameFormatExample(get(filenameFormatEdit)))
+}
+
+func loadFilenameFormat() string {
+	loadedFilenameFormat = preferences.FilenameFormat()
+	set(filenameFormatEdit, loadedFilenameFormat)
+	updateFilenameFormatExample()
+	return loadedFilenameFormat
+}
+
 func refresh() {
 	set(20, status)
 	active := session != nil || busy || updates != nil && updates.installing
-	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19} {
+	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19, filenameFormatEdit, filenameFormatSave, filenameFormatReset} {
 		v := uintptr(1)
 		if active {
 			v = 0
@@ -294,6 +316,12 @@ func start(openReview bool) {
 	if busy || session != nil || updates != nil && updates.installing {
 		return
 	}
+	if format := get(filenameFormatEdit); format != loadedFilenameFormat {
+		if err := preferences.SetFilenameFormat(format); err != nil {
+			set(21, "Could not save the filename format: "+err.Error())
+			return
+		}
+	}
 	renameFLACFiles, err := preferences.RenameFiles()
 	if err != nil {
 		set(21, "Could not load the FLAC renaming preference: "+err.Error())
@@ -306,6 +334,7 @@ func start(openReview bool) {
 		return
 	}
 	check(19, updateChecksums)
+	format := loadFilenameFormat()
 	readSettings()
 	if e := config.Validate(); e != nil {
 		box(e.Error())
@@ -326,7 +355,7 @@ func start(openReview bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	startCancel = cancel
 	go func() {
-		started, e := service.Start(ctx, service.Options{Options: app.Options{KeepFilenames: !renameFLACFiles, DisableAutomaticChecksums: !updateChecksums, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, State: directory, Mode: s.Mode, Settle: 2 * time.Minute}, Poll: s.UsePolling(), FallbackPort: true, NoteSuggestionsPath: pack}, logline)
+		started, e := service.Start(ctx, service.Options{Options: app.Options{KeepFilenames: !renameFLACFiles, FilenameFormat: format, DisableAutomaticChecksums: !updateChecksums, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, State: directory, Mode: s.Mode, Settle: 2 * time.Minute}, Poll: s.UsePolling(), FallbackPort: true, NoteSuggestionsPath: pack}, logline)
 		post(func() {
 			busy = false
 			if e != nil {
@@ -565,6 +594,21 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 				check(19, !updateChecksums)
 				box("Could not save the automatic checksum preference: " + err.Error())
 			}
+		case filenameFormatEdit:
+			if uint32(w>>16) == 0x300 {
+				updateFilenameFormatExample()
+			}
+		case filenameFormatSave, filenameFormatReset:
+			format := filenameformat.Default
+			if id == filenameFormatSave {
+				format = get(filenameFormatEdit)
+			}
+			if err := preferences.SetFilenameFormat(format); err != nil {
+				box("Could not save the filename format: " + err.Error())
+				return 0
+			}
+			loadFilenameFormat()
+			set(21, "Filename format saved.")
 		case 41:
 			if updates != nil {
 				updates.Check()
@@ -715,6 +759,13 @@ func Run(version string, resumeServer bool, packagePath string) {
 	renameFLACFiles, renameErr := preferences.RenameFiles()
 	check(18, renameErr == nil && renameFLACFiles)
 	add(19, "BUTTON", "Automatically update verified checksums", 0x10003, 20, 337, 355, 26)
+	add(34, "STATIC", "Filename format", 0, 385, 340, 110, 22)
+	add(filenameFormatEdit, "EDIT", "", 0x810080, 505, 335, 215, 27)
+	add(filenameFormatSave, "BUTTON", "Save format", 0x10000, 500, 366, 100, 25)
+	add(filenameFormatReset, "BUTTON", "Reset to default", 0x10000, 607, 366, 113, 25)
+	add(filenameFormatExampleLabel, "STATIC", "", 0x4000, 385, 395, 335, 22)
+	add(35, "STATIC", "%n track   %t title   %a album   %d date   %e extension   %% percent", 0, 20, 366, 470, 22)
+	loadFilenameFormat()
 	updateChecksums, checksumErr := preferences.AutomaticChecksums()
 	check(19, checksumErr == nil && updateChecksums)
 	check(17, config.NoteSuggestions)
@@ -728,7 +779,7 @@ func Run(version string, resumeServer bool, packagePath string) {
 		id = 6
 	}
 	check(id, true)
-	add(33, "STATIC", "Copy and Update automatically process eligible recordings after they settle.\r\nConflicting evidence requires review. Start is required on ordinary launches.", 0, 20, 373, 700, 44)
+	add(33, "STATIC", "Copy and Update process eligible recordings after they settle. Conflicting evidence requires review.", 0, 20, 390, 355, 36)
 	label := "Start preview"
 	if id == 5 {
 		label = "Start copying eligible recordings"

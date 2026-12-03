@@ -1,0 +1,270 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"track-tagger/internal/catalog"
+	"track-tagger/internal/filenameformat"
+	"track-tagger/internal/preferences"
+	"track-tagger/internal/webui"
+)
+
+func useTemporaryPreferences(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, dir)
+	}
+}
+
+func TestFilenameFormatKeepsFrozenPlansAndReviews(t *testing.T) {
+	useTemporaryPreferences(t)
+	for _, kind := range []string{"legacy plan", "frozen plan", "legacy review", "saved review"} {
+		t.Run(kind, func(t *testing.T) {
+			e, audio := engineFixture(t, Copy)
+			e.KeepFilenames = false
+			format := "%n - %t.%e"
+			name := "01 - First Song.flac"
+			if strings.HasPrefix(kind, "legacy") {
+				format = filenameformat.Default
+				name = "01 First Song.flac"
+			}
+			if err := e.SetFilenameFormat(format); err != nil {
+				t.Fatal(err)
+			}
+			p := fixturePlan(t, e)
+			item := p.Recordings[0]
+			if item.FilenameFormat != format {
+				t.Fatalf("plan format = %q; want %q", item.FilenameFormat, format)
+			}
+			if strings.HasPrefix(kind, "legacy") {
+				item.FilenameFormat = ""
+				p.Recordings[0] = item
+			}
+			if kind == "legacy review" {
+				if err := e.OpenStorage(); err != nil {
+					t.Fatal(err)
+				}
+				item.Reviewed = true
+				if err := e.store.saveReview(item.ID, evidence(item.Recording), item); err != nil {
+					t.Fatal(err)
+				}
+			} else if kind == "saved review" {
+				if err := e.SaveReview(item.ID, item); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const next = "%n _ %t.%e"
+			if err := e.SetFilenameFormat(next); err != nil {
+				t.Fatal(err)
+			}
+			if got := preferences.FilenameFormat(); got != next {
+				t.Fatalf("persisted format = %q; want %q", got, next)
+			}
+			if strings.HasSuffix(kind, "review") {
+				p = fixturePlan(t, e)
+				if got := p.Recordings[0].FilenameFormat; got != format {
+					t.Fatalf("saved review format = %q; want %q", got, format)
+				}
+			}
+			frozen, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p = Plan{}
+			if err := json.Unmarshal(frozen, &p); err != nil {
+				t.Fatal(err)
+			}
+			before := checkedHash(t, audio)
+			if _, err := e.Apply(p); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(e.Destination, name)); err != nil {
+				t.Fatal(err)
+			}
+			if got := checkedHash(t, audio); got != before {
+				t.Fatal("copy changed source")
+			}
+		})
+	}
+}
+
+func TestFilenameFormatWebPreviewDetectsStaleFormsAndCollisions(t *testing.T) {
+	useTemporaryPreferences(t)
+	for _, mode := range []Mode{DryRun, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, _ := engineFixture(t, mode)
+			e.KeepFilenames = false
+			w := WebBackend{E: e}
+			ctx := context.Background()
+			awaitWebLibrary(t, e)
+			item := fixturePlan(t, e).Recordings[0]
+			track := item.Tracks[0]
+			v := webui.Review{
+				Approve: true, Fingerprint: item.Fingerprint, FilenameFormat: item.FilenameFormat, RenameFiles: true,
+				Metadata: map[string]string{"ARTIST": item.Artist, "ALBUM": item.Album, "DATE": item.Date},
+				Tracks:   []webui.Track{{File: track.Path, Track: track.Number, Disc: track.Disc, Title: track.Title}},
+			}
+			const custom = "%n - %t.%e"
+			if err := w.SetFilenameFormat(custom); err != nil {
+				t.Fatal(err)
+			}
+			awaitWebLibrary(t, e)
+			if err := w.SaveReview(ctx, item.ID, v); err == nil || !strings.Contains(err.Error(), "filename format changed") {
+				t.Fatalf("stale review error = %v", err)
+			}
+			awaitWebLibrary(t, e)
+			v.FilenameFormat = custom
+			names, err := w.PreviewFilenames(ctx, item.ID, v)
+			if err != nil || len(names) != 1 || names[0] != "01 - First Song.flac" {
+				t.Fatalf("preview = %q, %v", names, err)
+			}
+			dir := e.Source
+			if mode == Copy {
+				dir = e.Destination
+				if err := os.MkdirAll(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Mkdir(filepath.Join(dir, strings.ToUpper(names[0])), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.PreviewFilenames(ctx, item.ID, v); err == nil || !strings.Contains(err.Error(), "destination collision") {
+				t.Fatalf("preview collision error = %v", err)
+			}
+		})
+	}
+}
+
+func TestHTTPFilenamePreviewAndSavedReviewUseSameCopyNames(t *testing.T) {
+	useTemporaryPreferences(t)
+	e, original := engineFixture(t, Copy)
+	e.KeepFilenames = false
+	dated := filepath.Join(e.Source, "band1969-09-10t01.flac")
+	if err := os.Rename(original, dated); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(dated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"t02.flac", "t03.flac"} {
+		if err := os.WriteFile(filepath.Join(e.Source, name), raw, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notes := "Artist: Band\nDate: 10/09/1969\nVenue: Hall\nCity: London\n01. First Song\n02. Second Song\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := realWeb(t, e, true)
+	path, page := s.recordingPage()
+	v := renderedForm(t, page, "/review")
+	v.Set("rename_files", "yes")
+	v.Set("track_skip", filepath.Join(e.Source, "t03.flac"))
+	const custom = "%n - %t - %d.%e"
+	settings := url.Values{"csrf": {v.Get("csrf")}, "filename_format": {custom}}
+	s.request(http.MethodPost, "/settings/filename-format", settings, http.StatusSeeOther)
+	awaitWebLibrary(t, e)
+	// The old form must detect a format change even though source evidence is identical.
+	for _, route := range []string{"/preview-filenames", "/review", "/apply"} {
+		if body := s.request(http.MethodPost, route, v, http.StatusConflict); !strings.Contains(body, "filename format changed") {
+			t.Fatalf("%s did not identify stale filename format: %s", route, body)
+		}
+	}
+
+	page = s.request(http.MethodGet, path, nil, http.StatusOK)
+	v = renderedForm(t, page, "/review")
+	v.Set("rename_files", "yes")
+	v.Set("track_skip", filepath.Join(e.Source, "t03.flac"))
+	if v.Get("filename_format") != custom {
+		t.Fatalf("rendered filename format = %q", v.Get("filename_format"))
+	}
+	want := []string{filepath.Base(dated), "02 - Second Song - 1969-09-10.flac", "t03.flac"}
+	sortNames := func(t *testing.T, body string) []string {
+		t.Helper()
+		var names []string
+		if err := json.Unmarshal([]byte(body), &names); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(names)
+		return names
+	}
+	slices.Sort(want)
+	body := s.request(http.MethodPost, "/preview-filenames", v, http.StatusOK)
+	if got := sortNames(t, body); !slices.Equal(got, want) {
+		t.Fatalf("proposed names = %q; want %q", got, want)
+	}
+	date := v.Get("date")
+	v.Set("date", "")
+	v.Set("date_unknown", "yes")
+	if body := s.request(http.MethodPost, "/review", v, http.StatusConflict); !strings.Contains(body, "filename format uses %d") {
+		t.Fatalf("missing format date allowed in saved review: %s", body)
+	}
+	v.Set("date", date)
+	v.Del("date_unknown")
+	s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+	settings.Set("filename_format", "%n _ %t.%e")
+	s.request(http.MethodPost, "/settings/filename-format", settings, http.StatusSeeOther)
+	page = s.request(http.MethodGet, path, nil, http.StatusOK)
+	v = renderedForm(t, page, "/apply")
+	v.Set("rename_files", "yes")
+	v.Set("track_skip", filepath.Join(e.Source, "t03.flac"))
+	if v.Get("filename_format") != custom {
+		t.Fatalf("saved review format = %q; want %q", v.Get("filename_format"), custom)
+	}
+	body = s.request(http.MethodPost, "/preview-filenames", v, http.StatusOK)
+	if got := sortNames(t, body); !slices.Equal(got, want) {
+		t.Fatalf("saved proposed names = %q; want %q", got, want)
+	}
+	s.request(http.MethodPost, "/apply", v, http.StatusSeeOther)
+	for _, name := range want {
+		if _, err := os.Stat(filepath.Join(e.Destination, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFilenamePreviewUsesAvailableRecordingWhileLibraryStillValidates(t *testing.T) {
+	e, audio := engineFixture(t, DryRun)
+	e.KeepFilenames = false
+	other := filepath.Join(e.Source, "other")
+	if err := os.Mkdir(other, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "t01.mp3"), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	e.library.validate = func(ctx context.Context, d catalog.Discovery) (catalog.Recording, error) {
+		if d.Path == other {
+			<-ctx.Done()
+			return catalog.Recording{}, ctx.Err()
+		}
+		return e.DatePolicy().Validate(e.Source, d, catalog.Fingerprint)
+	}
+	w := WebBackend{E: e}
+	status := awaitLibraryStatus(t, w, func(s webui.Status) bool {
+		return s.Phase == "validating" && s.Scanned == 1
+	})
+	row, err := w.Get(context.Background(), status.Recordings[0].ID)
+	if err != nil || len(row.Tracks) != 1 || row.Tracks[0].File != audio {
+		t.Fatalf("on-demand recording = %+v, %v", row, err)
+	}
+	v := webui.Review{
+		Fingerprint: row.Fingerprint, FilenameFormat: row.FilenameFormat, RenameFiles: true,
+		Metadata: row.Metadata, Tracks: row.Tracks,
+	}
+	names, err := w.PreviewFilenames(context.Background(), row.ID, v)
+	if err != nil || !slices.Equal(names, []string{"01 First Song.flac"}) {
+		t.Fatalf("on-demand preview = %q, %v", names, err)
+	}
+}

@@ -68,7 +68,7 @@ func (w WebBackend) List(ctx context.Context) ([]webui.Recording, error) {
 	return rows, nil
 }
 func webRecord(r Item) webui.Recording {
-	out := webui.Recording{ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, NoShowNotes: r.NoShowNotes, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, IdentifierSafeNames: r.IdentifierSafeNames, Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
+	out := webui.Recording{ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, NoShowNotes: r.NoShowNotes, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, FilenameFormat: effectiveFilenameFormat(r.FilenameFormat), Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
 	// Find checksum evidence without validating manifests while rendering the form.
 	candidate := r
 	candidate.Reviewed = false
@@ -104,7 +104,7 @@ func webRecord(r Item) webui.Recording {
 		}
 	}
 	for _, t := range r.Tracks {
-		out.Tracks = append(out.Tracks, webui.Track{File: t.Path, Title: t.Title, Artist: t.Artist, Track: t.Number, Disc: t.Disc, Skip: t.Skip, FilenameDirectoryDisc: catalog.FilenameDirectoryDisc(t.Path), PreserveFilenameDate: r.PreserveFilenameDate(t)})
+		out.Tracks = append(out.Tracks, webui.Track{File: t.Path, Title: t.Title, Artist: t.Artist, Track: t.Number, Disc: t.Disc, Skip: t.Skip, PreserveFilenameDate: r.PreserveFilenameDate(t)})
 	}
 	for _, ev := range r.Evidence {
 		out.Evidence = append(out.Evidence, fmt.Sprintf("%s · SHA256 %s", ev.Path, ev.SHA256))
@@ -193,7 +193,7 @@ func (w WebBackend) SaveReview(ctx context.Context, id string, v webui.Review) e
 }
 
 func submittedItem(base catalog.Recording, v webui.Review) (Item, error) {
-	r := Item{Recording: base, CleanupMD5: v.CleanupMD5}
+	r := Item{Recording: base, CleanupMD5: v.CleanupMD5, FilenameFormat: effectiveFilenameFormat(v.FilenameFormat)}
 	// The discovery result remains the authority for allowed track paths.
 	r.Tracks = append([]catalog.Track(nil), base.Tracks...)
 
@@ -293,6 +293,9 @@ func (w WebBackend) applySubmitted(ctx context.Context, id string, v webui.Revie
 		if v.Fingerprint != r.Fingerprint {
 			return errors.New("inputs changed since this page was loaded; refresh and review again")
 		}
+		if effectiveFilenameFormat(v.FilenameFormat) != effectiveFilenameFormat(r.FilenameFormat) {
+			return errors.New("the filename format changed; refresh before applying")
+		}
 		if !r.Reviewed {
 			return errors.New("save an approved review before applying")
 		}
@@ -324,6 +327,60 @@ func (w WebBackend) applySubmitted(ctx context.Context, id string, v webui.Revie
 		}
 		return nil
 	})
+}
+
+// PreviewFilenames plans the displayed draft against the cached source inventory.
+func (w WebBackend) PreviewFilenames(ctx context.Context, id string, v webui.Review) ([]string, error) {
+	e := w.E
+	e.validationMu.RLock()
+	defer e.validationMu.RUnlock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	_, items := e.librarySnapshot()
+	for _, base := range items {
+		if base.ID != id || base.Status == "loading" || base.Status == "validating" {
+			continue
+		}
+		item, err := submittedItem(base.Recording, v)
+		if err != nil {
+			return nil, err
+		}
+		if item.FilenameFormat != base.FilenameFormat || (!base.hasSavedReview && item.FilenameFormat != e.FilenameFormat()) {
+			return nil, errors.New("the filename format changed; refresh the recording")
+		}
+		item.IdentifierSafeNames = base.IdentifierSafeNames
+		names := make([]string, len(item.Tracks))
+		if !item.RenameFiles {
+			for i, track := range base.Tracks {
+				names[i] = filepath.Base(track.Path)
+			}
+			return names, nil
+		}
+		if err := validateTrackMappings(base.Tracks, item.Tracks); err != nil {
+			return nil, err
+		}
+		if err := item.validateFilenameFormat(); err != nil {
+			return nil, err
+		}
+		outputs, changed, err := e.renameOutputs(item, false)
+		if err != nil {
+			return nil, err
+		}
+		if changed || e.Mode == Copy {
+			batch := renameBatch{Source: e.Source, Destination: e.Destination, Mode: e.Mode, Item: item, Outputs: outputs}
+			if err := batch.previewPreflight(e.store); err != nil {
+				return nil, err
+			}
+		}
+		for i := range item.Tracks {
+			names[i] = filepath.Base(outputs[i].Target)
+		}
+		return names, nil
+	}
+	return nil, errors.New("recording is still validating or has changed; refresh before previewing")
 }
 
 // PreviewChecksums assesses the submitted changes without saving a review or writing media.
@@ -361,6 +418,9 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 	previous, err := e.previousReviewOrDefault(base)
 	if err != nil {
 		return preview, err
+	}
+	if item.FilenameFormat != previous.FilenameFormat {
+		return preview, errors.New("the filename format changed; refresh the recording")
 	}
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.FilenameDateEvidence = base.FilenameDateEvidence
