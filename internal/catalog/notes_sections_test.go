@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -104,6 +105,140 @@ func TestContinuousSetNumberingMatchesSetLocalFiles(t *testing.T) {
 				t.Errorf("files missing from scan: %v", expected)
 			}
 		})
+	}
+}
+
+func TestContinuousSetNumberingWithCompanionNotes(t *testing.T) {
+	const show = "Set I\n01. First\n02. Second\nSet II\n03. Third\n04. Fourth\n05. Fifth\n06. Sixth\nSet III\n07. Seventh\n"
+	completeTitles := map[string]string{
+		"demo1970-01-20s1t01.flac": "First", "demo1970-01-20s1t02.flac": "Second",
+		"demo1970-01-20s2t01.flac": "Third", "demo1970-01-20s2t02.flac": "Fourth",
+		"demo1970-01-20s2t03.flac": "Fifth", "demo1970-01-20s2t04.flac": "Sixth",
+		"demo1970-01-20s3t01.flac": "Seventh",
+	}
+	for _, tc := range []struct {
+		name, companionName, companion, showNotes, wantReason string
+		extraAudio                                            bool
+		wantTitles                                            map[string]string
+	}{
+		{
+			name:          "standalone technical report",
+			companionName: "shntool_len.txt",
+			companion: "length expanded size cdr WAVE problems fmt ratio filename\r\n" +
+				"0:04.40 2604 B cxx -- ---xx flac 0.5111 demo1970-01-20s2t01.flac\r\n" +
+				"5:05.45 2673 B 0.5111 (8 files)\r\n",
+			showNotes:  show,
+			extraAudio: true,
+			wantReason: "set 2 track count mismatch: 4 listed titles, 5 audio files",
+			wantTitles: map[string]string{"demo1970-01-20s1t01.flac": "First", "demo1970-01-20s1t02.flac": "Second", "demo1970-01-20s3t01.flac": "Seventh"},
+		},
+		{
+			name:          "transfer liner notes before track source",
+			companionName: "aaa-transfer.txt",
+			companion:     "Transfer: DAT > FLAC\nLiner notes from the original taper.\n",
+			showNotes:     show,
+			wantTitles:    completeTitles,
+		},
+		{
+			name:          "track-free prose after track source",
+			companionName: "z-liner.txt",
+			companion:     "Liner notes from the original taper.\n",
+			showNotes:     show,
+			wantTitles:    completeTitles,
+		},
+		{
+			name:          "identical track lists with different formatting",
+			companionName: "aaa-transcript.txt",
+			companion:     strings.ReplaceAll(show, ". ", "   "),
+			showNotes:     show,
+			wantTitles:    completeTitles,
+		},
+		{
+			name:          "overlap with conflicting title",
+			companionName: "aaa-alternate.txt",
+			companion:     strings.Replace(show, "05. Fifth", "05. Alternate fifth", 1),
+			showNotes:     show,
+			wantReason:    "competing track listings in show notes",
+		},
+		{
+			name:       "broken note sequence with explicit local filenames",
+			showNotes:  strings.Replace(show, "04. Fourth\n", "", 1),
+			wantReason: "set-local filenames require a complete continuous show-note sequence",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fixture(t, "show", 0, notes("Example Band", 0)+tc.showNotes)
+			if tc.companion != "" {
+				if err := os.WriteFile(filepath.Join(dir, tc.companionName), []byte(tc.companion), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files := []string{"demo1970-01-20s1t01.flac", "demo1970-01-20s1t02.flac", "demo1970-01-20s2t01.flac", "demo1970-01-20s2t02.flac", "demo1970-01-20s2t03.flac", "demo1970-01-20s2t04.flac", "demo1970-01-20s3t01.flac"}
+			if tc.extraAudio {
+				files = append(files, "demo1970-01-20s2t05.flac")
+			}
+			for _, name := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture audio"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := only(t, dir)
+			if tc.companion != "" && (len(r.Notes) != 2 || !slices.Contains(r.Notes, filepath.Join(dir, tc.companionName))) {
+				t.Errorf("companion notes missing from recording evidence: %v", r.Notes)
+			}
+			wantStatus := "ready"
+			if tc.wantReason != "" {
+				wantStatus = "needs-review"
+				if !hasReason(r, tc.wantReason) {
+					t.Errorf("missing review reason %q: %v", tc.wantReason, r.ReviewReasons)
+				}
+			}
+			if r.Status != wantStatus || len(r.Tracks) != len(files) {
+				t.Errorf("got status %q and %d tracks, want %q and %d: %v", r.Status, len(r.Tracks), wantStatus, len(files), r.ReviewReasons)
+			}
+			for _, track := range r.Tracks {
+				base := filepath.Base(track.Path)
+				if want := tc.wantTitles[base]; track.Title != want {
+					t.Errorf("%s mapped to %q, want %q", base, track.Title, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDisjointCompanionTrackLists(t *testing.T) {
+	dir := fixture(t, "show", 0, notes("Example Band", 0)+"Disc 1\n01. First disc opener\n")
+	for name, content := range map[string]string{
+		"disc2.txt":  "Disc 2\n01. Second disc opener\n",
+		"d1t01.flac": "fixture audio",
+		"d2t01.flac": "fixture audio",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := only(t, dir)
+	if r.Status != "ready" || len(r.Tracks) != 2 {
+		t.Fatalf("disjoint track lists should reconcile: %q with %d tracks: %v", r.Status, len(r.Tracks), r.ReviewReasons)
+	}
+	for i, want := range []string{"First disc opener", "Second disc opener"} {
+		if track := r.Tracks[i]; track.Disc != i+1 || track.Number != 1 || track.Title != want {
+			t.Errorf("disc %d track 1 mapped incorrectly: %+v", i+1, track)
+		}
+	}
+}
+
+func TestTrackBearingCompanionSuppliesFallbackArtist(t *testing.T) {
+	dir := fixture(t, "show", 1, "Example Band\nDate: 1970-01-20\nVenue: Test Hall\n01. First song\n")
+	if err := os.WriteFile(filepath.Join(dir, "aaa-transfer.txt"), []byte("Tape transfer notes\nSource: DAT > FLAC\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r := only(t, dir)
+	if r.Artist != "Example Band" || r.Status != "needs-review" || !hasReason(r, "artist inferred from first line") {
+		t.Errorf("expected track-bearing fallback artist with review, got artist %q and status %q: %v", r.Artist, r.Status, r.ReviewReasons)
+	}
+	if len(r.Tracks) != 1 || r.Tracks[0].Title != "First song" {
+		t.Errorf("expected the listed title, got %+v", r.Tracks)
 	}
 }
 
