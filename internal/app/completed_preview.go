@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 5
+const completedPreviewVersion = 6
 
 type completedPreviewState struct {
 	CompletionEvidence string `json:"Evidence"`
@@ -131,9 +131,18 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 }
 
 func (p completedPreview) currentVersion() bool {
+	if p.Version == completedPreviewVersion {
+		return true
+	}
+	// Older multi-disc snapshots can contain different set numbers or titles.
+	for _, track := range p.Item.Tracks {
+		if track.Disc > 1 {
+			return false
+		}
+	}
 	// Versions 3 and 4 predate filename formats. Version 3 also predates
 	// pass-through completions, so keep only reviewed or notes-backed rows.
-	return p.Version == completedPreviewVersion || p.Version == 4 ||
+	return p.Version == 5 || p.Version == 4 ||
 		(p.Version == 3 && (p.Item.Reviewed || len(showNotes(p.Item)) > 0))
 }
 
