@@ -3,12 +3,18 @@
 package launcher
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 	"unsafe"
+
+	flac "github.com/go-flac/go-flac/v2"
 
 	"track-tagger/internal/app"
 )
@@ -172,5 +178,154 @@ func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
 		if session != nil {
 			t.Fatalf("%s preview service did not stop", tc.name)
 		}
+	}
+}
+
+func TestCloseActionPreservesUnrelatedSettings(t *testing.T) {
+	createNativeLayoutFixture(t, 96, 820)
+	oldDir := directory
+	t.Cleanup(func() { directory = oldDir })
+	directory = t.TempDir()
+	saved := Settings{Source: t.TempDir(), Mode: app.Write, Destination: "saved copies"}
+	if err := Save(directory, saved); err != nil {
+		t.Fatal(err)
+	}
+	config = saved
+	source := t.TempDir()
+	set(1, source)
+	proc(win, 0x111, 1|0x200<<16, controls[1]) // EN_CHANGE
+	proc(win, 0x111, 4, controls[4])           // Select Preview without starting.
+	set(2, "unsaved copies")
+	live := config
+	for _, selection := range []int{1, 0} {
+		call(user, "SendMessageW", controls[closeActionCombo], 0x14e, selection, 0)
+		proc(win, 0x111, 1<<16|closeActionCombo, controls[closeActionCombo])
+		saved.QuitOnClose, live.QuitOnClose = selection == 1, selection == 1
+		got, err := Load(directory)
+		if err != nil || got != saved {
+			t.Fatalf("saved settings = %+v, want %+v (err %v)", got, saved, err)
+		}
+		if config != live || config.Source != source || !checked(4) || get(2) != "unsaved copies" {
+			t.Fatalf("lost unsaved form edits: %+v", config)
+		}
+	}
+}
+
+func TestNativeCloseWhileWatching(t *testing.T) {
+	createNativeLayoutFixture(t, 96, 820)
+	oldDirectory, oldTrayOK := directory, trayOK
+	oldSession, oldBusy, oldQuitting, oldStatus := session, busy, quitting, status
+	t.Cleanup(func() {
+		directory, trayOK = oldDirectory, oldTrayOK
+		session, busy, quitting, status = oldSession, oldBusy, oldQuitting, oldStatus
+	})
+	directory = t.TempDir()
+	source := t.TempDir()
+	t.Setenv("AppData", t.TempDir())
+	session, busy, quitting = nil, false, false
+	loadFilenameFormat()
+	set(1, source)
+	check(4, true)
+	start(false)
+	waitForLauncher := func(ready func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for !ready() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for launcher: %s %s", status, get(21))
+			}
+			proc(win, wake, 0, 0)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitForLauncher(func() bool { return !busy })
+	started := session
+	if started == nil || config.Mode != app.DryRun {
+		t.Fatalf("preview service failed to start: %s", get(21))
+	}
+	defer func() {
+		started.Stop()
+		waitForLauncher(func() bool { return session == nil })
+	}()
+	config.CloseExplained, trayOK = true, true
+	show()
+	proc(win, 0x10, 0, 0)
+	if call(user, "IsWindowVisible", win) != 0 {
+		t.Fatal("default close left launcher visible")
+	}
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	type librarySnapshot struct {
+		Phase      string
+		Validated  bool
+		Recordings []struct{ RelativePath, StatusCode string }
+	}
+	readLibrary := func() librarySnapshot {
+		resp, err := client.Get(started.URL() + "/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var snapshot librarySnapshot
+		if err := json.NewDecoder(resp.Body).Decode(&snapshot); err != nil {
+			t.Fatalf("invalid status response (%s): %v", resp.Status, err)
+		}
+		return snapshot
+	}
+	waitForLauncher(func() bool {
+		s := readLibrary()
+		return s.Validated && s.Phase == "ready" && len(s.Recordings) == 0
+	})
+
+	recording := filepath.Join(source, "Band 1970-01-20")
+	staging := t.TempDir()
+	var audio bytes.Buffer
+	fixture := flac.File{Meta: []*flac.MetaDataBlock{{Type: flac.StreamInfo, Data: make([]byte, 34)}}, Frames: bytes.NewReader([]byte{0xff, 0xf8, 0, 1, 2, 3})}
+	if _, err := fixture.WriteTo(&audio); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "t01.flac"), audio.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "notes.txt"), []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. First Song\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Model a settled recording arriving after the initial empty scan.
+	old := time.Now().Add(-time.Hour)
+	for _, name := range []string{"t01.flac", "notes.txt"} {
+		if err := os.Chtimes(filepath.Join(staging, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(staging, recording); err != nil {
+		t.Fatal(err)
+	}
+	waitForLauncher(func() bool {
+		s := readLibrary()
+		return s.Validated && len(s.Recordings) == 1 && s.Recordings[0].RelativePath == filepath.Base(recording) && s.Recordings[0].StatusCode == "ready"
+	})
+	if call(user, "IsWindowVisible", win) != 0 {
+		t.Fatal("launcher became visible while processing the recording")
+	}
+
+	proc(win, trayMessage, 0, 0x203)
+	if call(user, "IsWindowVisible", win) == 0 {
+		t.Fatal("tray double-click did not reopen launcher")
+	}
+	call(user, "SendMessageW", controls[closeActionCombo], 0x14e, 1, 0)
+	proc(win, 0x111, 1<<16|closeActionCombo, controls[closeActionCombo])
+	saved, err := Load(directory)
+	if err != nil || !saved.QuitOnClose {
+		t.Fatalf("quit selection was not persisted: %+v, %v", saved, err)
+	}
+	proc(win, 0x10, 0, 0)
+	waitForLauncher(func() bool { return call(user, "IsWindow", win) == 0 })
+	select {
+	case <-started.Done():
+	default:
+		t.Fatal("launcher window was destroyed before service shutdown completed")
+	}
+	if session != nil || busy || !quitting || status != "Stopped" || started.Err() != nil {
+		t.Fatalf("unexpected shutdown: session=%v busy=%v quitting=%v status=%s err=%v", session, busy, quitting, status, started.Err())
 	}
 }
