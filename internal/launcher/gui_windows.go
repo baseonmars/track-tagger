@@ -504,6 +504,7 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 		}
 		if !config.CloseExplained {
 			box("Track Tagger will remain in the notification area. Use its tray menu to Show, Stop, or Quit. Closing this window does not stop processing.")
+			config.CloseExplained = true
 			_ = saveWindowPreference(func(s *Settings) { s.CloseExplained = true })
 		}
 		call(user, "ShowWindow", h, 0)
@@ -631,6 +632,8 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 				if err := saveWindowPreference(func(s *Settings) { s.QuitOnClose = quit }); err != nil {
 					selectCloseAction()
 					box("Could not save the window close preference: " + err.Error())
+				} else {
+					config.QuitOnClose = quit
 				}
 			}
 		case filenameFormatEdit:
@@ -704,11 +707,7 @@ func saveWindowPreference(update func(*Settings)) error {
 		return err
 	}
 	update(&saved)
-	if err := Save(directory, saved); err != nil {
-		return err
-	}
-	update(&config)
-	return nil
+	return Save(directory, saved)
 }
 
 func selectCloseAction() {
