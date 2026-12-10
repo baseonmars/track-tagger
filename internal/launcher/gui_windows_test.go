@@ -4,7 +4,8 @@ package launcher
 
 import (
 	"bytes"
-	"context"
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,7 +17,6 @@ import (
 	flac "github.com/go-flac/go-flac/v2"
 
 	"track-tagger/internal/app"
-	"track-tagger/internal/service"
 )
 
 // Exercise the actual native controls and asynchronous error path without
@@ -181,6 +181,36 @@ func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
 	}
 }
 
+func TestCloseActionPreservesUnrelatedSettings(t *testing.T) {
+	createNativeLayoutFixture(t, 96, 820)
+	oldDir := directory
+	t.Cleanup(func() { directory = oldDir })
+	directory = t.TempDir()
+	saved := Settings{Source: t.TempDir(), Mode: app.Write, Destination: "saved copies"}
+	if err := Save(directory, saved); err != nil {
+		t.Fatal(err)
+	}
+	config = saved
+	source := t.TempDir()
+	set(1, source)
+	proc(win, 0x111, 1|0x200<<16, controls[1]) // EN_CHANGE
+	proc(win, 0x111, 4, controls[4])           // Select Preview without starting.
+	set(2, "unsaved copies")
+	live := config
+	for _, selection := range []int{1, 0} {
+		call(user, "SendMessageW", controls[closeActionCombo], 0x14e, selection, 0)
+		proc(win, 0x111, 1<<16|closeActionCombo, controls[closeActionCombo])
+		saved.QuitOnClose, live.QuitOnClose = selection == 1, selection == 1
+		got, err := Load(directory)
+		if err != nil || got != saved {
+			t.Fatalf("saved settings = %+v, want %+v (err %v)", got, saved, err)
+		}
+		if config != live || config.Source != source || !checked(4) || get(2) != "unsaved copies" {
+			t.Fatalf("lost unsaved form edits: %+v", config)
+		}
+	}
+}
+
 func TestNativeCloseWhileWatching(t *testing.T) {
 	createNativeLayoutFixture(t, 96, 820)
 	oldDirectory, oldTrayOK := directory, trayOK
@@ -191,16 +221,32 @@ func TestNativeCloseWhileWatching(t *testing.T) {
 	})
 	directory = t.TempDir()
 	source := t.TempDir()
-	logs := make(chan string, 32)
-	started, err := service.Start(context.Background(), service.Options{
-		Options: app.Options{Source: source, State: directory, Mode: app.DryRun},
-		Addr:    "127.0.0.1:0",
-	}, func(s string) { logs <- s })
-	if err != nil {
-		t.Fatal(err)
+	t.Setenv("AppData", t.TempDir())
+	session, busy, quitting = nil, false, false
+	loadFilenameFormat()
+	set(1, source)
+	check(4, true)
+	start(false)
+	waitForLauncher := func(ready func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for !ready() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for launcher: %s %s", status, get(21))
+			}
+			proc(win, wake, 0, 0)
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
-	defer started.Stop()
-	session, busy, quitting = started, false, false
+	waitForLauncher(func() bool { return !busy })
+	started := session
+	if started == nil || config.Mode != app.DryRun {
+		t.Fatalf("preview service failed to start: %s", get(21))
+	}
+	defer func() {
+		started.Stop()
+		waitForLauncher(func() bool { return session == nil })
+	}()
 	config.CloseExplained, trayOK = true, true
 	show()
 	proc(win, 0x10, 0, 0)
@@ -223,16 +269,26 @@ func TestNativeCloseWhileWatching(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(recording, "notes.txt"), []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. First Song\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.After(45 * time.Second)
-	for ready := false; !ready; {
-		select {
-		case line := <-logs:
-			t.Log(line)
-			ready = strings.HasPrefix(line, "ready (preview only):") && strings.Contains(line, filepath.Base(recording))
-		case <-deadline:
-			t.Fatal("watcher did not preview the recording while the launcher was hidden")
+	client := &http.Client{Timeout: 3 * time.Second}
+	waitForLauncher(func() bool {
+		resp, err := client.Get(started.URL() + "/status")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
+		defer resp.Body.Close()
+		var snapshot struct {
+			Recordings []struct{ RelativePath string }
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&snapshot); err != nil {
+			t.Fatalf("invalid status response (%s): %v", resp.Status, err)
+		}
+		for _, item := range snapshot.Recordings {
+			if item.RelativePath == filepath.Base(recording) {
+				return true
+			}
+		}
+		return false
+	})
 
 	proc(win, trayMessage, 0, 0x203)
 	if call(user, "IsWindowVisible", win) == 0 {
@@ -245,12 +301,13 @@ func TestNativeCloseWhileWatching(t *testing.T) {
 		t.Fatalf("quit selection was not persisted: %+v, %v", saved, err)
 	}
 	proc(win, 0x10, 0, 0)
+	waitForLauncher(func() bool { return call(user, "IsWindow", win) == 0 })
 	select {
 	case <-started.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("closing the launcher did not stop its preview service")
+	default:
+		t.Fatal("launcher window was destroyed before service shutdown completed")
 	}
-	if !quitting || started.Err() != nil {
-		t.Fatalf("unexpected shutdown: quitting=%v err=%v", quitting, started.Err())
+	if session != nil || busy || !quitting || status != "Stopped" || started.Err() != nil {
+		t.Fatalf("unexpected shutdown: session=%v busy=%v quitting=%v status=%s err=%v", session, busy, quitting, status, started.Err())
 	}
 }

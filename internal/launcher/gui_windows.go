@@ -504,8 +504,7 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 		}
 		if !config.CloseExplained {
 			box("Track Tagger will remain in the notification area. Use its tray menu to Show, Stop, or Quit. Closing this window does not stop processing.")
-			config.CloseExplained = true
-			_ = Save(directory, config)
+			_ = saveWindowPreference(func(s *Settings) { s.CloseExplained = true })
 		}
 		call(user, "ShowWindow", h, 0)
 		return 0
@@ -628,13 +627,10 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 			}
 		case closeActionCombo:
 			if uint32(w>>16) == 1 { // CBN_SELCHANGE
-				next := config
-				next.QuitOnClose = call(user, "SendMessageW", controls[id], 0x147, 0, 0) == 1 // CB_GETCURSEL
-				if err := Save(directory, next); err != nil {
+				quit := call(user, "SendMessageW", controls[id], 0x147, 0, 0) == 1 // CB_GETCURSEL
+				if err := saveWindowPreference(func(s *Settings) { s.QuitOnClose = quit }); err != nil {
 					selectCloseAction()
 					box("Could not save the window close preference: " + err.Error())
-				} else {
-					config = next
 				}
 			}
 		case filenameFormatEdit:
@@ -699,6 +695,20 @@ func launcherContentHeight(showDetails bool) int {
 		return 767
 	}
 	return 650
+}
+
+// The live form can contain folder and mode edits that have not been saved together.
+func saveWindowPreference(update func(*Settings)) error {
+	saved, err := Load(directory)
+	if err != nil {
+		return err
+	}
+	update(&saved)
+	if err := Save(directory, saved); err != nil {
+		return err
+	}
+	update(&config)
+	return nil
 }
 
 func selectCloseAction() {
