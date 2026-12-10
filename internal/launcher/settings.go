@@ -19,6 +19,7 @@ type Settings struct {
 	USDates          bool     `json:"usDates"`
 	NoteSuggestions  bool     `json:"noteSuggestions,omitempty"`
 	PollOverride     bool     `json:"pollOverride"`
+	QuitOnClose      bool     `json:"quitOnClose,omitempty"`
 	CloseExplained   bool     `json:"closeExplained"`
 	AutoCheckUpdates bool     `json:"autoCheckUpdates"`
 }

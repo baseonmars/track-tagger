@@ -3,6 +3,9 @@
 package launcher
 
 import (
+	"bytes"
+	"context"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -10,7 +13,10 @@ import (
 	"time"
 	"unsafe"
 
+	flac "github.com/go-flac/go-flac/v2"
+
 	"track-tagger/internal/app"
+	"track-tagger/internal/service"
 )
 
 // Exercise the actual native controls and asynchronous error path without
@@ -172,5 +178,79 @@ func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
 		if session != nil {
 			t.Fatalf("%s preview service did not stop", tc.name)
 		}
+	}
+}
+
+func TestNativeCloseWhileWatching(t *testing.T) {
+	createNativeLayoutFixture(t, 96, 820)
+	oldDirectory, oldTrayOK := directory, trayOK
+	oldSession, oldBusy, oldQuitting, oldStatus := session, busy, quitting, status
+	t.Cleanup(func() {
+		directory, trayOK = oldDirectory, oldTrayOK
+		session, busy, quitting, status = oldSession, oldBusy, oldQuitting, oldStatus
+	})
+	directory = t.TempDir()
+	source := t.TempDir()
+	logs := make(chan string, 32)
+	started, err := service.Start(context.Background(), service.Options{
+		Options: app.Options{Source: source, State: directory, Mode: app.DryRun},
+		Addr:    "127.0.0.1:0",
+	}, func(s string) { logs <- s })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer started.Stop()
+	session, busy, quitting = started, false, false
+	config.CloseExplained, trayOK = true, true
+	show()
+	proc(win, 0x10, 0, 0)
+	if call(user, "IsWindowVisible", win) != 0 {
+		t.Fatal("default close left launcher visible")
+	}
+
+	recording := filepath.Join(source, "Band 1970-01-20")
+	if err := os.Mkdir(recording, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var audio bytes.Buffer
+	fixture := flac.File{Meta: []*flac.MetaDataBlock{{Type: flac.StreamInfo, Data: make([]byte, 34)}}, Frames: bytes.NewReader([]byte{0xff, 0xf8, 0, 1, 2, 3})}
+	if _, err := fixture.WriteTo(&audio); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recording, "t01.flac"), audio.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recording, "notes.txt"), []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. First Song\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(45 * time.Second)
+	for ready := false; !ready; {
+		select {
+		case line := <-logs:
+			t.Log(line)
+			ready = strings.HasPrefix(line, "ready (preview only):") && strings.Contains(line, filepath.Base(recording))
+		case <-deadline:
+			t.Fatal("watcher did not preview the recording while the launcher was hidden")
+		}
+	}
+
+	proc(win, trayMessage, 0, 0x203)
+	if call(user, "IsWindowVisible", win) == 0 {
+		t.Fatal("tray double-click did not reopen launcher")
+	}
+	call(user, "SendMessageW", controls[closeActionCombo], 0x14e, 1, 0)
+	proc(win, 0x111, 1<<16|closeActionCombo, controls[closeActionCombo])
+	saved, err := Load(directory)
+	if err != nil || !saved.QuitOnClose {
+		t.Fatalf("quit selection was not persisted: %+v, %v", saved, err)
+	}
+	proc(win, 0x10, 0, 0)
+	select {
+	case <-started.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("closing the launcher did not stop its preview service")
+	}
+	if !quitting || started.Err() != nil {
+		t.Fatalf("unexpected shutdown: quitting=%v err=%v", quitting, started.Err())
 	}
 }

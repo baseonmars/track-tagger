@@ -249,6 +249,7 @@ const (
 	filenameFormatSave
 	filenameFormatReset
 	filenameFormatExampleLabel
+	closeActionCombo
 )
 
 var loadedFilenameFormat string
@@ -493,6 +494,10 @@ func addTray() {
 func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 	switch m {
 	case 0x10:
+		if config.QuitOnClose {
+			stop(true)
+			return 0
+		}
 		if !trayOK {
 			box("The notification-area icon is unavailable. Use Quit in this window to stop safely and exit.")
 			return 0
@@ -621,6 +626,17 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 				check(19, !updateChecksums)
 				box("Could not save the automatic checksum preference: " + err.Error())
 			}
+		case closeActionCombo:
+			if uint32(w>>16) == 1 { // CBN_SELCHANGE
+				next := config
+				next.QuitOnClose = call(user, "SendMessageW", controls[id], 0x147, 0, 0) == 1 // CB_GETCURSEL
+				if err := Save(directory, next); err != nil {
+					selectCloseAction()
+					box("Could not save the window close preference: " + err.Error())
+				} else {
+					config = next
+				}
+			}
 		case filenameFormatEdit:
 			if uint32(w>>16) == 0x300 {
 				updateFilenameFormatExample()
@@ -685,6 +701,14 @@ func launcherContentHeight(showDetails bool) int {
 	return 650
 }
 
+func selectCloseAction() {
+	index := 0
+	if config.QuitOnClose {
+		index = 1
+	}
+	call(user, "SendMessageW", controls[closeActionCombo], 0x14e, index, 0) // CB_SETCURSEL
+}
+
 func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	px := func(n int) uintptr { return uintptr(float64(n) * dpiScale) }
 	add := func(id int, kind, text string, style uintptr, x, y, width, height int) {
@@ -735,6 +759,12 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	add(21, "EDIT", "Choose folders and click Start.", 0x808080, 20, 573, 700, 27)
 	add(15, "BUTTON", "Show details", 0x10000, 20, 610, 140, 28)
 	add(16, "BUTTON", "Help", 0x10000, 170, 610, 100, 28)
+	add(36, "STATIC", "When window closes", 0, 285, 613, 160, 25)
+	add(closeActionCombo, "COMBOBOX", "", 0x10003, 452, 610, 268, 105)
+	for _, choice := range []string{"Keep running in the system tray", "Quit Track Tagger"} {
+		call(user, "SendMessageW", controls[closeActionCombo], 0x143, 0, choice) // CB_ADDSTRING
+	}
+	selectCloseAction()
 	add(22, "EDIT", "", 0xa10844, 20, 650, 700, 65)
 	add(13, "BUTTON", "Copy details", 0x10000, 580, 725, 140, 28)
 	call(user, "ShowWindow", controls[22], 0)

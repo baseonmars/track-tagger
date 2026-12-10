@@ -14,6 +14,9 @@ func TestPreferences(t *testing.T) {
 	if e != nil || s.Mode != app.DryRun {
 		t.Fatalf("defaults: %+v %v", s, e)
 	}
+	if s.QuitOnClose {
+		t.Fatal("new installations should close to the tray")
+	}
 	if !s.USDates {
 		t.Fatal("US date preference should default on")
 	}
@@ -36,6 +39,7 @@ func TestPreferences(t *testing.T) {
 	if e = Save(d, s); e != nil {
 		t.Fatal(e)
 	}
+	s.QuitOnClose = true
 	s.Mode = app.Write
 	s.AutoCheckUpdates = false
 	s.USDates = false
@@ -43,7 +47,7 @@ func TestPreferences(t *testing.T) {
 		t.Fatal(e)
 	}
 	got, e := Load(d)
-	if e != nil || got.Mode != app.Write {
+	if e != nil || got.Mode != app.Write || !got.QuitOnClose {
 		t.Fatalf("roundtrip: %+v %v", got, e)
 	}
 	if got.USDates {
@@ -56,7 +60,7 @@ func TestPreferences(t *testing.T) {
 		t.Fatal(e)
 	}
 	got, e = Load(d)
-	if e != nil || !got.AutoCheckUpdates || !got.USDates {
+	if e != nil || got.QuitOnClose || !got.AutoCheckUpdates || !got.USDates {
 		t.Fatalf("old settings should default startup checks on: %+v %v", got, e)
 	}
 }
