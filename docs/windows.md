@@ -31,6 +31,21 @@ Copy keeps source files unchanged and writes owned outputs to the destination. U
 
 For a network share or mapped drive, Track Tagger selects polling automatically for UNC paths. You can also check **Use polling** for a mapped drive or other filesystem that does not report changes reliably. Polling observes changes every 15 seconds. Filesystem watches otherwise observe changes and reconcile periodically.
 
+## Troubleshoot a revised recording with an extra track
+
+If a revision stalls in review, preview a disposable copy of the entire recording. A dry-run transcript like this means one audio file has no matching entry in the notes:
+
+```text
+[needs-review] ...
+  review: unmatched audio file: s2t11.flac
+  review: track count mismatch: 10 listed titles, 11 audio files
+```
+
+1. Compare the numbered filenames with the revised notes. Check durations against any length report and listen where the evidence is ambiguous. Equal durations alone cannot identify a duplicate. In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath '.\s2t10.flac','.\s2t11.flac'` from the working copy. Matching hashes establish that the entire files are identical. Different hashes can also reflect different tags.
+2. Once you have verified which files belong to the revision, move any confirmed extra file from the working copy to a quarantine folder outside the scanned tree. Keep the original recording intact. If the files differ and the notes leave their identities unclear, leave the recording in review until you can verify the titles.
+3. Check the companion files before renaming. A message such as `cannot rename files with checksum manifest ...: PCM checksum is unavailable or does not match ...` means a fingerprint entry cannot be verified for the named file. An older `.ffp` can still reference the previous revision. Preserve it in quarantine and compare it with the verified files. To distribute a replacement, test the retained FLACs with a FLAC verifier, then use a FLAC fingerprint tool to generate a fresh `.ffp` from those files under their current names. The SHA-256 values above are whole-file hashes and cannot serve as FLAC fingerprints.
+4. Scan the working copy again in **Preview**. Check the titles, filenames and companion-file messages. If all issues are resolved the CLI reports `[ready]`. If another issue remains, open the recording to see its review reason before using Copy or Update originals.
+
 ## Stop, quit, and recover
 
 Under **When window closes**, choose **Keep running in the system tray** (the default) or **Quit Track Tagger**. The choice takes effect immediately and is remembered across launches. In tray mode, choose **Show Track Tagger** from the tray menu to reopen the window. In quit mode, closing the window stops the watcher and web service and exits the launcher. Use the tray menu's **Stop** to stop the watcher and web service while leaving the desktop app open. Use **Quit** to stop and exit. Stop or quit before disconnecting a drive or moving a collection.
