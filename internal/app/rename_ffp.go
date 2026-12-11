@@ -27,6 +27,14 @@ func renderRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutpu
 }
 
 func readRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutput, strict bool, fingerprints map[string][16]byte) ([]byte, error) {
+	data, err := readFFPEvidence(item, manifest)
+	if err != nil {
+		return nil, err
+	}
+	return rewriteFFPLines(item, manifest.Path, data, outputs, nil, strict, false, fingerprints)
+}
+
+func readFFPEvidence(item Item, manifest catalog.Evidence) ([]byte, error) {
 	if err := safePath(item.Path, manifest.Path); err != nil {
 		return nil, err
 	}
@@ -37,7 +45,7 @@ func readRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutput,
 	if hashBytes(data) != manifest.SHA256 {
 		return nil, fmt.Errorf("manifest changed during validation")
 	}
-	return rewriteFFPLines(item, manifest.Path, data, outputs, nil, strict, false, fingerprints)
+	return data, nil
 }
 
 func embeddedFFPCompanion(path string) bool {
@@ -71,6 +79,10 @@ func renderRenameEmbeddedFFP(item Item, ev catalog.Evidence, outputs []renameOut
 }
 
 func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []renameOutput, aliases map[string]string, strict, embedded bool, fingerprints map[string][16]byte) ([]byte, error) {
+	return rewriteFFPLinesWithPolicy(item, manifestPath, data, outputs, aliases, strict, embedded, false, fingerprints)
+}
+
+func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outputs []renameOutput, aliases map[string]string, strict, embedded, managed bool, fingerprints map[string][16]byte) ([]byte, error) {
 	legacyEncoding := !utf8.Valid(data)
 	if legacyEncoding && !embedded {
 		return nil, fmt.Errorf("unsupported filename encoding")
@@ -86,7 +98,7 @@ func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []rena
 	tracks := make(map[string]catalog.Track, len(item.Tracks))
 	trackPaths := make(map[string]int, len(item.Tracks))
 	for _, track := range item.Tracks {
-		if catalog.CanTag(track.Path) {
+		if catalog.CanTag(track.Path) && (!managed || !track.Skip) {
 			reference := track.Path
 			if alias := aliases[track.Path]; alias != "" {
 				reference = alias
@@ -144,15 +156,13 @@ func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []rena
 		if err != nil {
 			return nil, fmt.Errorf("unsupported filename encoding on line %d: %w", i, err)
 		}
-		relative := filepath.FromSlash(strings.ReplaceAll(reference, "\\", "/"))
-		path := filepath.Join(filepath.Dir(manifestPath), relative)
+		path, local := ffpReferencePath(item.Path, manifestPath, reference, managed)
 		track, exists := tracks[path]
 		if comment && !exists {
 			continue
 		}
 		sectionHasEntries = inFingerprintSection
-		if !filepath.IsLocal(relative) || strings.ContainsAny(relative, ":\x00") ||
-			strings.Contains("/"+filepath.ToSlash(relative)+"/", "/../") {
+		if !local {
 			return nil, fmt.Errorf("unsafe filename on line %d", i)
 		}
 		key := renamePathKey(path)
@@ -188,11 +198,26 @@ func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []rena
 		}
 		// InspectMetadata validates the FLAC header and first STREAMINFO block.
 		sum := hex.EncodeToString(info.Metadata[26:42])
-		if strings.Trim(sum, "0") == "" || !strings.EqualFold(sum, content[parts[4]:parts[5]]) {
+		old := content[parts[4]:parts[5]]
+		absent := strings.Trim(sum, "0") == ""
+		if (!managed && absent) || (!absent && !strings.EqualFold(sum, old)) || strings.Trim(old, "0") == "" {
 			return nil, fmt.Errorf("PCM checksum is unavailable or does not match %s", reference)
 		}
+		digest, err := hex.DecodeString(old)
+		if err != nil {
+			return nil, fmt.Errorf("invalid PCM checksum for %s: %w", reference, err)
+		}
+		if managed && absent && strict {
+			// A populated header lets preview classify ordinary manifests
+			// without decoding. With no header checksum, compare the decoded
+			// PCM with the independent manifest before calling it current.
+			expected := [16]byte(digest)
+			if _, err := media.VerifiedPCMChecksum(path, sourceHashes[path], &expected); err != nil {
+				return nil, fmt.Errorf("verify PCM checksum for %s: %w", reference, err)
+			}
+		}
 		if fingerprints != nil {
-			fingerprints[path] = [16]byte(info.Metadata[26:42])
+			fingerprints[path] = [16]byte(digest)
 		}
 		basename, mapped := targets[path]
 		if !mapped {
@@ -214,7 +239,7 @@ func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []rena
 		size += len(basename) - (parts[3] - base)
 		replacements = append(replacements, replacement{start + prefix + base, start + prefix + parts[3], basename})
 	}
-	if len(seen) == 0 {
+	if len(seen) == 0 && !managed {
 		if embedded {
 			return nil, nil
 		}
@@ -234,6 +259,23 @@ func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []rena
 		prev = change.end
 	}
 	return append(result, data[prev:]...), nil
+}
+
+// A managed FFP in a set folder can name another set within the recording.
+func ffpReferencePath(recording, manifest, reference string, managed bool) (string, bool) {
+	name := strings.ReplaceAll(reference, "\\", "/")
+	relative := filepath.FromSlash(name)
+	path := filepath.Join(filepath.Dir(manifest), relative)
+	local := filepath.IsLocal(relative) && !strings.Contains("/"+name+"/", "/../")
+	if managed && !local {
+		tail := name
+		for strings.HasPrefix(tail, "../") {
+			tail = strings.TrimPrefix(tail, "../")
+		}
+		local = tail != name && filepath.IsLocal(filepath.FromSlash(tail)) &&
+			!strings.Contains("/"+tail+"/", "/../") && inside(recording, path)
+	}
+	return path, local && !strings.ContainsAny(reference, ":\x00\r\n")
 }
 
 // embeddedFFPOutput uses the owned copy when it still derives from this

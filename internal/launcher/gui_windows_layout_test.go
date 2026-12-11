@@ -17,7 +17,7 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 			createNativeLayoutFixture(t, dpi, 820)
 			set(filenameFormatExampleLabel, filenameFormatExample(filenameformat.Default))
 
-			ids := []int{7, 9, 17, 18, 19, 33, 34, 35, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel}
+			ids := []int{7, 9, 17, 18, 19, autoFFPCheckbox, 33, 34, 35, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel}
 			bounds := make(map[int]rect, len(ids))
 			for _, id := range ids {
 				control := controls[id]
@@ -35,7 +35,7 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 				}
 			}
 
-			for _, id := range []int{7, 9, 17, 18, 19} {
+			for _, id := range []int{7, 9, 17, 18, 19, autoFFPCheckbox} {
 				// Leave room for the checkbox square and gap before its label.
 				requireNativeControlTextFits(t, id, int32(24*dpi/96), false)
 			}
@@ -47,8 +47,10 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 			for _, id := range []int{34, 35, filenameFormatExampleLabel} {
 				requireNativeControlTextFits(t, id, 0, false)
 			}
-			set(filenameFormatExampleLabel, filenameFormatExample("%d - %n %t.%e"))
-			requireNativeControlTextFits(t, filenameFormatExampleLabel, 0, false)
+			for _, format := range []string{"%d - %n %t.%e", "%s %t.%e"} {
+				set(filenameFormatExampleLabel, filenameFormatExample(format))
+				requireNativeControlTextFits(t, filenameFormatExampleLabel, 0, false)
+			}
 		})
 	}
 }

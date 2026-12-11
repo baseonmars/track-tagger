@@ -30,12 +30,13 @@ func (s watchSchedule) observe(item Item, now time.Time) *watchEntry {
 		Fingerprint                                   string
 		Reviewed                                      bool
 		DateUnknown, RenameFiles, IdentifierSafeNames bool
+		AutomaticDiscNumbers                          bool
 		Tracks                                        any
 		Artwork, Artist, Album, Date, FilenameFormat  string
 		NotesEnabled, NotesSignature, CleanupMD5      bool
-		AutomaticChecksums                            bool
+		AutomaticChecksums, AutoFFP, FFPOnly          bool
 		NotesTarget                                   string
-	}{item.Fingerprint, item.Reviewed, item.DateUnknown, item.RenameFiles, item.IdentifierSafeNames, item.Tracks, item.Artwork, item.Artist, item.Album, item.Date, effectiveFilenameFormat(item.FilenameFormat), item.NotesSignatureEnabled, item.AddNotesSignature, item.CleanupMD5, item.AutomaticChecksums, item.NotesTarget})
+	}{item.Fingerprint, item.Reviewed, item.DateUnknown, item.RenameFiles, item.IdentifierSafeNames, item.AutomaticDiscNumbers, item.Tracks, item.Artwork, item.Artist, item.Album, item.Date, effectiveFilenameFormat(item.FilenameFormat), item.NotesSignatureEnabled, item.AddNotesSignature, item.CleanupMD5, item.AutomaticChecksums, item.AutoFFP, item.FFPOnly, item.NotesTarget})
 	h := sha256.Sum256(b)
 	key := hex.EncodeToString(h[:])
 	entry := s[item.ID]
@@ -127,6 +128,7 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 	}
 	schedule := watchSchedule{}
 	lastScan := time.Time{}
+	lastRecovery := time.Now()
 	lastEvent := time.Time{}
 	dirty := true
 	lastLibraryError := ""
@@ -158,7 +160,7 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 			if item.Status != "ready" {
 				continue
 			}
-			if item.Reviewed && renameWouldChange(item) && e.Mode != DryRun {
+			if item.Reviewed && !item.FFPOnly && renameWouldChange(item) && e.Mode != DryRun {
 				continue
 			}
 			if !entry.ready(now, settle) {
@@ -182,7 +184,7 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 				if err != nil {
 					return err
 				}
-				if len(moves) > 0 && current.Reviewed {
+				if len(moves) > 0 && current.Reviewed && !current.FFPOnly {
 					return fmt.Errorf("filename changes require Apply saved review")
 				}
 				return nil
@@ -239,6 +241,16 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 			fallback(err)
 			dirty = true
 		case now := <-tick.C:
+			recoveryInterval := reconcile
+			if poll {
+				recoveryInterval = 15 * time.Second
+			}
+			if ctx.Err() == nil && now.Sub(lastRecovery) >= recoveryInterval {
+				lastRecovery = now
+				if err := e.RecoverRenames(); err != nil {
+					log("rename recovery: " + err.Error())
+				}
+			}
 			due := now.Sub(lastScan) >= reconcile
 			if poll && now.Sub(lastScan) >= 15*time.Second {
 				due = true

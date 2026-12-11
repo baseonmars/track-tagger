@@ -22,6 +22,30 @@ func (s *Store) copyTarget(completion, source, ordinary string) (string, error) 
 	return target, err
 }
 
+func (s *Store) copyFingerprintTargets(recording, root string) ([]string, error) {
+	prefix := strings.TrimRight(root, string(filepath.Separator)) + string(filepath.Separator)
+	rows, err := s.db.Query(`SELECT DISTINCT f.target FROM jobs j
+		JOIN files f ON f.job=j.id
+		JOIN outputs o ON o.path=f.target AND o.hash=f.after_hash
+		WHERE j.recording=? AND f.status='committed' AND lower(substr(f.target,-4))='.ffp'
+		AND substr(f.target,1,length(?))=?
+		AND NOT EXISTS (SELECT 1 FROM files newer WHERE newer.target=f.target AND newer.id>f.id AND newer.status='committed')
+		ORDER BY f.target`, recording, prefix, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var targets []string
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
+			return nil, err
+		}
+		targets = append(targets, target)
+	}
+	return targets, rows.Err()
+}
+
 // rewrittenManifest checks whether an owned output contains a derived manifest.
 func (s *Store) rewrittenManifest(target string) (bool, error) {
 	hash, err := s.known(target)
@@ -51,6 +75,13 @@ func (s *Store) startRename(b *renameBatch) error {
 		if renameMovesAudio(b.Item, b.Outputs) {
 			summary = "filename and metadata update"
 		}
+		if b.Item.FFP != nil && b.Item.FFP.Action != "Keep" {
+			if b.Item.FFPOnly {
+				summary = "FLAC fingerprint update"
+			} else {
+				summary += " with FLAC fingerprint update"
+			}
+		}
 		if _, err = tx.Exec("INSERT INTO jobs VALUES(?,?,?,?)", b.Job, b.Item.ID, "running", summary); err != nil {
 			return err
 		}
@@ -71,8 +102,8 @@ func (s *Store) updateRename(b *renameBatch) error {
 }
 
 func (s *Store) pendingRenames(source, destination string, mode Mode, job string) ([]renameBatch, error) {
-	q := "SELECT plan FROM rename_batches WHERE source=? AND destination=? AND mode=? ORDER BY id"
-	args := []any{source, destination, mode}
+	q := "SELECT plan FROM rename_batches WHERE source=? AND mode=? AND (mode!='copy' OR destination=?) ORDER BY id"
+	args := []any{source, mode, destination}
 	if job != "" {
 		q = "SELECT plan FROM rename_batches WHERE job=? ORDER BY id"
 		args = []any{job}
@@ -97,15 +128,51 @@ func (s *Store) pendingRenames(source, destination string, mode Mode, job string
 	return batches, rows.Err()
 }
 
-func (s *Store) removeRename(key string) error {
-	_, err := s.db.Exec("DELETE FROM rename_batches WHERE id=?", key)
-	return err
+// completeRename publishes completion only after the backup files are removed.
+func (s *Store) completeRename(b *renameBatch, completion string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM rename_batches WHERE id=?", b.Key); err != nil {
+		return err
+	}
+	status := "completed"
+	if b.Undo {
+		status = "undone"
+	} else if b.CompletionEvidence != "" {
+		if _, err = tx.Exec("INSERT INTO completions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET evidence=excluded.evidence", completion, b.CompletionEvidence); err != nil {
+			return err
+		}
+	} else {
+		// A legacy committed batch already published its completion under the
+		// original options. Recover that evidence when Write mode restarted
+		// with a different saved Copy destination.
+		prior := string(b.Mode) + "|" + b.Destination + "|" + b.Item.ID
+		if prior != completion {
+			if _, err = tx.Exec("INSERT OR IGNORE INTO completions SELECT ?,evidence FROM completions WHERE id=?", completion, prior); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = tx.Exec("UPDATE jobs SET status=? WHERE id=?", status, b.Job); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) renamePending(source, recording string) (bool, error) {
 	var pending bool
 	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
 		WHERE source=? AND recording=?)`, source, recording).Scan(&pending)
+	return pending, err
+}
+
+func (s *Store) renamePendingInMode(source, destination string, mode Mode, recording string) (bool, error) {
+	var pending bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
+		WHERE source=? AND mode=? AND (mode!='copy' OR destination=?) AND recording=?)`, source, mode, destination, recording).Scan(&pending)
 	return pending, err
 }
 
@@ -186,9 +253,6 @@ func (s *Store) finishRename(b *renameBatch, fresh catalog.Recording) error {
 		if _, err = tx.Exec("INSERT OR IGNORE INTO holds VALUES(?)", b.Item.ID); err != nil {
 			return err
 		}
-		if _, err = tx.Exec("UPDATE jobs SET status='undone' WHERE id=?", b.Job); err != nil {
-			return err
-		}
 	} else {
 		if err = s.finishRenameApply(tx, b, fresh); err != nil {
 			return err
@@ -234,13 +298,13 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	priors := make(map[string]string)
 	for _, o := range b.Outputs {
 		targets[o.Source] = o.Target
-		if o.Remove {
+		if o.Remove && !o.ManagedFFP {
 			cleanup = append(cleanup, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, true))
 		}
 		if o.Stage != "" || o.Remove {
 			priors[o.Target] = o.Prior
 			before := o.Before
-			if o.Companion && !o.Remove && before == "" {
+			if o.Companion && !o.Remove && !o.ManagedFFP && before == "" {
 				// Undo restores the original source notes into a newly tagged copy.
 				before = hashBytes(o.Metadata)
 			}
@@ -278,6 +342,7 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	item.Fingerprint, item.Evidence = fresh.Fingerprint, fresh.Evidence
 	ev := evidence(fresh)
 	if item.Reviewed {
+		item.FFP, item.FFPOnly = nil, false
 		data, err := json.Marshal(item)
 		if err != nil {
 			return err
@@ -286,14 +351,11 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 			return err
 		}
 	}
-	var err error
-	if _, err = tx.Exec("INSERT INTO completions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET evidence=excluded.evidence", completion, ev); err != nil {
-		return err
-	}
+	b.CompletionEvidence = ev
 	suffix := ""
 	if len(cleanup) > 0 {
 		suffix = " " + strings.Join(cleanup, " ")
 	}
-	_, err = tx.Exec("UPDATE jobs SET status='completed',summary=summary || ? WHERE id=?", suffix, b.Job)
+	_, err := tx.Exec("UPDATE jobs SET summary=summary || ? WHERE id=?", suffix, b.Job)
 	return err
 }

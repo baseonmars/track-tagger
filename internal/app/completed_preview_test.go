@@ -46,11 +46,12 @@ func TestCompletedPreviewSurvivesRestart(t *testing.T) {
 				if err := e.store.db.QueryRow("SELECT snapshot FROM completed_previews WHERE id = ?", key).Scan(&raw); err != nil {
 					t.Fatal(err)
 				}
-				var snapshot map[string]json.RawMessage
+				var snapshot completedPreview
 				if err := json.Unmarshal(raw, &snapshot); err != nil {
 					t.Fatal(err)
 				}
-				snapshot["Version"] = json.RawMessage("3")
+				snapshot.Version = 3
+				snapshot.Item.AutomaticDiscNumbers = false
 				raw, err := json.Marshal(snapshot)
 				if err != nil {
 					t.Fatal(err)
@@ -104,6 +105,12 @@ func TestCompletedPreviewSurvivesRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.edit == nil {
+				_, items := reopened.librarySnapshot()
+				for _, item := range items {
+					if item.ID == id && !item.AutomaticDiscNumbers {
+						t.Fatal("cached draft did not use the current automatic disc numbering policy")
+					}
+				}
 				if row.Status != "completed" || len(row.Tracks) != 1 || len(row.Notes) != 1 || row.Notes[0].Text == "" {
 					t.Fatalf("cached detail: %+v", row)
 				}

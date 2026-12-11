@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -82,6 +84,8 @@ func webRecord(r Item) webui.Recording {
 	}
 	out.HasMD5 = len(md5Paths) > 0
 	out.AutomaticChecksums = r.AutomaticChecksums
+	out.AutoFFP = r.AutoFFP && !r.PlaybackOnly && !r.NoShowNotes
+	out.AutoFFPOnApproval = ffpNeedsNewApproval(r)
 	// Default the form only. Cleanup requires a saved, approved review.
 	out.CleanupMD5 = r.CleanupMD5 || (!r.AutomaticChecksums && out.HasMD5 && !r.PlaybackOnly && !r.NoShowNotes && !r.Reviewed && !r.hasSavedReview)
 	out.NotesSignatureEnabled = r.NotesSignatureEnabled
@@ -150,6 +154,9 @@ func (w WebBackend) Get(ctx context.Context, id string) (webui.Recording, error)
 	for _, r := range status.Recordings {
 		if r.ID == id {
 			r = cloneWebRecording(r)
+			r.AutoFFPOnApproval = !w.E.DisableAutoFFP && !r.PlaybackOnly &&
+				(r.AutoFFPOnApproval || r.NoShowNotes || (r.Reviewed && !r.AutoFFP))
+			r.AutoFFP = !w.E.DisableAutoFFP && !r.PlaybackOnly
 			w.E.registerPlayback(&r)
 			return r, nil
 		}
@@ -352,6 +359,7 @@ func (w WebBackend) PreviewFilenames(ctx context.Context, id string, v webui.Rev
 			return nil, errors.New("the filename format changed; refresh the recording")
 		}
 		item.IdentifierSafeNames = base.IdentifierSafeNames
+		item.AutomaticDiscNumbers = base.AutomaticDiscNumbers
 		names := make([]string, len(item.Tracks))
 		if !item.RenameFiles {
 			for i, track := range base.Tracks {
@@ -362,6 +370,7 @@ func (w WebBackend) PreviewFilenames(ctx context.Context, id string, v webui.Rev
 		if err := validateTrackMappings(base.Tracks, item.Tracks); err != nil {
 			return nil, err
 		}
+		catalog.RefreshPlan(&item.Recording)
 		if err := item.validateFilenameFormat(); err != nil {
 			return nil, err
 		}
@@ -423,11 +432,25 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 		return preview, errors.New("the filename format changed; refresh the recording")
 	}
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
+	item.AutomaticDiscNumbers = previous.AutomaticDiscNumbers
 	item.FilenameDateEvidence = base.FilenameDateEvidence
 	item.AutomaticChecksums = !e.DisableAutomaticChecksums
 	item.pcmProofs = &e.pcmProofs
 	item.Reviewed = true // Evaluate the draft as it would be applied after approval.
+	item.AutoFFP = !e.DisableAutoFFP && (v.Approve || !ffpNeedsNewApproval(previous))
+	item.FFP, err = e.planFFP(item, nil, true, true)
+	if err != nil {
+		preview.Blocker = err.Error()
+		return preview, nil
+	}
 	return e.previewChecksumChanges(item)
+}
+
+func ffpNeedsNewApproval(previous Item) bool {
+	if previous.Reviewed {
+		return !previous.AutoFFP
+	}
+	return len(showNotes(previous)) == 0
 }
 
 func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error) {
@@ -525,28 +548,60 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	if note.replacement != nil {
 		changedCompanions[note.Source] = true
 	}
-	for _, ev := range item.Evidence {
-		if !strings.EqualFold(filepath.Ext(ev.Path), ".ffp") {
-			continue
+	if item.AutoFFP && !item.NoShowNotes && !item.PlaybackOnly {
+		if plan := item.FFP; plan != nil {
+			if plan.Action != "" {
+				lines = append(lines, plan.Action+" "+plan.Target)
+				changedCompanions[plan.Path] = true
+				for _, path := range slices.Sorted(maps.Keys(plan.Remove)) {
+					target, err := e.destination(path)
+					if err != nil {
+						return preview, err
+					}
+					lines = append(lines, "Remove competing fingerprint file "+target)
+					changedCompanions[path] = true
+				}
+				for _, target := range slices.Sorted(maps.Keys(plan.RemoveOwned)) {
+					lines = append(lines, "Remove prior Copy fingerprint file "+target)
+				}
+			}
+			if plan.Conflict != "" {
+				if plan.Action == "" {
+					blockers = append(blockers, plan.Conflict)
+				} else {
+					lines = append(lines, plan.Conflict)
+				}
+			}
 		}
-		name := checksumPreviewName(item.Path, ev.Path)
-		if !namesMoving && !managed[ev.Path] {
-			lines = append(lines, "Keep "+name+". No referenced FLAC filenames would change.")
-			continue
+		for _, ev := range item.Evidence {
+			if strings.EqualFold(filepath.Ext(ev.Path), ".ffp") {
+				checked = append(checked, ev.Path)
+			}
 		}
-		checked = append(checked, ev.Path)
-		data, err := planRenameFFP(item, ev, outputs)
-		if err != nil {
-			lines = append(lines, "Keep "+name+".")
-			blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
-		} else if data != nil && hashBytes(data) != ev.SHA256 {
-			changedCompanions[ev.Path] = true
-			lines = append(lines, "Update filename references in "+name+". Keep the original FLAC audio fingerprints.")
-		} else if managed[ev.Path] && !item.RenameFiles {
-			changedCompanions[ev.Path] = true
-			lines = append(lines, "Restore original filename references in "+name+". Keep the original FLAC audio fingerprints.")
-		} else {
-			lines = append(lines, "Keep "+name+". No referenced FLAC filenames would change.")
+	} else {
+		for _, ev := range item.Evidence {
+			if !strings.EqualFold(filepath.Ext(ev.Path), ".ffp") {
+				continue
+			}
+			name := checksumPreviewName(item.Path, ev.Path)
+			if !namesMoving && !managed[ev.Path] {
+				lines = append(lines, "Keep "+name+". No referenced FLAC filenames would change.")
+				continue
+			}
+			checked = append(checked, ev.Path)
+			data, err := planRenameFFP(item, ev, outputs)
+			if err != nil {
+				lines = append(lines, "Keep "+name+".")
+				blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
+			} else if data != nil && hashBytes(data) != ev.SHA256 {
+				changedCompanions[ev.Path] = true
+				lines = append(lines, "Update filename references in "+name+". Keep the original FLAC audio fingerprints.")
+			} else if managed[ev.Path] && !item.RenameFiles {
+				changedCompanions[ev.Path] = true
+				lines = append(lines, "Restore original filename references in "+name+". Keep the original FLAC audio fingerprints.")
+			} else {
+				lines = append(lines, "Keep "+name+". No referenced FLAC filenames would change.")
+			}
 		}
 	}
 	if namesMoving {

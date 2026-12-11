@@ -36,8 +36,9 @@ func usage() {
   track-tagger undo JOB_ID [--write] [--state DIR]
 
 Common: --state DIR --settle 2m --reconcile 5m --us-dates=false
-Scan, watch, serve use the saved filename format. Override renaming and checksum updates with --rename-files=true|false or --update-checksums=true|false.
-Apply uses the current --update-checksums setting and the filename choices in the saved plan.
+Scan, watch, serve use the saved filename format. Override renaming with --rename-files=true|false.
+Scan, watch, serve, and apply accept --update-checksums=true|false and --auto-ffp=true|false.
+Apply uses the current checksum preferences and the filename choices in the saved plan.
 Remote UI: --remote --addr 0.0.0.0:8787 and TRACK_TAGGER_TOKEN (16+ characters).
 Preview is the default. Select --write or --copy DEST to apply tags.`)
 }
@@ -64,7 +65,7 @@ func run(args []string) error {
 	settle := f.Duration("settle", 2*time.Minute, "quiet interval")
 	reconcile := f.Duration("reconcile", 5*time.Minute, "full reconciliation interval")
 	usDates := f.Bool("us-dates", true, "use month/day/year for ambiguous numeric concert dates")
-	renameFiles, updateChecksums := true, true
+	renameFiles, updateChecksums, autoFFP := true, true, true
 	canSetPreferences := cmd == "scan" || cmd == "watch" || cmd == "serve"
 	canSetChecksums := canSetPreferences || cmd == "apply"
 	if canSetPreferences {
@@ -72,6 +73,7 @@ func run(args []string) error {
 	}
 	if canSetChecksums {
 		f.BoolVar(&updateChecksums, "update-checksums", true, "automatically update verified checksum files")
+		f.BoolVar(&autoFFP, "auto-ffp", true, "automatically create or rebuild .ffp files")
 	}
 	poll := f.Bool("poll", false, "use polling for network shares")
 	addr := f.String("addr", "127.0.0.1:8787", "web listen address")
@@ -107,7 +109,7 @@ func run(args []string) error {
 	}
 	modes := 0
 	mode := app.DryRun
-	renameFilesSet, updateChecksumsSet := false, false
+	renameFilesSet, updateChecksumsSet, autoFFPSet := false, false, false
 	f.Visit(func(v *flag.Flag) {
 		switch v.Name {
 		case "write":
@@ -124,6 +126,8 @@ func run(args []string) error {
 			renameFilesSet = true
 		case "update-checksums":
 			updateChecksumsSet = true
+		case "auto-ffp":
+			autoFFPSet = true
 		}
 	})
 	if modes > 1 {
@@ -150,6 +154,13 @@ func run(args []string) error {
 		updateChecksums, err = preferences.AutomaticChecksums()
 		if err != nil {
 			return fmt.Errorf("read automatic checksum preference: %w", err)
+		}
+	}
+	if canSetChecksums && !autoFFPSet {
+		var err error
+		autoFFP, err = preferences.AutoFFP()
+		if err != nil {
+			return fmt.Errorf("read automatic .ffp preference: %w", err)
 		}
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -196,7 +207,8 @@ func run(args []string) error {
 		}
 		source = p.Source
 	}
-	opts := app.Options{ReviewAmbiguousDates: !*usDates, KeepFilenames: !renameFiles, DisableAutomaticChecksums: !updateChecksums, Source: source, Destination: *dest, State: *state, Mode: mode, Settle: *settle}
+
+	opts := app.Options{ReviewAmbiguousDates: !*usDates, KeepFilenames: !renameFiles, DisableAutomaticChecksums: !updateChecksums, DisableAutoFFP: !autoFFP, Source: source, Destination: *dest, State: *state, Mode: mode, Settle: *settle}
 	if canSetPreferences {
 		opts.FilenameFormat = preferences.FilenameFormat()
 	}
@@ -274,6 +286,9 @@ func printPlan(p app.Plan) {
 				fmt.Printf(" (proposed filename %q)", target)
 			}
 			fmt.Println()
+		}
+		if r.FFP != nil && r.FFP.Action != "" {
+			fmt.Printf("  %s %s\n", r.FFP.Action, r.FFP.Target)
 		}
 		if r.Artwork != "" {
 			fmt.Println("  artwork:", r.Artwork)

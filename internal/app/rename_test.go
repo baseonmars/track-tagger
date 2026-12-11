@@ -1102,6 +1102,17 @@ func TestCustomFilenameRetainsFlatContinuousSetMapping(t *testing.T) {
 	if jobs, err := e.Apply(plan); err == nil || !strings.Contains(err.Error(), "would break continuous set numbering") || len(jobs) != 0 {
 		t.Fatalf("apply accepted a conflicting numeric prefix: %v %v", jobs, err)
 	}
+	for _, format := range []string{"%D %t.%e", "%s %t.%e", "%d%s %t.%e"} {
+		e.filenameFormat.Store(format)
+		blocked, err := e.Scan()
+		if err != nil || len(blocked.Recordings) != 1 || blocked.Recordings[0].Status != "needs-review" ||
+			!strings.Contains(strings.Join(blocked.Recordings[0].ReviewReasons, "\n"), "use %n for recordings with continuous set numbering") {
+			t.Fatalf("scan accepted explicit identifiers for format %q: %+v %v", format, blocked, err)
+		}
+		if got := blocked.Recordings[0].ProposedFilename(blocked.Recordings[0].Tracks[0]); got != "" {
+			t.Fatalf("proposed explicit identifier for continuously numbered track: %q", got)
+		}
+	}
 	e.filenameFormat.Store("%a - %n %t.%e")
 	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
 		t.Fatal(err)
@@ -1138,8 +1149,8 @@ func TestDefaultRenamePreservesContinuousNotesWithCompactSetFilenames(t *testing
 		number   int
 		title    string
 	}{
-		{"set 101.flac", "01 Opening.flac", 1, 1, "Opening"},
-		{"set 102.flac", "02 Second.flac", 1, 2, "Second"},
+		{"set 101.flac", "d1t01 Opening.flac", 1, 1, "Opening"},
+		{"set 102.flac", "d1t02 Second.flac", 1, 2, "Second"},
 		{"set 201.flac", "d2t01 Interlude.flac", 2, 1, "Interlude"},
 		{"set 202.flac", "d2t02 Fourth.flac", 2, 2, "Fourth"},
 		{"set 301.flac", "d3t01 Finale.flac", 3, 1, "Finale"},
@@ -1180,5 +1191,140 @@ func TestDefaultRenamePreservesContinuousNotesWithCompactSetFilenames(t *testing
 			t.Fatalf("rescanned track %d = %+v, want %s", i+1, track, want.renamed)
 		}
 		requireAbsent(t, filepath.Join(e.Source, want.original))
+	}
+}
+
+func TestRenameCompletionWaitsForCleanupAndWatcherRetries(t *testing.T) {
+	t.Run("current journal", func(t *testing.T) {
+		testRenameCompletionWaitsForCleanupAndWatcherRetries(t, false)
+	})
+	t.Run("legacy journal", func(t *testing.T) {
+		testRenameCompletionWaitsForCleanupAndWatcherRetries(t, true)
+	})
+}
+
+func testRenameCompletionWaitsForCleanupAndWatcherRetries(t *testing.T, legacy bool) {
+	e, first := engineFixture(t, Write)
+	original, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := fixturePlan(t, e).Recordings[0]
+	item.RenameFiles = true
+	if err := e.SaveReview(item.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	plan := fixturePlan(t, e)
+	if _, err := e.store.db.Exec("CREATE TRIGGER pause_cleanup BEFORE DELETE ON rename_batches BEGIN SELECT RAISE(FAIL, 'cleanup interrupted'); END"); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := e.Apply(plan)
+	if err == nil || len(jobs) != 1 || !strings.Contains(err.Error(), "cleanup interrupted") {
+		t.Fatalf("expected interrupted cleanup: %v, %v", jobs, err)
+	}
+	requireAbsent(t, first)
+	target := filepath.Join(e.Source, "01 First Song.flac")
+	published := checkedHash(t, target)
+	var legacyBackup string
+	if legacy {
+		batches, err := e.store.pendingRenames(e.Source, e.Destination, e.Mode, jobs[0])
+		if err != nil || len(batches) != 1 {
+			t.Fatalf("expected one journaled batch: %v, %v", batches, err)
+		}
+		batch := batches[0]
+		for _, output := range batch.Outputs {
+			if output.Prior == first {
+				legacyBackup = output.Backup
+				break
+			}
+		}
+		if legacyBackup == "" {
+			t.Fatal("batch has no journaled audio backup")
+		}
+		if err := os.WriteFile(legacyBackup, original, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.store.db.Exec("INSERT INTO completions VALUES(?,?)", e.completionKey(item.ID), batch.CompletionEvidence); err != nil {
+			t.Fatal(err)
+		}
+		batch.CompletionEvidence = ""
+		if err := e.store.updateRename(&batch); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.store.jobStatus(jobs[0], "completed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := e.store.History()
+	if err != nil || len(history) != 1 || history[0].Status != "running" {
+		t.Fatalf("history before cleanup completes: %v, %v", history, err)
+	}
+	if !legacy {
+		var count int
+		if err := e.store.db.QueryRow("SELECT count(*) FROM completions WHERE id=?", e.completionKey(item.ID)).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("completion was published before cleanup completed: %d, %v", count, err)
+		}
+	}
+	pending, err := e.Scan()
+	if err != nil || len(pending.Recordings) != 1 || pending.Recordings[0].Status != "waiting" {
+		t.Fatalf("recording while cleanup is pending: %+v, %v", pending, err)
+	}
+
+	restart := e.Options
+	restart.Destination = filepath.Join(t.TempDir(), "different saved copy folder")
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e, err = New(restart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	watchDone := make(chan error, 1)
+	go func() {
+		watchDone <- e.Watch(ctx, false, 100*time.Millisecond, func(line string) {
+			if strings.Contains(line, "cleanup interrupted") {
+				if _, err := e.store.db.Exec("DROP TRIGGER IF EXISTS pause_cleanup"); err != nil {
+					t.Error(err)
+					cancel()
+				}
+			}
+		})
+	}()
+	defer func() {
+		cancel()
+		if err := <-watchDone; err != nil {
+			t.Error(err)
+		}
+	}()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		history, err := (WebBackend{E: e}).History(ctx)
+		if err != nil || len(history) != 1 {
+			t.Fatalf("history during recovery: %v, %v", history, err)
+		}
+		if history[0].Status == "completed" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("watcher did not retry pending cleanup")
+		case <-tick.C:
+		}
+	}
+
+	finished, err := e.Scan()
+	if err != nil || len(finished.Recordings) != 1 || finished.Recordings[0].Status != "completed" {
+		t.Fatalf("recording after cleanup completes: %+v, %v", finished, err)
+	}
+	if checkedHash(t, target) != published {
+		t.Fatal("cleanup retry changed the published file")
+	}
+	if legacyBackup != "" {
+		requireAbsent(t, legacyBackup)
 	}
 }

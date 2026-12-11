@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 6
+const completedPreviewVersion = 7
 
 type completedPreviewState struct {
 	CompletionEvidence string `json:"Evidence"`
@@ -33,6 +33,7 @@ type completedPreview struct {
 	KeepFilenames             bool
 	FilenameFormat            string
 	DisableAutomaticChecksums bool
+	AutoFFP                   bool
 	Settle                    time.Duration
 	State                     completedPreviewState
 	Inputs                    map[string]media.FileStamp
@@ -57,7 +58,9 @@ func (e *Engine) completedState(id string) (completedPreviewState, bool) {
 		FROM (SELECT ? AS id) AS recording
 		LEFT JOIN reviews r ON r.id = recording.id
 		WHERE NOT EXISTS (SELECT 1 FROM holds WHERE id = recording.id)
-	`, e.completionKey(id), notesSignatureSetting, id).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled)
+		AND NOT EXISTS (SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
+			WHERE source=? AND mode=? AND (mode!='copy' OR destination=?) AND jobs.recording=recording.id)
+	`, e.completionKey(id), notesSignatureSetting, id, e.Source, e.Mode, e.Destination).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled)
 	state.Review = sha256.Sum256(review)
 	return state, err == nil
 }
@@ -98,7 +101,7 @@ func (e *Engine) loadCompletedPreview(id string) []byte {
 func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewState, raw []byte) (Item, webui.Recording, bool) {
 	var snapshot completedPreview
 	if len(raw) == 0 || json.Unmarshal(raw, &snapshot) != nil ||
-		!snapshot.currentVersion() || snapshot.Source != e.Source || snapshot.Policy != e.DatePolicy() ||
+		snapshot.AutoFFP != !e.DisableAutoFFP || !snapshot.currentVersion() || snapshot.Source != e.Source || snapshot.Policy != e.DatePolicy() ||
 		snapshot.KeepFilenames != e.KeepFilenames || snapshot.DisableAutomaticChecksums != e.DisableAutomaticChecksums ||
 		effectiveFilenameFormat(snapshot.FilenameFormat) != e.FilenameFormat() || snapshot.Settle != e.Settle ||
 		snapshot.State != state || snapshot.Item.ID != d.ID || snapshot.Item.Path != d.Path ||
@@ -125,6 +128,10 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	snapshot.Item.FilenameFormat = effectiveFilenameFormat(snapshot.Item.FilenameFormat)
 	snapshot.Row.FilenameFormat = snapshot.Item.FilenameFormat
 	snapshot.Item.hasSavedReview = snapshot.HasReview
+	if !snapshot.HasReview {
+		// Drafts from old snapshots use the same numbering policy as a new review.
+		snapshot.Item.AutomaticDiscNumbers = true
+	}
 	snapshot.Item.NotesSignatureEnabled = state.NotesEnabled
 	snapshot.Item.notesChoices = snapshot.NotesChoices
 	return snapshot.Item, snapshot.Row, true
@@ -134,7 +141,7 @@ func (p completedPreview) currentVersion() bool {
 	if p.Version == completedPreviewVersion {
 		return true
 	}
-	// Older multi-disc snapshots can contain different set numbers or titles.
+	// Older multi-disc snapshots can contain different set numbers, titles, or filenames.
 	for _, track := range p.Item.Tracks {
 		if track.Disc > 1 {
 			return false
@@ -142,7 +149,7 @@ func (p completedPreview) currentVersion() bool {
 	}
 	// Versions 3 and 4 predate filename formats. Version 3 also predates
 	// pass-through completions, so keep only reviewed or notes-backed rows.
-	return p.Version == 5 || p.Version == 4 ||
+	return p.Version == 6 || p.Version == 5 || p.Version == 4 ||
 		(p.Version == 3 && (p.Item.Reviewed || len(showNotes(p.Item)) > 0))
 }
 
@@ -170,7 +177,7 @@ func (e *Engine) rememberCompleted(ctx context.Context, state completedPreviewSt
 	}
 	raw, err := json.Marshal(completedPreview{
 		Version: completedPreviewVersion, Source: e.Source, Policy: e.DatePolicy(), KeepFilenames: e.KeepFilenames, FilenameFormat: e.FilenameFormat(),
-		DisableAutomaticChecksums: e.DisableAutomaticChecksums, Settle: e.Settle, State: state, Inputs: inputs, Outputs: outputs,
+		AutoFFP: !e.DisableAutoFFP, DisableAutomaticChecksums: e.DisableAutomaticChecksums, Settle: e.Settle, State: state, Inputs: inputs, Outputs: outputs,
 		Item: item, Row: row, HasReview: item.hasSavedReview, NotesChoices: item.notesChoices,
 	})
 	if err == nil {
@@ -201,7 +208,7 @@ func (e *Engine) completedOutputs(ctx context.Context, item Item) map[string]med
 			return nil
 		}
 		stamp, err := media.PreviewFileStamp(target)
-		if os.IsNotExist(err) && item.CleanupMD5 && strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
+		if os.IsNotExist(err) && (item.CleanupMD5 && strings.EqualFold(filepath.Ext(ev.Path), ".md5") || item.AutoFFP && strings.EqualFold(filepath.Ext(ev.Path), ".ffp")) {
 			owned, err := e.store.companionOutput(target, ev.SHA256, "")
 			if err != nil || !owned {
 				return nil
@@ -223,5 +230,25 @@ func (e *Engine) completedOutputs(ctx context.Context, item Item) map[string]med
 		}
 		stamps[target] = stamp
 	}
+	if item.AutoFFP {
+		target, known, err := e.completedCopyFingerprint(item)
+		if err != nil {
+			return nil
+		}
+		if target == "" {
+			return stamps
+		}
+		stamp, err := media.PreviewFileStamp(target)
+		if err != nil {
+			return nil
+		}
+		ev, err := e.outputCache.FingerprintStampedContext(ctx, target, stamp)
+		after, statErr := media.PreviewFileStamp(target)
+		if err != nil || statErr != nil || after != stamp || known != ev.SHA256 {
+			return nil
+		}
+		stamps[target] = stamp
+	}
+
 	return stamps
 }

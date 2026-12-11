@@ -25,15 +25,32 @@ The app checks GitHub for the latest stable release at startup when **Check auto
 
 **Automatically update verified checksums** defaults on. Track Tagger updates supported whole-file MD5 manifests when tags or filenames change. It can refresh a stale MD5 when an independent FLAC fingerprint matches the decoded audio. Clear the checkbox before Start to review checksum changes manually. The CLI shares this preference.
 
+**Automatically create or rebuild .ffp files** also defaults on. Eligible recordings get a fingerprint for each accepted FLAC under its final filename. Copy writes the manifest in the destination. For a single CLI run, use `--auto-ffp=true` or `--auto-ffp=false`.
+
 **Use US format for ambiguous dates** defaults on. Clear it before Start to require review when the notes and filenames leave both readings possible. Select **Offer suggestions from show notes** for optional offline assistance in the browser review.
 
 Copy keeps source files unchanged and writes owned outputs to the destination. Update originals changes metadata in the source music folder. Both modes automatically process eligible recordings after they settle. Conflicting evidence and other review issues hold a recording for approval. The browser opens to the local review page when the service starts. Closing the browser leaves processing active.
 
 For a network share or mapped drive, Track Tagger selects polling automatically for UNC paths. You can also check **Use polling** for a mapped drive or other filesystem that does not report changes reliably. Polling observes changes every 15 seconds. Filesystem watches otherwise observe changes and reconcile periodically.
 
+## Troubleshoot a revised recording with an extra track
+
+If a revision stalls in review, preview a disposable copy of the entire recording. A dry-run transcript like this means one audio file has no matching entry in the notes:
+
+```text
+[needs-review] ...
+  review: unmatched audio file: s2t11.flac
+  review: track count mismatch: 10 listed titles, 11 audio files
+```
+
+1. Compare the numbered filenames with the revised notes. Check durations against any length report and listen where the evidence is ambiguous. Equal durations alone cannot identify a duplicate. In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath '.\s2t10.flac','.\s2t11.flac'` from the working copy. Matching hashes establish that the entire files are identical. Different hashes can also reflect different tags.
+2. Identify the extra file, select **Leave this file untouched** for it, and confirm the titles and numbers of the ten retained tracks. If their identities are unclear, keep the recording in review.
+3. Open **Companion file changes**. With automatic fingerprint maintenance enabled, an older fingerprint list can produce a **Rebuild** action. Check the target path, the reported stale entries, and any competing files marked for removal.
+4. In **Copy to another folder** or **Update originals**, approve the revision and choose **Save and apply**. Track Tagger verifies the retained audio and publishes the new fingerprint list under the final names. If audio verification fails, check the reported FLAC against your recording backup.
+
 ## Stop, quit, and recover
 
-Closing the desktop window hides Track Tagger in the notification area. The first close explains this behavior. Use the tray menu's **Stop** to stop the watcher and web service while leaving the desktop app open. Use **Quit** to stop and exit. Stop or quit before disconnecting a drive or moving a collection.
+Under **When window closes**, choose **Keep running in the system tray** (the default) or **Quit Track Tagger**. The choice takes effect immediately and is remembered across launches. In tray mode, choose **Show Track Tagger** from the tray menu to reopen the window. In quit mode, closing the window stops the watcher and web service and exits the launcher. Use the tray menu's **Stop** to stop the watcher and web service while leaving the desktop app open. Use **Quit** to stop and exit. Stop or quit before disconnecting a drive or moving a collection.
 
 If Windows, Track Tagger, or the computer stops during a write, relaunch the app and press Start using the same folders and mode. The app uses `%APPDATA%\track-tagger` as its state directory, so the write journal is available for recovery. Recovery takes place when a write resumes and is per file, not per album. Inspect the review queue and rerun the operation if some tracks were still pending. Do not delete state files to clear an interrupted job; original metadata and the write journal are kept there for recovery and undo.
 

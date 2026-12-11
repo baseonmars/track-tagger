@@ -9,6 +9,8 @@ func TestExample(t *testing.T) {
 	formats := map[string]string{
 		"":                           "01 Morning Dew.flac",
 		Default:                      "01 Morning Dew.flac",
+		"%D %t.%e":                   "d1t01 Morning Dew.flac",
+		"%s %t.%e":                   "s1t01 Morning Dew.flac",
 		"%d - %a - %n %t (100%%).%e": "1977-05-08 - Cornell - t01 Morning Dew (100%).flac",
 	}
 	for format, want := range formats {
@@ -25,7 +27,7 @@ func TestExample(t *testing.T) {
 }
 
 func TestFilenameFormat(t *testing.T) {
-	for _, invalid := range []string{"%t.%e", "%n %n.%e", "%n %t.flac", "%n %e", "%n.%%e", "%n.%e.more", "%n %x.%e", "%n%", "../%n.%e", `folder\%n.%e`} {
+	for _, invalid := range []string{"%t.%e", "%n %n.%e", "%D %n.%e", "%s %D.%e", "%%s %t.%e", "%n %t.flac", "%n %e", "%n.%%e", "%n.%e.more", "%n %x.%e", "%n%", "../%n.%e", `folder\%n.%e`} {
 		if Validate(invalid) == nil {
 			t.Errorf("accepted invalid format %q", invalid)
 		}

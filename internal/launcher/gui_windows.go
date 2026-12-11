@@ -249,6 +249,8 @@ const (
 	filenameFormatSave
 	filenameFormatReset
 	filenameFormatExampleLabel
+	closeActionCombo
+	autoFFPCheckbox
 )
 
 var loadedFilenameFormat string
@@ -267,7 +269,7 @@ func loadFilenameFormat() string {
 func refresh() {
 	set(20, status)
 	active := session != nil || busy || updates != nil && updates.installing
-	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19, filenameFormatEdit, filenameFormatSave, filenameFormatReset} {
+	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19, autoFFPCheckbox, filenameFormatEdit, filenameFormatSave, filenameFormatReset} {
 		v := uintptr(1)
 		if active {
 			v = 0
@@ -361,6 +363,12 @@ func start(openReview bool) {
 		return
 	}
 	check(19, updateChecksums)
+	autoFFP, err := preferences.AutoFFP()
+	if err != nil {
+		set(21, "Could not load the automatic .ffp preference: "+err.Error())
+		return
+	}
+	check(autoFFPCheckbox, autoFFP)
 	format := loadFilenameFormat()
 	readSettings()
 	if e := config.Validate(); e != nil {
@@ -382,7 +390,7 @@ func start(openReview bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	startCancel = cancel
 	go func() {
-		started, e := service.Start(ctx, service.Options{Options: app.Options{KeepFilenames: !renameFLACFiles, FilenameFormat: format, DisableAutomaticChecksums: !updateChecksums, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, State: directory, Mode: s.Mode, Settle: 2 * time.Minute}, Poll: s.UsePolling(), FallbackPort: true, NoteSuggestionsPath: pack}, logline)
+		started, e := service.Start(ctx, service.Options{Options: app.Options{KeepFilenames: !renameFLACFiles, FilenameFormat: format, DisableAutomaticChecksums: !updateChecksums, DisableAutoFFP: !autoFFP, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, State: directory, Mode: s.Mode, Settle: 2 * time.Minute}, Poll: s.UsePolling(), FallbackPort: true, NoteSuggestionsPath: pack}, logline)
 		post(func() {
 			busy = false
 			if e != nil {
@@ -493,6 +501,10 @@ func addTray() {
 func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 	switch m {
 	case 0x10:
+		if config.QuitOnClose {
+			stop(true)
+			return 0
+		}
 		if !trayOK {
 			box("The notification-area icon is unavailable. Use Quit in this window to stop safely and exit.")
 			return 0
@@ -500,7 +512,7 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 		if !config.CloseExplained {
 			box("Track Tagger will remain in the notification area. Use its tray menu to Show, Stop, or Quit. Closing this window does not stop processing.")
 			config.CloseExplained = true
-			_ = Save(directory, config)
+			_ = saveWindowPreference(func(s *Settings) { s.CloseExplained = true })
 		}
 		call(user, "ShowWindow", h, 0)
 		return 0
@@ -621,6 +633,22 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 				check(19, !updateChecksums)
 				box("Could not save the automatic checksum preference: " + err.Error())
 			}
+		case autoFFPCheckbox:
+			enabled := checked(autoFFPCheckbox)
+			if err := preferences.SetAutoFFP(enabled); err != nil {
+				check(autoFFPCheckbox, !enabled)
+				box("Could not save the automatic .ffp preference: " + err.Error())
+			}
+		case closeActionCombo:
+			if uint32(w>>16) == 1 { // CBN_SELCHANGE
+				quit := call(user, "SendMessageW", controls[id], 0x147, 0, 0) == 1 // CB_GETCURSEL
+				if err := saveWindowPreference(func(s *Settings) { s.QuitOnClose = quit }); err != nil {
+					selectCloseAction()
+					box("Could not save the window close preference: " + err.Error())
+				} else {
+					config.QuitOnClose = quit
+				}
+			}
 		case filenameFormatEdit:
 			if uint32(w>>16) == 0x300 {
 				updateFilenameFormatExample()
@@ -685,6 +713,24 @@ func launcherContentHeight(showDetails bool) int {
 	return 650
 }
 
+// The live form can contain folder and mode edits that have not been saved together.
+func saveWindowPreference(update func(*Settings)) error {
+	saved, err := Load(directory)
+	if err != nil {
+		return err
+	}
+	update(&saved)
+	return Save(directory, saved)
+}
+
+func selectCloseAction() {
+	index := 0
+	if config.QuitOnClose {
+		index = 1
+	}
+	call(user, "SendMessageW", controls[closeActionCombo], 0x14e, index, 0) // CB_SETCURSEL
+}
+
 func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	px := func(n int) uintptr { return uintptr(float64(n) * dpiScale) }
 	add := func(id int, kind, text string, style uintptr, x, y, width, height int) {
@@ -712,12 +758,13 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	add(9, "BUTTON", "Use US format for ambiguous dates", 0x10003, 402, 291, 318, 26)
 	add(17, "BUTTON", "Offer suggestions from show notes", 0x10003, 20, 317, 375, 26)
 	add(18, "BUTTON", "Rename FLAC files", 0x10003, 402, 317, 318, 26)
-	add(19, "BUTTON", "Automatically update verified checksums", 0x10003, 20, 343, 700, 26)
+	add(19, "BUTTON", "Automatically update verified checksums", 0x10003, 20, 343, 375, 26)
+	add(autoFFPCheckbox, "BUTTON", "Automatically create or rebuild .ffp files", 0x10003, 402, 343, 318, 26)
 	add(34, "STATIC", "Filename format", 0, 20, 378, 145, 27)
 	add(filenameFormatEdit, "EDIT", "", 0x810080, 165, 375, 285, 28)
 	add(filenameFormatSave, "BUTTON", "Save format", 0x10000, 460, 375, 115, 28)
 	add(filenameFormatReset, "BUTTON", "Reset to default", 0x10000, 585, 375, 135, 28)
-	add(35, "STATIC", "%n track   %t title   %a album   %d date   %e extension   %% percent", 0, 20, 408, 700, 24)
+	add(35, "STATIC", "%n track   %D d1t01   %s s1t01   %t title   %a album   %d date   %e extension   %% percent", 0, 20, 408, 700, 24)
 	add(filenameFormatExampleLabel, "STATIC", "", 0x4000, 20, 432, 700, 24)
 	add(33, "STATIC", "Copy and Update process eligible recordings after they settle. Conflicting evidence requires review.", 0, 20, 457, 700, 42)
 	label := "Start preview"
@@ -735,6 +782,12 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	add(21, "EDIT", "Choose folders and click Start.", 0x808080, 20, 573, 700, 27)
 	add(15, "BUTTON", "Show details", 0x10000, 20, 610, 140, 28)
 	add(16, "BUTTON", "Help", 0x10000, 170, 610, 100, 28)
+	add(36, "STATIC", "When window closes", 0, 285, 613, 160, 25)
+	add(closeActionCombo, "COMBOBOX", "", 0x10003, 452, 610, 268, 105)
+	for _, choice := range []string{"Keep running in the system tray", "Quit Track Tagger"} {
+		call(user, "SendMessageW", controls[closeActionCombo], 0x143, 0, choice) // CB_ADDSTRING
+	}
+	selectCloseAction()
 	add(22, "EDIT", "", 0xa10844, 20, 650, 700, 65)
 	add(13, "BUTTON", "Copy details", 0x10000, 580, 725, 140, 28)
 	call(user, "ShowWindow", controls[22], 0)
@@ -818,6 +871,8 @@ func Run(version string, resumeServer bool, packagePath string) {
 	loadFilenameFormat()
 	updateChecksums, checksumErr := preferences.AutomaticChecksums()
 	check(19, checksumErr == nil && updateChecksums)
+	autoFFP, autoFFPErr := preferences.AutoFFP()
+	check(autoFFPCheckbox, autoFFPErr == nil && autoFFP)
 	check(17, config.NoteSuggestions)
 	check(9, config.USDates)
 	check(7, config.UsePolling())
@@ -848,6 +903,8 @@ func Run(version string, resumeServer bool, packagePath string) {
 		set(21, "Could not load the FLAC renaming preference: "+renameErr.Error())
 	} else if checksumErr != nil {
 		set(21, "Could not load the automatic checksum preference: "+checksumErr.Error())
+	} else if autoFFPErr != nil {
+		set(21, "Could not load the automatic .ffp preference: "+autoFFPErr.Error())
 	}
 	var message msg
 	for {

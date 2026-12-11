@@ -85,3 +85,28 @@ func TestAutomaticChecksumsPreference(t *testing.T) {
 		t.Fatalf("filename preference = %v, %v; want false", got, err)
 	}
 }
+
+func TestAutoFFPPreference(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, dir)
+	}
+	// An installation with the earlier checksum preference disabled upgrades with FFP enabled.
+	if err := SetAutomaticChecksums(false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := AutoFFP(); err != nil || !got {
+		t.Fatalf("automatic .ffp = %v, %v; want true", got, err)
+	}
+	for _, enabled := range []bool{false, false, true} {
+		if err := SetAutoFFP(enabled); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := AutoFFP(); err != nil || got != enabled {
+			t.Fatalf("automatic .ffp = %v, %v; want %v", got, err, enabled)
+		}
+		if got, err := AutomaticChecksums(); err != nil || got {
+			t.Fatalf("automatic checksums = %v, %v; want false", got, err)
+		}
+	}
+}
