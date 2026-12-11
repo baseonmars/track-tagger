@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,5 +233,62 @@ func TestFingerprintCreateRefusesReservedRecordingNameBeforeWrite(t *testing.T) 
 	requireAbsent(t, filepath.Join(show, ".track-tagger-show.ffp"))
 	if checkedHash(t, track) != before {
 		t.Fatal("track changed before the reserved target was rejected")
+	}
+}
+
+func TestCurrentFingerprintRefusesDamagedAudio(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, audio, tone := fingerprintRecording(t, mode)
+			manifest := filepath.Join(e.Source, "current.ffp")
+			ffp := []byte("t01.flac:" + toneFingerprint + "\n")
+			if err := os.WriteFile(manifest, ffp, 0644); err != nil {
+				t.Fatal(err)
+			}
+			notes := filepath.Join(e.Source, "notes.txt")
+			notesBefore := checkedHash(t, notes)
+
+			s := realWeb(t, e, true)
+			_, page := s.recordingPage()
+			form := renderedForm(t, page, "/review")
+			if body := s.request(http.MethodPost, "/preview-checksums", form, http.StatusOK); !strings.Contains(body, "No checksum manifest changes are planned.") {
+				t.Fatalf("healthy current fingerprint should need no changes: %s", body)
+			}
+
+			// Damage the frame CRC without changing STREAMINFO. A successful
+			// verification of the earlier bytes cannot approve this revision.
+			tone[len(tone)-1] ^= 1
+			if err := os.WriteFile(audio, tone, 0644); err != nil {
+				t.Fatal(err)
+			}
+			e.invalidateLibrary()
+
+			// Ordinary scans can still propose tags using metadata and file evidence.
+			plan := fixturePlan(t, e)
+			if plan.Recordings[0].FFP != nil {
+				t.Fatal("scan scheduled a change to the current manifest")
+			}
+			_, page = s.recordingPage()
+			form = renderedForm(t, page, "/review")
+			if body := s.request(http.MethodPost, "/preview-checksums", form, http.StatusOK); !strings.Contains(body, "CRC-16") {
+				t.Errorf("explicit companion check accepted damaged audio: %s", body)
+			}
+			if body := s.request(http.MethodPost, "/review", form, http.StatusConflict); !strings.Contains(body, "CRC-16") {
+				t.Errorf("saved review did not reject damaged audio: %s", body)
+			}
+			if jobs, err := e.Apply(plan); len(jobs) != 0 || err == nil || !strings.Contains(err.Error(), "CRC-16") {
+				t.Errorf("apply did not reject damaged audio before starting a job: %v, %v", jobs, err)
+			}
+			checkNotesBytes(t, audio, tone)
+			checkNotesBytes(t, manifest, ffp)
+			if checkedHash(t, notes) != notesBefore {
+				t.Fatal("refusals changed the show notes")
+			}
+			if mode == Copy {
+				requireAbsent(t, filepath.Join(e.Destination, filepath.Base(audio)))
+				requireAbsent(t, filepath.Join(e.Destination, filepath.Base(manifest)))
+				requireAbsent(t, filepath.Join(e.Destination, filepath.Base(notes)))
+			}
+		})
 	}
 }

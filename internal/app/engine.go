@@ -656,7 +656,7 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	}
 	item.AutoFFP = !e.DisableAutoFFP
 	item.FFPOnly = false
-	item.FFP, err = e.planFFP(item, nil, true, true)
+	item.FFP, err = e.planFFP(item, nil, true, ffpStrict)
 	if err != nil {
 		return err
 	}
@@ -882,7 +882,7 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 		if err != nil {
 			return "", err
 		}
-		actual, err := e.planFFP(item, outputs, item.Reviewed, true)
+		actual, err := e.planFFP(item, outputs, item.Reviewed, ffpStrict)
 		if err != nil {
 			return "", err
 		}
@@ -1055,6 +1055,10 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 			err = x
 		}
 	}()
+	sourceHashes := make(map[string]string, len(item.Evidence))
+	for _, ev := range item.Evidence {
+		sourceHashes[ev.Path] = ev.SHA256
+	}
 	skipped := make(map[string]string)
 	for _, o := range outputs {
 		var in media.Info
@@ -1067,6 +1071,9 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 				return id, x
 			}
 			sourceHash = in.FileHash
+			if sourceHash != sourceHashes[o.src] {
+				return id, fmt.Errorf("source changed while staging: %s", o.src)
+			}
 		} else {
 			sourceHash, x = media.Hash(o.src)
 			if x != nil {

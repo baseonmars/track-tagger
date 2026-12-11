@@ -211,8 +211,8 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 			// A populated header lets preview classify ordinary manifests
 			// without decoding. With no header checksum, compare the decoded
 			// PCM with the independent manifest before calling it current.
-			expected := [16]byte(digest)
-			if _, err := media.VerifiedPCMChecksum(path, sourceHashes[path], &expected); err != nil {
+			proof := pcmProof{fileSHA256: sourceHashes[path], pcmMD5: [16]byte(digest)}
+			if err := item.pcmProofs.verify(path, proof); err != nil {
 				return nil, fmt.Errorf("verify PCM checksum for %s: %w", reference, err)
 			}
 		}

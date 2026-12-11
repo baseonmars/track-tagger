@@ -44,10 +44,20 @@ func validateFFPPlan(expected, actual *FFPPlan) error {
 	return nil
 }
 
-func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts, strict bool) (*FFPPlan, error) {
+type ffpValidation uint8
+
+const (
+	ffpBrowse ffpValidation = iota // Header-only browse using cached file evidence.
+	ffpScan                        // Scan with fresh hashes and verify newly built fingerprints.
+	ffpStrict                      // Verify matching existing fingerprints before approval or apply.
+)
+
+func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts bool, validation ffpValidation) (*FFPPlan, error) {
 	if !item.AutoFFP || e.DisableAutoFFP || item.PlaybackOnly || item.NoShowNotes {
 		return nil, nil
 	}
+	strict := validation != ffpBrowse
+	item.pcmProofs = &e.pcmProofs
 	accepted := slices.DeleteFunc(slices.Clone(item.Tracks), func(track catalog.Track) bool {
 		return track.Skip || !catalog.CanTag(track.Path)
 	})
@@ -155,6 +165,19 @@ func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts, st
 		case len(oldFingerprints) != len(accepted):
 			plan.Action = "Rebuild"
 		default:
+			if validation == ffpStrict {
+				for _, ev := range item.Evidence {
+					expected, ok := oldFingerprints[ev.Path]
+					if !ok {
+						continue
+					}
+					// The strict rewrite compared the freshly read encoded bytes
+					// with this same SHA256 before recording the independent digest.
+					if err := item.pcmProofs.verify(ev.Path, pcmProof{fileSHA256: ev.SHA256, pcmMD5: expected}); err != nil {
+						return nil, fmt.Errorf("verify FLAC audio for %s: %w", filepath.Base(ev.Path), err)
+					}
+				}
+			}
 			hash := hashBytes(rewritten)
 			plan.Action, plan.Replacement, plan.SHA256 = "Update filenames", rewritten, hash
 			if copyConflict != "" {

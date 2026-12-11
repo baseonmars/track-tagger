@@ -69,11 +69,11 @@ func TestAutomaticFFPPlanner(t *testing.T) {
 			item.RenameFiles = tc.rename
 			for _, automaticChecksums := range []bool{false, true} {
 				item.AutomaticChecksums = automaticChecksums
-				preview, err := e.planFFP(item, nil, false, false)
+				preview, err := e.planFFP(item, nil, false, ffpBrowse)
 				if err != nil {
 					t.Fatal(err)
 				}
-				strict, err := e.planFFP(item, nil, false, true)
+				strict, err := e.planFFP(item, nil, false, ffpStrict)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -89,7 +89,7 @@ func TestAutomaticFFPPlanner(t *testing.T) {
 				}
 			}
 			e.DisableAutoFFP = true
-			if plan, err := e.planFFP(item, nil, true, true); plan != nil || err != nil {
+			if plan, err := e.planFFP(item, nil, true, ffpStrict); plan != nil || err != nil {
 				t.Fatalf("disabled planner returned %+v, %v", plan, err)
 			}
 		})
@@ -115,7 +115,7 @@ func TestAutomaticFFPStrictAudioEvidence(t *testing.T) {
 			}
 			path := ffpFixtureFile(t, &item, "t01.flac", audio)
 			item.Tracks = []catalog.Track{{Path: path}}
-			preview, err := e.planFFP(item, nil, false, false)
+			preview, err := e.planFFP(item, nil, false, ffpBrowse)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -126,7 +126,7 @@ func TestAutomaticFFPStrictAudioEvidence(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			actual, err := e.planFFP(item, nil, true, true)
+			actual, err := e.planFFP(item, nil, true, ffpStrict)
 			if tc.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("strict verification returned %v, want %q", err, tc.want)
@@ -154,15 +154,15 @@ func TestAutomaticFFPTenAcceptedSetIITracks(t *testing.T) {
 		item.Tracks = append(item.Tracks, catalog.Track{Path: path, Number: i, Disc: 2, Title: fmt.Sprintf("Revised %d", i)})
 	}
 	manifest := ffpFixtureFile(t, &item, "older.ffp", []byte("Set II/old02.flac:"+toneFingerprint+"\nSet II/t11.flac:"+toneFingerprint+"\n"))
-	if plan, err := e.planFFP(item, nil, false, false); err == nil || plan == nil || !strings.Contains(err.Error(), "Set II/old02.flac") {
+	if plan, err := e.planFFP(item, nil, false, ffpBrowse); err == nil || plan == nil || !strings.Contains(err.Error(), "Set II/old02.flac") {
 		t.Fatalf("unapproved old evidence did not block planning: %+v, %v", plan, err)
 	}
 	item.Tracks[10].Skip = true
-	preview, err := e.planFFP(item, nil, true, false)
+	preview, err := e.planFFP(item, nil, true, ffpBrowse)
 	if err != nil {
 		t.Fatal(err)
 	}
-	strict, err := e.planFFP(item, nil, true, true)
+	strict, err := e.planFFP(item, nil, true, ffpStrict)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,10 +186,10 @@ func TestAutomaticFFPCompetingFiles(t *testing.T) {
 	item.Tracks = []catalog.Track{{Path: ffpFixtureFile(t, &item, "t01.flac", audio)}}
 	first := ffpFixtureFile(t, &item, "first.ffp", []byte("t01.flac:"+toneFingerprint+"\n"))
 	second := ffpFixtureFile(t, &item, "second.ffp", []byte("t01.flac:"+toneFingerprint+"\n"))
-	if _, err := e.planFFP(item, nil, false, false); err == nil || !strings.Contains(err.Error(), "first.ffp, second.ffp") {
+	if _, err := e.planFFP(item, nil, false, ffpBrowse); err == nil || !strings.Contains(err.Error(), "first.ffp, second.ffp") {
 		t.Fatalf("competing manifests were not identified: %v", err)
 	}
-	plan, err := e.planFFP(item, nil, true, true)
+	plan, err := e.planFFP(item, nil, true, ffpStrict)
 	if err != nil || plan == nil || plan.Action != "Rebuild" || filepath.Base(plan.Path) != "recording.ffp" || plan.Remove[first] == "" || plan.Remove[second] == "" {
 		t.Fatalf("unexpected competing manifest resolution: %+v, %v", plan, err)
 	}
@@ -202,14 +202,14 @@ func TestAutomaticFFPRebuildRetainsNestedManifestLocation(t *testing.T) {
 		{Path: ffpFixtureFile(t, &item, "Set II/t01.flac", audio)},
 	}
 	manifest := ffpFixtureFile(t, &item, "Set I/show.ffp", []byte("t01.flac:"+toneFingerprint+"\n"))
-	plan, err := e.planFFP(item, nil, false, true)
+	plan, err := e.planFFP(item, nil, false, ffpStrict)
 	want := "t01.flac:" + toneFingerprint + "\n../Set II/t01.flac:" + toneFingerprint + "\n"
 	if err != nil || plan == nil || plan.Conflict != "" || plan.Action != "Rebuild" || plan.Path != manifest || string(plan.Replacement) != want {
 		t.Fatalf("nested manifest plan: %+v, %v", plan, err)
 	}
 	item.Evidence = item.Evidence[:len(item.Evidence)-1]
 	ffpFixtureFile(t, &item, "Set I/show.ffp", plan.Replacement)
-	if current, err := e.planFFP(item, nil, false, true); current != nil || err != nil {
+	if current, err := e.planFFP(item, nil, false, ffpStrict); current != nil || err != nil {
 		t.Fatalf("rebuilt nested manifest should be current: %+v, %v", current, err)
 	}
 }
@@ -219,17 +219,17 @@ func TestAutomaticFFPMismatchAndCorruptionRequireDifferentResolution(t *testing.
 	track := ffpFixtureFile(t, &item, "t01.flac", audio)
 	item.Tracks = []catalog.Track{{Path: track}}
 	ffpFixtureFile(t, &item, "old.ffp", []byte("t01.flac:9486c1ce3fcbea73ee2293a29fb9e716\n"))
-	if plan, err := e.planFFP(item, nil, false, true); plan == nil || err == nil || !strings.Contains(err.Error(), "does not match t01.flac") {
+	if plan, err := e.planFFP(item, nil, false, ffpStrict); plan == nil || err == nil || !strings.Contains(err.Error(), "does not match t01.flac") {
 		t.Fatalf("old mismatch was not flagged: %+v, %v", plan, err)
 	}
-	approved, err := e.planFFP(item, nil, true, true)
+	approved, err := e.planFFP(item, nil, true, ffpStrict)
 	if err != nil || approved == nil || approved.Action != "Rebuild" || string(approved.Replacement) != "t01.flac:"+toneFingerprint+"\n" {
 		t.Fatalf("approved mismatch was not rebuilt: %+v, %v", approved, err)
 	}
 	audio[len(audio)-1] ^= 1
 	item.Evidence = item.Evidence[1:]
 	ffpFixtureFile(t, &item, "t01.flac", audio)
-	if plan, err := e.planFFP(item, nil, true, true); plan != nil || err == nil || !strings.Contains(err.Error(), "CRC-16") {
+	if plan, err := e.planFFP(item, nil, true, ffpStrict); plan != nil || err == nil || !strings.Contains(err.Error(), "CRC-16") {
 		t.Fatalf("approval bypassed audio corruption: %+v, %v", plan, err)
 	}
 }
@@ -258,8 +258,33 @@ func TestAutomaticFFPCopyPreservesOwnedCurrentDestination(t *testing.T) {
 	if _, err := e.store.db.Exec("INSERT INTO outputs VALUES (?, ?)", target, hashBytes(owned)); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := e.planFFP(item, nil, false, true)
+	plan, err := e.planFFP(item, nil, false, ffpStrict)
 	if err != nil || plan == nil || plan.Action != "Keep" || plan.Before != hashBytes(owned) || !bytes.Equal(plan.Replacement, owned) {
 		t.Fatalf("owned manifest was not preserved through managed staging: %+v, %v", plan, err)
+	}
+}
+
+func TestCurrentFingerprintRefusesUnverifiableStreamInfo(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func([]byte)
+		want string
+	}{
+		{name: "unsupported 32-bit depth", edit: func(data []byte) { data[20] |= 1; data[21] |= 0xf0 }, want: "does not support 32-bit audio"},
+		{name: "unknown sample count", edit: func(data []byte) { data[21] &= 0xf0; clear(data[22:26]) }, want: "incomplete FLAC STREAMINFO parameters"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, item, audio := ffpFixture(t)
+			tc.edit(audio)
+			path := ffpFixtureFile(t, &item, "t01.flac", audio)
+			item.Tracks = []catalog.Track{{Path: path}}
+			ffpFixtureFile(t, &item, "current.ffp", []byte("t01.flac:"+toneFingerprint+"\n"))
+			if plan, err := e.planFFP(item, nil, false, ffpScan); plan != nil || err != nil {
+				t.Fatalf("ordinary scan changed: %+v, %v", plan, err)
+			}
+			if plan, err := e.planFFP(item, nil, true, ffpStrict); plan != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("strict verification returned %+v, %v, want %q", plan, err, tc.want)
+			}
+		})
 	}
 }

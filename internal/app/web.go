@@ -438,7 +438,7 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 	item.pcmProofs = &e.pcmProofs
 	item.Reviewed = true // Evaluate the draft as it would be applied after approval.
 	item.AutoFFP = !e.DisableAutoFFP && (v.Approve || !ffpNeedsNewApproval(previous))
-	item.FFP, err = e.planFFP(item, nil, true, true)
+	item.FFP, err = e.planFFP(item, nil, true, ffpStrict)
 	if err != nil {
 		preview.Blocker = err.Error()
 		return preview, nil

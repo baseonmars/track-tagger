@@ -10,8 +10,9 @@ import (
 )
 
 type pcmProof struct {
-	fileSHA256 string
-	pcmMD5     [16]byte
+	fileSHA256            string
+	pcmMD5                [16]byte
+	requireHeaderChecksum bool
 }
 
 // A fresh whole-file hash binds each cache hit to the exact bytes decoded
@@ -40,8 +41,11 @@ func verifyStaleFLAC(item Item, path, fileSHA256 string, fingerprints *map[strin
 	if !ok {
 		return fmt.Errorf("no independent FFP entry for %s", filepath.Base(path))
 	}
-	proof := pcmProof{fileSHA256, expected}
-	cache := item.pcmProofs
+	return item.pcmProofs.verify(path, pcmProof{fileSHA256: fileSHA256, pcmMD5: expected, requireHeaderChecksum: true})
+}
+
+// The caller must have freshly checked that the local file matches the encoded SHA256.
+func (cache *pcmVerificationCache) verify(path string, proof pcmProof) error {
 	if cache != nil {
 		cache.mu.Lock()
 		_, verified := cache.verified[proof]
@@ -50,7 +54,13 @@ func verifyStaleFLAC(item Item, path, fileSHA256 string, fingerprints *map[strin
 			return nil
 		}
 	}
-	if err := media.VerifyPCMChecksum(path, expected, fileSHA256); err != nil {
+	var err error
+	if proof.requireHeaderChecksum {
+		err = media.VerifyPCMChecksum(path, proof.pcmMD5, proof.fileSHA256)
+	} else {
+		_, err = media.VerifiedPCMChecksum(path, proof.fileSHA256, &proof.pcmMD5)
+	}
+	if err != nil {
 		return err
 	}
 	if cache != nil {
