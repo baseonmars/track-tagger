@@ -82,7 +82,7 @@ func TestNativeLauncherFilenameDraft(t *testing.T) {
 	call(user, "SendMessageW", edit, 0xc2, 1, ptr("q"))              // EM_REPLACESEL
 	requireSample("unknown filename format token %q")
 	call(user, "SendMessageW", edit, 0xb1, len(saved)-1, len(saved))
-	call(user, "SendMessageW", edit, 0x102, 'e', 1) // WM_CHAR
+	call(user, "SendMessageW", edit, 0x102, int('e'), 1) // WM_CHAR
 	requireSample("Sample filename: s1t01 Morning Dew.flac")
 
 	drafts := []struct{ format, sample string }{
