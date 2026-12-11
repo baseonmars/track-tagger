@@ -1,0 +1,964 @@
+[
+  {
+    "show_id": "ia:del mccoury band:1999-10-10",
+    "act": "Del McCoury Band",
+    "date": "1999-10-10",
+    "items": [
+      "del1999-10-10.107777.mtx.koucky.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "c24428ac6369677e86d3",
+        "item": "del1999-10-10.107777.mtx.koucky.flac16",
+        "file": "del1999-10-10.txt",
+        "url": "https://archive.org/download/del1999-10-10.107777.mtx.koucky.flac16/del1999-10-10.txt",
+        "path": "note/c24428ac6369677e86d3",
+        "sha256": "7d97e027b79389d7d9605f8042555855a916b7127e171597eb3e137213673b6d",
+        "bytes": 1454,
+        "encoding": "cp1252",
+        "codepoints": 1454,
+        "kind": "note",
+        "normalized_sha256": "32d192ba2a40231cca646ba34b212848b131601d77149376dc52dfc469e7aa99"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "del1999-10-10.107777.mtx.koucky.flac16",
+        "url": "https://archive.org/metadata/del1999-10-10.107777.mtx.koucky.flac16",
+        "sha256": "2934cffb3bddf296d88ded05ace8564136a4123e7187f8bee2b993fe90ccfc27",
+        "license_url": null,
+        "access": "not indicated",
+        "track_ids": {
+          "d1t01": [
+            "del1999-10-10d1t01.flac"
+          ],
+          "d1t02": [
+            "del1999-10-10d1t02.flac"
+          ],
+          "d1t03": [
+            "del1999-10-10d1t03.flac"
+          ],
+          "d1t04": [
+            "del1999-10-10d1t04.flac"
+          ],
+          "d1t05": [
+            "del1999-10-10d1t05.flac"
+          ],
+          "d1t06": [
+            "del1999-10-10d1t06.flac"
+          ],
+          "d1t07": [
+            "del1999-10-10d1t07.flac"
+          ],
+          "d1t08": [
+            "del1999-10-10d1t08.flac"
+          ],
+          "d1t09": [
+            "del1999-10-10d1t09.flac"
+          ],
+          "d1t10": [
+            "del1999-10-10d1t10.flac"
+          ],
+          "d1t11": [
+            "del1999-10-10d1t11.flac"
+          ],
+          "d1t12": [
+            "del1999-10-10d1t12.flac"
+          ],
+          "d1t13": [
+            "del1999-10-10d1t13.flac"
+          ],
+          "d1t14": [
+            "del1999-10-10d1t14.flac"
+          ],
+          "d2t01": [
+            "del1999-10-10d2t01.flac"
+          ],
+          "d2t02": [
+            "del1999-10-10d2t02.flac"
+          ],
+          "d2t03": [
+            "del1999-10-10d2t03.flac"
+          ],
+          "d2t04": [
+            "del1999-10-10d2t04.flac"
+          ],
+          "d2t05": [
+            "del1999-10-10d2t05.flac"
+          ],
+          "d2t06": [
+            "del1999-10-10d2t06.flac"
+          ],
+          "d2t07": [
+            "del1999-10-10d2t07.flac"
+          ],
+          "d2t08": [
+            "del1999-10-10d2t08.flac"
+          ],
+          "d2t09": [
+            "del1999-10-10d2t09.flac"
+          ],
+          "d2t10": [
+            "del1999-10-10d2t10.flac"
+          ],
+          "d2t11": [
+            "del1999-10-10d2t11.flac"
+          ],
+          "d2t12": [
+            "del1999-10-10d2t12.flac"
+          ],
+          "d2t13": [
+            "del1999-10-10d2t13.flac"
+          ],
+          "d2t14": [
+            "del1999-10-10d2t14.flac"
+          ],
+          "d2t15": [
+            "del1999-10-10d2t15.flac"
+          ],
+          "d2t16": [
+            "del1999-10-10d2t16.flac"
+          ],
+          "d2t17": [
+            "del1999-10-10d2t17.flac"
+          ],
+          "d2t18": [
+            "del1999-10-10d2t18.flac"
+          ],
+          "d2t19": [
+            "del1999-10-10d2t19.flac"
+          ],
+          "d2t20": [
+            "del1999-10-10d2t20.flac"
+          ],
+          "d2t21": [
+            "del1999-10-10d2t21.flac"
+          ]
+        },
+        "audio_files": [
+          "del1999-10-10d1t01.flac",
+          "del1999-10-10d1t02.flac",
+          "del1999-10-10d1t03.flac",
+          "del1999-10-10d1t04.flac",
+          "del1999-10-10d1t05.flac",
+          "del1999-10-10d1t06.flac",
+          "del1999-10-10d1t07.flac",
+          "del1999-10-10d1t08.flac",
+          "del1999-10-10d1t09.flac",
+          "del1999-10-10d1t10.flac",
+          "del1999-10-10d1t11.flac",
+          "del1999-10-10d1t12.flac",
+          "del1999-10-10d1t13.flac",
+          "del1999-10-10d1t14.flac",
+          "del1999-10-10d2t01.flac",
+          "del1999-10-10d2t02.flac",
+          "del1999-10-10d2t03.flac",
+          "del1999-10-10d2t04.flac",
+          "del1999-10-10d2t05.flac",
+          "del1999-10-10d2t06.flac",
+          "del1999-10-10d2t07.flac",
+          "del1999-10-10d2t08.flac",
+          "del1999-10-10d2t09.flac",
+          "del1999-10-10d2t10.flac",
+          "del1999-10-10d2t11.flac",
+          "del1999-10-10d2t12.flac",
+          "del1999-10-10d2t13.flac",
+          "del1999-10-10d2t14.flac",
+          "del1999-10-10d2t15.flac",
+          "del1999-10-10d2t16.flac",
+          "del1999-10-10d2t17.flac",
+          "del1999-10-10d2t18.flac",
+          "del1999-10-10d2t19.flac",
+          "del1999-10-10d2t20.flac",
+          "del1999-10-10d2t21.flac"
+        ],
+        "family_keys": [
+          "transferer:23eb42ef60b3c6df0c6fd8551aea4a014ff9c3634cab196a3b93a1b6cb8b4f8b",
+          "uploader:b0679e41260e5e9a7f4666be4fbd96e1b1485c50e4181d9d470fe74b5ec59dc8"
+        ]
+      }
+    ],
+    "cohort": "development",
+    "selection": "ticket-36-pinned",
+    "scope": "pinned-source-only",
+    "additional_documents": [
+      {
+        "note_id": "876f5543c5afada15ff5",
+        "item": "del1999-10-10.107777.mtx.koucky.flac16",
+        "file": "del1999-10-10.mtx.koucky-flac16.ffp",
+        "url": "https://archive.org/download/del1999-10-10.107777.mtx.koucky.flac16/del1999-10-10.mtx.koucky-flac16.ffp",
+        "path": "note/876f5543c5afada15ff5",
+        "sha256": "6081e550cb7069626ffbb109b378ba2a599862a16cce06c030f33bbd50807322",
+        "bytes": 2140,
+        "encoding": "utf-8",
+        "codepoints": 2140,
+        "kind": "technical",
+        "normalized_sha256": "df65ac5eee24f9cc708dd5e2be19db72c3629cf9b63d20bcb6c48fcc85703fdc",
+        "status": "unreviewed"
+      },
+      {
+        "note_id": "c5a8215c907fae66bb10",
+        "item": "del1999-10-10.107777.mtx.koucky.flac16",
+        "file": "del1999-10-10.mtx.koucky-flac16.md5",
+        "url": "https://archive.org/download/del1999-10-10.107777.mtx.koucky.flac16/del1999-10-10.mtx.koucky-flac16.md5",
+        "path": "note/c5a8215c907fae66bb10",
+        "sha256": "21c1373987884ed3bafcdf8582b3c0939f4a77c9d34186174a47948ec2d50cdf",
+        "bytes": 2252,
+        "encoding": "utf-8",
+        "codepoints": 2252,
+        "kind": "technical",
+        "normalized_sha256": "d25a0427fb6fd64f1442fc1a9060eb2a4fbbb271991d5fa30c7fa054f4f57f09",
+        "status": "unreviewed"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:del mccoury band:2011-03-03",
+    "act": "Del McCoury Band",
+    "date": "2011-03-03",
+    "items": [
+      "DEL2011-03-03"
+    ],
+    "notes": [
+      {
+        "note_id": "fa12b06a68b3309fae57",
+        "item": "DEL2011-03-03",
+        "file": "Del03-03-2011.txt",
+        "url": "https://archive.org/download/DEL2011-03-03/Del03-03-2011.txt",
+        "path": "note/fa12b06a68b3309fae57",
+        "sha256": "92ec1f2a434dc6457faba7764ad38ef614219ffa87baa799b83db7d833df6bd2",
+        "bytes": 689,
+        "encoding": "utf-8",
+        "codepoints": 689,
+        "kind": "note",
+        "normalized_sha256": "93ff180361eaeb3d752c8045f75ac1c3b91b5494824b2741c0fd0b4ac5035de3"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "DEL2011-03-03",
+        "url": "https://archive.org/metadata/DEL2011-03-03",
+        "sha256": "e370793bd9cd7d7fcfc2995a72458c9058a7bd2951b1f0417d910de13d03b5c9",
+        "license_url": null,
+        "access": "not indicated",
+        "track_ids": {
+          "d1t01": [
+            "Del2011-03-03d1t01.flac"
+          ],
+          "d1t02": [
+            "Del2011-03-03d1t02.flac"
+          ],
+          "d1t03": [
+            "Del2011-03-03d1t03.flac"
+          ],
+          "d1t04": [
+            "Del2011-03-03d1t04.flac"
+          ],
+          "d1t05": [
+            "Del2011-03-03d1t05.flac"
+          ],
+          "d1t06": [
+            "Del2011-03-03d1t06.flac"
+          ],
+          "d1t07": [
+            "Del2011-03-03d1t07.flac"
+          ],
+          "d1t08": [
+            "Del2011-03-03d1t08.flac"
+          ],
+          "d1t09": [
+            "Del2011-03-03d1t09.flac"
+          ],
+          "d1t10": [
+            "Del2011-03-03d1t10.flac"
+          ],
+          "d1t11": [
+            "Del2011-03-03d1t11.flac"
+          ],
+          "d1t12": [
+            "Del2011-03-03d1t12.flac"
+          ],
+          "d1t13": [
+            "Del2011-03-03d1t13.flac"
+          ],
+          "d1t14": [
+            "Del2011-03-03d1t14.flac"
+          ],
+          "d1t15": [
+            "Del2011-03-03d1t15.flac"
+          ],
+          "d1t16": [
+            "Del2011-03-03d1t16.flac"
+          ],
+          "d1t17": [
+            "Del2011-03-03d1t17.flac"
+          ],
+          "d1t18": [
+            "Del2011-03-03d1t18.flac"
+          ],
+          "d2t01": [
+            "Del2011-03-03d2t01.flac"
+          ],
+          "d2t02": [
+            "Del2011-03-03d2t02.flac"
+          ],
+          "d2t03": [
+            "Del2011-03-03d2t03.flac"
+          ],
+          "d2t04": [
+            "Del2011-03-03d2t04.flac"
+          ],
+          "d2t05": [
+            "Del2011-03-03d2t05.flac"
+          ],
+          "d2t06": [
+            "Del2011-03-03d2t06.flac"
+          ],
+          "d2t07": [
+            "Del2011-03-03d2t07.flac"
+          ],
+          "d2t08": [
+            "Del2011-03-03d2t08.flac"
+          ],
+          "d2t09": [
+            "Del2011-03-03d2t09.flac"
+          ],
+          "d2t10": [
+            "Del2011-03-03d2t10.flac"
+          ],
+          "d2t11": [
+            "Del2011-03-03d2t11.flac"
+          ]
+        },
+        "audio_files": [
+          "Del2011-03-03d1t01.flac",
+          "Del2011-03-03d1t02.flac",
+          "Del2011-03-03d1t03.flac",
+          "Del2011-03-03d1t04.flac",
+          "Del2011-03-03d1t05.flac",
+          "Del2011-03-03d1t06.flac",
+          "Del2011-03-03d1t07.flac",
+          "Del2011-03-03d1t08.flac",
+          "Del2011-03-03d1t09.flac",
+          "Del2011-03-03d1t10.flac",
+          "Del2011-03-03d1t11.flac",
+          "Del2011-03-03d1t12.flac",
+          "Del2011-03-03d1t13.flac",
+          "Del2011-03-03d1t14.flac",
+          "Del2011-03-03d1t15.flac",
+          "Del2011-03-03d1t16.flac",
+          "Del2011-03-03d1t17.flac",
+          "Del2011-03-03d1t18.flac",
+          "Del2011-03-03d2t01.flac",
+          "Del2011-03-03d2t02.flac",
+          "Del2011-03-03d2t03.flac",
+          "Del2011-03-03d2t04.flac",
+          "Del2011-03-03d2t05.flac",
+          "Del2011-03-03d2t06.flac",
+          "Del2011-03-03d2t07.flac",
+          "Del2011-03-03d2t08.flac",
+          "Del2011-03-03d2t09.flac",
+          "Del2011-03-03d2t10.flac",
+          "Del2011-03-03d2t11.flac"
+        ],
+        "family_keys": [
+          "taper:1a43172a5284dcea923565e174742c449f006b3a76ad33973a533920a71595e8",
+          "transferer:1a43172a5284dcea923565e174742c449f006b3a76ad33973a533920a71595e8",
+          "uploader:b6895223af4e0fef17460afe2cd9787a334939803eae83bc801314db8fe53e03"
+        ]
+      }
+    ],
+    "cohort": "development",
+    "selection": "ticket-36-pinned",
+    "scope": "pinned-source-only",
+    "additional_documents": [
+      {
+        "note_id": "fe3ac18f9eb7d134ccf1",
+        "item": "DEL2011-03-03",
+        "file": "DEL2011-03-03.ffp",
+        "url": "https://archive.org/download/DEL2011-03-03/DEL2011-03-03.ffp",
+        "path": "note/fe3ac18f9eb7d134ccf1",
+        "sha256": "13d26147592e120f067721eac2cea3a59baae3c20d2a1bafbef29a5e1a58cbc0",
+        "bytes": 1653,
+        "encoding": "utf-8",
+        "codepoints": 1653,
+        "kind": "technical",
+        "normalized_sha256": "2a27426d378a5a68212d0c4074338778653738e8f9d4782619fc8139b4c6d4a8",
+        "status": "unreviewed"
+      },
+      {
+        "note_id": "7144575584296a891548",
+        "item": "DEL2011-03-03",
+        "file": "DEL2011-03-03.md5",
+        "url": "https://archive.org/download/DEL2011-03-03/DEL2011-03-03.md5",
+        "path": "note/7144575584296a891548",
+        "sha256": "264be7b6a5fb406f7e36ca8fc3db28cc5e7658b1f1209d2445d0df42d535efd3",
+        "bytes": 1682,
+        "encoding": "utf-8",
+        "codepoints": 1682,
+        "kind": "technical",
+        "normalized_sha256": "65750379fa713e0dc6d22aebc24816551936fb7596974a0bf3845450009e3150",
+        "status": "unreviewed"
+      },
+      {
+        "note_id": "8d4b2fc7e4e70ca07825",
+        "item": "DEL2011-03-03",
+        "file": "fingerprint.ffp.txt",
+        "url": "https://archive.org/download/DEL2011-03-03/fingerprint.ffp.txt",
+        "path": "note/8d4b2fc7e4e70ca07825",
+        "sha256": "551d4e3fbbb1410c126946cd2b494f3da1a0fb8b27d6a1d5bee6d6e3324c4e31",
+        "bytes": 1653,
+        "encoding": "utf-8",
+        "codepoints": 1653,
+        "kind": "technical",
+        "normalized_sha256": "2a27426d378a5a68212d0c4074338778653738e8f9d4782619fc8139b4c6d4a8",
+        "status": "unreviewed"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:railroad earth:2025-07-06",
+    "act": "Railroad Earth",
+    "date": "2025-07-06",
+    "items": [
+      "rre2025-07-06.AKG314"
+    ],
+    "notes": [
+      {
+        "note_id": "ab74bdb5ba5eac0fd7aa",
+        "item": "rre2025-07-06.AKG314",
+        "file": "RRE2025-07-06.txt",
+        "url": "https://archive.org/download/rre2025-07-06.AKG314/RRE2025-07-06.txt",
+        "path": "note/ab74bdb5ba5eac0fd7aa",
+        "sha256": "d4b7c315d0d64b62d93bb9e4bdabaf663ed8a42452c8508124577ebaed85b5d6",
+        "bytes": 544,
+        "encoding": "utf-8",
+        "codepoints": 538,
+        "kind": "note",
+        "normalized_sha256": "79658adb6a11ded81dbbc6c5f2993e96a0e32821c8173c6f91011e99f812f986"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "rre2025-07-06.AKG314",
+        "url": "https://archive.org/metadata/rre2025-07-06.AKG314",
+        "sha256": "63ebd3e4c452ed6a454922bc2c82586a4ba4f6e4a68be296a4db17c1476b07a5",
+        "license_url": null,
+        "access": "not indicated",
+        "track_ids": {
+          "tr01": [
+            "RRE2025-07-06_tr01.flac"
+          ],
+          "tr02": [
+            "RRE2025-07-06_tr02.flac"
+          ],
+          "tr03": [
+            "RRE2025-07-06_tr03.flac"
+          ],
+          "tr04": [
+            "RRE2025-07-06_tr04.flac"
+          ],
+          "tr05": [
+            "RRE2025-07-06_tr05.flac"
+          ],
+          "tr06": [
+            "RRE2025-07-06_tr06.flac"
+          ],
+          "tr07": [
+            "RRE2025-07-06_tr07.flac"
+          ]
+        },
+        "audio_files": [
+          "RRE2025-07-06_tr01.flac",
+          "RRE2025-07-06_tr02.flac",
+          "RRE2025-07-06_tr03.flac",
+          "RRE2025-07-06_tr04.flac",
+          "RRE2025-07-06_tr05.flac",
+          "RRE2025-07-06_tr06.flac",
+          "RRE2025-07-06_tr07.flac"
+        ],
+        "family_keys": [
+          "taper:b300ea729b881ea75abe60a342d548cb239b7078731e6d4224680815978f2f58",
+          "transferer:b300ea729b881ea75abe60a342d548cb239b7078731e6d4224680815978f2f58",
+          "uploader:82a21ac7f2c3e18e62d7bd7f4259cd4e2977b5ce8e4a09844e54f8b51181443a"
+        ]
+      }
+    ],
+    "cohort": "development",
+    "selection": "ticket-36-pinned",
+    "scope": "pinned-source-only",
+    "additional_documents": [
+      {
+        "note_id": "8f0fafb3e737a191b87e",
+        "item": "rre2025-07-06.AKG314",
+        "file": "RRE2025-07-06.md5",
+        "url": "https://archive.org/download/rre2025-07-06.AKG314/RRE2025-07-06.md5",
+        "path": "note/8f0fafb3e737a191b87e",
+        "sha256": "f7b6c8b7946f07f87d88504f7b53d44ad522a8486f17af77af846c4ac80a979b",
+        "bytes": 413,
+        "encoding": "utf-8",
+        "codepoints": 413,
+        "kind": "technical",
+        "normalized_sha256": "d111155d1afdcbb082381239feb88354137d2a7784c0f5c5f0da1d0353698283",
+        "status": "unreviewed"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:ween:2024-08-04",
+    "act": "Ween",
+    "date": "2024-08-04",
+    "items": [
+      "ween2024-08-04"
+    ],
+    "notes": [
+      {
+        "note_id": "4a01d5fb4177c736eb7e",
+        "item": "ween2024-08-04",
+        "file": "Info.txt",
+        "url": "https://archive.org/download/ween2024-08-04/Info.txt",
+        "path": "note/4a01d5fb4177c736eb7e",
+        "sha256": "937d08d40fea5ff230898796ef760641b88eaac525a9acb829be587b3d336299",
+        "bytes": 937,
+        "encoding": "utf-8",
+        "codepoints": 937,
+        "kind": "note",
+        "normalized_sha256": "f5cc7d6be7d92650008b70acd6090320780c7765b6462add0ba437d97b2e2799"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "ween2024-08-04",
+        "url": "https://archive.org/metadata/ween2024-08-04",
+        "sha256": "6e5f028693d44e301b1020f1bfc0b106cd98f6a95da566707c27751214c8cbae",
+        "license_url": null,
+        "access": "not indicated",
+        "track_ids": {
+          "01": [
+            "01 Intro.flac"
+          ],
+          "02": [
+            "02 The Mollusk.flac"
+          ],
+          "03": [
+            "03 Spinal Meningitis.flac"
+          ],
+          "04": [
+            "04 Polka Dot Tail.flac"
+          ],
+          "05": [
+            "05 Marble Tulip Juicy Tree.flac"
+          ],
+          "06": [
+            "06 Transdermal Celebration.flac"
+          ],
+          "07": [
+            "07 Mononucleosis.flac"
+          ],
+          "08": [
+            "08 The Stallion, Part 1.flac"
+          ],
+          "09": [
+            "09 Object.flac"
+          ],
+          "10": [
+            "10 Roses Are Free.flac"
+          ],
+          "11": [
+            "11 Bananas and Blow.flac"
+          ],
+          "12": [
+            "12 I Don't Want It.flac"
+          ],
+          "13": [
+            "13 Chocolate Town.flac"
+          ],
+          "14": [
+            "14 Cornbread Red.flac"
+          ],
+          "15": [
+            "15 Piss Up a Rope.flac"
+          ],
+          "16": [
+            "16 Buckingham Green.flac"
+          ],
+          "17": [
+            "17 How High Can You Fly.flac"
+          ],
+          "18": [
+            "18 Ice Castles.flac"
+          ],
+          "19": [
+            "19 Final Alarm.flac"
+          ],
+          "20": [
+            "20 Did You See Me?.flac"
+          ],
+          "21": [
+            "21 Transitions.flac"
+          ],
+          "22": [
+            "22 My Own Bare Hands.flac"
+          ],
+          "23": [
+            "23 Exactly Where I'm At.flac"
+          ],
+          "24": [
+            "24 Your Party.flac"
+          ],
+          "25": [
+            "25 Frank.flac"
+          ],
+          "26": [
+            "26 Tender Situation.flac"
+          ],
+          "27": [
+            "27 Touch My Tooter.flac"
+          ],
+          "28": [
+            "28 Take Me Away.flac"
+          ],
+          "29": [
+            "29 Ocean Man.flac"
+          ],
+          "30": [
+            "30 Vallejo.flac"
+          ],
+          "31": [
+            "31 Encore.flac"
+          ],
+          "32": [
+            "32 Suckin the Blood From the Devil's Dick.flac"
+          ],
+          "33": [
+            "33 Birthday Boy.flac"
+          ],
+          "34": [
+            "34 Drifter in the Dark.flac"
+          ]
+        },
+        "audio_files": [
+          "01 Intro.flac",
+          "02 The Mollusk.flac",
+          "03 Spinal Meningitis.flac",
+          "04 Polka Dot Tail.flac",
+          "05 Marble Tulip Juicy Tree.flac",
+          "06 Transdermal Celebration.flac",
+          "07 Mononucleosis.flac",
+          "08 The Stallion, Part 1.flac",
+          "09 Object.flac",
+          "10 Roses Are Free.flac",
+          "11 Bananas and Blow.flac",
+          "12 I Don't Want It.flac",
+          "13 Chocolate Town.flac",
+          "14 Cornbread Red.flac",
+          "15 Piss Up a Rope.flac",
+          "16 Buckingham Green.flac",
+          "17 How High Can You Fly.flac",
+          "18 Ice Castles.flac",
+          "19 Final Alarm.flac",
+          "20 Did You See Me?.flac",
+          "21 Transitions.flac",
+          "22 My Own Bare Hands.flac",
+          "23 Exactly Where I'm At.flac",
+          "24 Your Party.flac",
+          "25 Frank.flac",
+          "26 Tender Situation.flac",
+          "27 Touch My Tooter.flac",
+          "28 Take Me Away.flac",
+          "29 Ocean Man.flac",
+          "30 Vallejo.flac",
+          "31 Encore.flac",
+          "32 Suckin the Blood From the Devil's Dick.flac",
+          "33 Birthday Boy.flac",
+          "34 Drifter in the Dark.flac"
+        ],
+        "family_keys": [
+          "taper:f1bae04cbe5441924814dd19133f6665eb6a404843cff70fffcbd38c4ee8c7fc",
+          "transferer:f1bae04cbe5441924814dd19133f6665eb6a404843cff70fffcbd38c4ee8c7fc",
+          "uploader:2b1f290044d4313725a9b2c93e9e70df898332564cc20e0c8a23d957ac559edf"
+        ]
+      }
+    ],
+    "cohort": "development",
+    "selection": "ticket-36-pinned",
+    "scope": "pinned-source-only",
+    "additional_documents": []
+  },
+  {
+    "show_id": "ia:dinosaurs:1982-12-31",
+    "act": "Dinosaurs",
+    "date": "1982-12-31",
+    "items": [
+      "dinos1982-12-31.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "05b1a685b109064429b2",
+        "item": "dinos1982-12-31.flac16",
+        "file": "dinos1982-12-31info.txt",
+        "url": "https://archive.org/download/dinos1982-12-31.flac16/dinos1982-12-31info.txt",
+        "path": "note/05b1a685b109064429b2",
+        "sha256": "f1dfba707c2d915bbdd4d956d511e38fe4637713162578902e776b18e032db50",
+        "bytes": 1948,
+        "encoding": "utf-8",
+        "codepoints": 1948,
+        "kind": "note",
+        "normalized_sha256": "1f3ae4673a52d4135497b59a20d4e47f4f72511187822c7a0700bad035a43da4"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "dinos1982-12-31.flac16",
+        "url": "https://archive.org/metadata/dinos1982-12-31.flac16",
+        "sha256": "3ca69e4bbba5e72b3f7aca266bc790e2fd37ecea87a96aa24e5335af9ebb1401",
+        "license_url": null,
+        "access": "not indicated",
+        "track_ids": {
+          "d1t01": [
+            "dinos1982-12-31d1t01.flac"
+          ],
+          "d1t02": [
+            "dinos1982-12-31d1t02.flac"
+          ],
+          "d1t03": [
+            "dinos1982-12-31d1t03.flac"
+          ],
+          "d1t04": [
+            "dinos1982-12-31d1t04.flac"
+          ],
+          "d1t05": [
+            "dinos1982-12-31d1t05.flac"
+          ],
+          "d1t06": [
+            "dinos1982-12-31d1t06.flac"
+          ],
+          "d1t07": [
+            "dinos1982-12-31d1t07.flac"
+          ],
+          "d1t08": [
+            "dinos1982-12-31d1t08.flac"
+          ],
+          "d1t09": [
+            "dinos1982-12-31d1t09.flac"
+          ],
+          "d1t10": [
+            "dinos1982-12-31d1t10.flac"
+          ],
+          "d1t11": [
+            "dinos1982-12-31d1t11.flac"
+          ],
+          "d1t12": [
+            "dinos1982-12-31d1t12.flac"
+          ]
+        },
+        "audio_files": [
+          "dinos1982-12-31d1t01.flac",
+          "dinos1982-12-31d1t02.flac",
+          "dinos1982-12-31d1t03.flac",
+          "dinos1982-12-31d1t04.flac",
+          "dinos1982-12-31d1t05.flac",
+          "dinos1982-12-31d1t06.flac",
+          "dinos1982-12-31d1t07.flac",
+          "dinos1982-12-31d1t08.flac",
+          "dinos1982-12-31d1t09.flac",
+          "dinos1982-12-31d1t10.flac",
+          "dinos1982-12-31d1t11.flac",
+          "dinos1982-12-31d1t12.flac"
+        ],
+        "family_keys": [
+          "taper:b23a6a8439c0dde5515893e7c90c1e3233b8616e634470f20dc4928bcf3609bc",
+          "transferer:26886fca9adeae812b874fcd2342b5dd8f6f29cdbf655a12aae9722e30ea43c9",
+          "uploader:1e6c76d4337964d65040f22b1bb0d175910ef5806a72492b4bdca962e92095fb"
+        ]
+      }
+    ],
+    "cohort": "development",
+    "selection": "ticket-36-pinned",
+    "scope": "pinned-source-only",
+    "additional_documents": [
+      {
+        "note_id": "603b846633c04ac0b9bc",
+        "item": "dinos1982-12-31.flac16",
+        "file": "dinos1982-12-31.md5",
+        "url": "https://archive.org/download/dinos1982-12-31.flac16/dinos1982-12-31.md5",
+        "path": "note/603b846633c04ac0b9bc",
+        "sha256": "44d12491342a9b2ef8d9192330afb467d4233c78859c4cb0a06b05b8b32c27bb",
+        "bytes": 732,
+        "encoding": "utf-8",
+        "codepoints": 732,
+        "kind": "technical",
+        "normalized_sha256": "d31f990a8a4d759f8016c2204c3164694cd89085a1ad55a3efbb1111d12fdee7",
+        "status": "unreviewed"
+      },
+      {
+        "note_id": "f545a05da6ed159072c8",
+        "item": "dinos1982-12-31.flac16",
+        "file": "dinos1982-12-31ffp.txt",
+        "url": "https://archive.org/download/dinos1982-12-31.flac16/dinos1982-12-31ffp.txt",
+        "path": "note/f545a05da6ed159072c8",
+        "sha256": "8a4c7283d6024127b9929e8675e32110691da4c5aaae6ec90aaf8b348501f330",
+        "bytes": 720,
+        "encoding": "utf-8",
+        "codepoints": 720,
+        "kind": "technical",
+        "normalized_sha256": "57764a164f60cda1b3340936acd1c77ec94e5104f9da247d970548dbc6f8223c",
+        "status": "unreviewed"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:vulfpeck:2016-04-30",
+    "act": "Vulfpeck",
+    "date": "2016-04-30",
+    "items": [
+      "Vulfpeck2016-04-30.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "c46a547db74ff7cfc536",
+        "item": "Vulfpeck2016-04-30.flac16",
+        "file": "Vulfpeck-2016-04-30ShortsBreweryBellaireMi.txt",
+        "url": "https://archive.org/download/Vulfpeck2016-04-30.flac16/Vulfpeck-2016-04-30ShortsBreweryBellaireMi.txt",
+        "path": "note/c46a547db74ff7cfc536",
+        "sha256": "ecfd108b1d94a535c6879d624709c030d11aa98be06c10dc5068e3005c23090b",
+        "bytes": 725,
+        "encoding": "cp1252",
+        "codepoints": 725,
+        "kind": "note",
+        "normalized_sha256": "dc6cbc47f1c7b27ab522369afd47afd0d7c242cfdce99b5c2ae1c95b6544fc09"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "Vulfpeck2016-04-30.flac16",
+        "url": "https://archive.org/metadata/Vulfpeck2016-04-30.flac16",
+        "sha256": "59cf549bc73b9ec1be52fcf761ee9b3f6a726d42a772b83d52815f48cc133b59",
+        "license_url": null,
+        "access": "not indicated",
+        "track_ids": {
+          "01": [
+            "01Intro.flac"
+          ],
+          "02": [
+            "02ConsciousClub.flac"
+          ],
+          "03": [
+            "03Outro.flac"
+          ],
+          "04": [
+            "04FugueState.flac"
+          ],
+          "05": [
+            "05compressionAle.flac"
+          ],
+          "06": [
+            "06CoryWong.flac"
+          ],
+          "07": [
+            "07wellIntonatedThree-partHarmony.flac"
+          ],
+          "08": [
+            "08BackPocket.flac"
+          ],
+          "09": [
+            "09MyFirstCar.flac"
+          ],
+          "10": [
+            "10introduceJoeShort.flac"
+          ],
+          "11": [
+            "11PushThLittleDaisies.flac"
+          ],
+          "12": [
+            "12analogy.flac"
+          ],
+          "13": [
+            "13UpOnCrippleCreek.flac"
+          ],
+          "14": [
+            "14FlyLikeAnEagle.flac"
+          ],
+          "15": [
+            "15heroOfLiveMusic.flac"
+          ],
+          "16": [
+            "16WorkingForTheWeekend.flac"
+          ],
+          "18": [
+            "18WaitForTheMoment.flac"
+          ],
+          "19": [
+            "19FunkyDuck.flac"
+          ],
+          "20": [
+            "20ChristmasInLa.flac"
+          ],
+          "21": [
+            "21Beastly.flac"
+          ],
+          "22": [
+            "22ItGetsFunkier.flac"
+          ],
+          "23": [
+            "23Skymall-OutroReprise.flac"
+          ]
+        },
+        "audio_files": [
+          "01Intro.flac",
+          "02ConsciousClub.flac",
+          "03Outro.flac",
+          "04FugueState.flac",
+          "05compressionAle.flac",
+          "06CoryWong.flac",
+          "07wellIntonatedThree-partHarmony.flac",
+          "08BackPocket.flac",
+          "09MyFirstCar.flac",
+          "10introduceJoeShort.flac",
+          "11PushThLittleDaisies.flac",
+          "12analogy.flac",
+          "13UpOnCrippleCreek.flac",
+          "14FlyLikeAnEagle.flac",
+          "15heroOfLiveMusic.flac",
+          "16WorkingForTheWeekend.flac",
+          "171612.flac",
+          "18WaitForTheMoment.flac",
+          "19FunkyDuck.flac",
+          "20ChristmasInLa.flac",
+          "21Beastly.flac",
+          "22ItGetsFunkier.flac",
+          "23Skymall-OutroReprise.flac"
+        ],
+        "family_keys": [
+          "taper:bbda8ece54b100f384b5effc6462f565c32c7790ec91db87222bcb35c528809e",
+          "uploader:81f7d7c19f60a2d2ea33502fede8feca61074004d491050f081ac44ce1477888"
+        ]
+      }
+    ],
+    "cohort": "development",
+    "selection": "ticket-36-pinned",
+    "scope": "pinned-source-only",
+    "additional_documents": [
+      {
+        "note_id": "6e25596e69d91615f3e6",
+        "item": "Vulfpeck2016-04-30.flac16",
+        "file": "Vulfpeck-2016-04-30ShortsBreweryBellaireMi.ffp",
+        "url": "https://archive.org/download/Vulfpeck2016-04-30.flac16/Vulfpeck-2016-04-30ShortsBreweryBellaireMi.ffp",
+        "path": "note/6e25596e69d91615f3e6",
+        "sha256": "17b26bc8b636b039e0337685e12312c19468cba12dbd8093d175b960eb6cf3d2",
+        "bytes": 1334,
+        "encoding": "utf-8",
+        "codepoints": 1334,
+        "kind": "technical",
+        "normalized_sha256": "a666cf93ce0d91ca885bb216509e080a2b4b3abe058544608564075845caa76f",
+        "status": "unreviewed"
+      }
+    ]
+  }
+]
