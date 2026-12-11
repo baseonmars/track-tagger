@@ -71,6 +71,7 @@ func (w WebBackend) List(ctx context.Context) ([]webui.Recording, error) {
 }
 func webRecord(r Item) webui.Recording {
 	out := webui.Recording{ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, NoShowNotes: r.NoShowNotes, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, FilenameFormat: effectiveFilenameFormat(r.FilenameFormat), Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, ManifestIssues: r.ManifestIssues}
+	out.PendingRecovery = r.pendingRecovery
 	out.UnresolvedFFP = slices.ContainsFunc(r.ManifestIssues, func(issue catalog.ManifestIssue) bool {
 		return strings.EqualFold(filepath.Ext(issue.Path), ".ffp")
 	})
@@ -188,6 +189,11 @@ func (w WebBackend) SaveReview(ctx context.Context, id string, v webui.Review) e
 	if err := w.E.OpenStorage(); err != nil {
 		return err
 	}
+	unlock, err := w.E.lockReviewSave(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	base, err := w.E.recording(id)
 	if err != nil {
 		return err
@@ -279,11 +285,22 @@ func (w WebBackend) History(ctx context.Context) ([]webui.Job, error) {
 		return nil, err
 	}
 	jobs, err := w.E.store.History()
+	if err != nil {
+		return nil, err
+	}
+	pending, err := w.E.store.pendingRenameJobs("", "")
+	if err != nil {
+		return nil, err
+	}
+	byJob := make(map[string][]pendingRename, len(pending))
+	for _, batch := range pending {
+		byJob[batch.job] = append(byJob[batch.job], batch)
+	}
 	var out []webui.Job
 	for _, j := range jobs {
-		out = append(out, webui.Job{ID: j.ID, RecordingID: j.RecordingID, Status: j.Status, Summary: j.Summary})
+		out = append(out, webui.Job{ID: j.ID, RecordingID: j.RecordingID, Status: j.Status, Summary: j.Summary, PendingRecovery: w.E.pendingRecoveryMessage(byJob[j.ID])})
 	}
-	return out, err
+	return out, nil
 }
 
 // ApplyReview binds both actions to the submitted page and fresh source evidence.

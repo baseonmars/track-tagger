@@ -59,8 +59,8 @@ func (e *Engine) completedState(id string) (completedPreviewState, bool) {
 		LEFT JOIN reviews r ON r.id = recording.id
 		WHERE NOT EXISTS (SELECT 1 FROM holds WHERE id = recording.id)
 		AND NOT EXISTS (SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
-			WHERE source=? AND mode=? AND (mode!='copy' OR destination=?) AND jobs.recording=recording.id)
-	`, e.completionKey(id), notesSignatureSetting, id, e.Source, e.Mode, e.Destination).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled)
+			WHERE source=? AND jobs.recording=recording.id)
+	`, e.completionKey(id), notesSignatureSetting, id, e.Source).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled)
 	state.Review = sha256.Sum256(review)
 	return state, err == nil
 }
