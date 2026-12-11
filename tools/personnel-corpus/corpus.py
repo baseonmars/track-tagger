@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 BASE = "https://archive.org"
 DOCS = Path(__file__).resolve().parents[2] / "docs/research/personnel-corpus"
 LIMIT = 256 * 1024
+NOTE_SUFFIXES = {".txt", ".md5", ".ffp", ".st5"}
 SEED = "track-tagger-personnel-37-v1"
 QUERY = "collection:etree AND addeddate:[2026-01-01 TO 2026-12-11]"
 FIELD_NAMES = ["identifier", "creator", "date", "collection"]
@@ -88,6 +89,8 @@ def archive_url(item, name):
 
 
 def note(root, item, name, expected=None, cache=None, legacy_technical_screen=False):
+    if Path(name).suffix.casefold() not in NOTE_SUFFIXES:
+        raise ValueError("source is not a recognized note or technical text file")
     url = archive_url(item, name)
     identifier = digest(f"{item}/{name}".encode())[:20]
     path = root / "note" / identifier
@@ -235,7 +238,7 @@ def acquire_item(root, row, legacy_technical_screen=False):
             raise ValueError("restricted item")
         for file in sorted(files, key=lambda record: record["name"]):
             name = file["name"]
-            if not name.lower().endswith((".txt", ".md5", ".ffp", ".st5")):
+            if Path(name).suffix.casefold() not in NOTE_SUFFIXES:
                 continue
             if str(file.get("private", "")).lower() in {"true", "1"}:
                 result["failures"].append({"file": name, "error": "restricted file"})

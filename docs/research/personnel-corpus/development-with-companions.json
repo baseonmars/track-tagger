@@ -32,7 +32,7 @@
         "codepoints": 2140,
         "kind": "technical",
         "normalized_sha256": "df65ac5eee24f9cc708dd5e2be19db72c3629cf9b63d20bcb6c48fcc85703fdc",
-        "status": "unreviewed"
+        "status": "adjudicated"
       },
       {
         "note_id": "c5a8215c907fae66bb10",
@@ -46,7 +46,7 @@
         "codepoints": 2252,
         "kind": "technical",
         "normalized_sha256": "d25a0427fb6fd64f1442fc1a9060eb2a4fbbb271991d5fa30c7fa054f4f57f09",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ],
     "status": "available",
@@ -223,7 +223,7 @@
         "codepoints": 2140,
         "kind": "technical",
         "normalized_sha256": "df65ac5eee24f9cc708dd5e2be19db72c3629cf9b63d20bcb6c48fcc85703fdc",
-        "status": "unreviewed"
+        "status": "adjudicated"
       },
       {
         "note_id": "c5a8215c907fae66bb10",
@@ -237,7 +237,7 @@
         "codepoints": 2252,
         "kind": "technical",
         "normalized_sha256": "d25a0427fb6fd64f1442fc1a9060eb2a4fbbb271991d5fa30c7fa054f4f57f09",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ]
   },
@@ -274,7 +274,7 @@
         "codepoints": 1653,
         "kind": "technical",
         "normalized_sha256": "2a27426d378a5a68212d0c4074338778653738e8f9d4782619fc8139b4c6d4a8",
-        "status": "unreviewed"
+        "status": "adjudicated"
       },
       {
         "note_id": "7144575584296a891548",
@@ -288,7 +288,7 @@
         "codepoints": 1682,
         "kind": "technical",
         "normalized_sha256": "65750379fa713e0dc6d22aebc24816551936fb7596974a0bf3845450009e3150",
-        "status": "unreviewed"
+        "status": "adjudicated"
       },
       {
         "note_id": "8d4b2fc7e4e70ca07825",
@@ -302,7 +302,7 @@
         "codepoints": 1653,
         "kind": "technical",
         "normalized_sha256": "2a27426d378a5a68212d0c4074338778653738e8f9d4782619fc8139b4c6d4a8",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ],
     "status": "available",
@@ -456,7 +456,7 @@
         "codepoints": 1653,
         "kind": "technical",
         "normalized_sha256": "2a27426d378a5a68212d0c4074338778653738e8f9d4782619fc8139b4c6d4a8",
-        "status": "unreviewed"
+        "status": "adjudicated"
       },
       {
         "note_id": "7144575584296a891548",
@@ -470,7 +470,7 @@
         "codepoints": 1682,
         "kind": "technical",
         "normalized_sha256": "65750379fa713e0dc6d22aebc24816551936fb7596974a0bf3845450009e3150",
-        "status": "unreviewed"
+        "status": "adjudicated"
       },
       {
         "note_id": "8d4b2fc7e4e70ca07825",
@@ -484,7 +484,7 @@
         "codepoints": 1653,
         "kind": "technical",
         "normalized_sha256": "2a27426d378a5a68212d0c4074338778653738e8f9d4782619fc8139b4c6d4a8",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ]
   },
@@ -521,7 +521,7 @@
         "codepoints": 413,
         "kind": "technical",
         "normalized_sha256": "d111155d1afdcbb082381239feb88354137d2a7784c0f5c5f0da1d0353698283",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ],
     "status": "available",
@@ -587,7 +587,7 @@
         "codepoints": 413,
         "kind": "technical",
         "normalized_sha256": "d111155d1afdcbb082381239feb88354137d2a7784c0f5c5f0da1d0353698283",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ]
   },
@@ -806,7 +806,7 @@
         "codepoints": 732,
         "kind": "technical",
         "normalized_sha256": "d31f990a8a4d759f8016c2204c3164694cd89085a1ad55a3efbb1111d12fdee7",
-        "status": "unreviewed"
+        "status": "adjudicated"
       },
       {
         "note_id": "f545a05da6ed159072c8",
@@ -820,7 +820,7 @@
         "codepoints": 720,
         "kind": "technical",
         "normalized_sha256": "57764a164f60cda1b3340936acd1c77ec94e5104f9da247d970548dbc6f8223c",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ],
     "status": "available",
@@ -906,7 +906,7 @@
         "codepoints": 732,
         "kind": "technical",
         "normalized_sha256": "d31f990a8a4d759f8016c2204c3164694cd89085a1ad55a3efbb1111d12fdee7",
-        "status": "unreviewed"
+        "status": "adjudicated"
       },
       {
         "note_id": "f545a05da6ed159072c8",
@@ -920,7 +920,7 @@
         "codepoints": 720,
         "kind": "technical",
         "normalized_sha256": "57764a164f60cda1b3340936acd1c77ec94e5104f9da247d970548dbc6f8223c",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ]
   },
@@ -957,7 +957,7 @@
         "codepoints": 1334,
         "kind": "technical",
         "normalized_sha256": "a666cf93ce0d91ca885bb216509e080a2b4b3abe058544608564075845caa76f",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ],
     "status": "available",
@@ -1083,7 +1083,7 @@
         "codepoints": 1334,
         "kind": "technical",
         "normalized_sha256": "a666cf93ce0d91ca885bb216509e080a2b4b3abe058544608564075845caa76f",
-        "status": "unreviewed"
+        "status": "adjudicated"
       }
     ]
   }
