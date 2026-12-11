@@ -536,6 +536,15 @@ func TestFilenameSettingsPreviewAndSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	page := httptest.NewRecorder()
+	h.ServeHTTP(page, httptest.NewRequest("GET", "http://localhost/settings", nil))
+	body := page.Body.String()
+	field := strings.Index(body, `id="filename-format"`)
+	example := strings.Index(body, "01 Morning Dew.flac")
+	help := strings.Index(body, `id="filename-numbering"`)
+	if page.Code != 200 || field < 0 || example <= field || help <= example {
+		t.Fatalf("settings must render the saved format and its sample before the token help (status %d)", page.Code)
+	}
 	form := url.Values{"csrf": {csrfFrom(t, h)}, "filename_format": {"%d - %n %t.%e"}}
 	if w := post(h, "/settings/filename-example", form, "http://localhost"); w.Code != 200 || w.Body.String() != "1977-05-08 - t01 Morning Dew.flac" || b.format != "%n %t.%e" {
 		t.Fatalf("example: %d %q", w.Code, w.Body.String())

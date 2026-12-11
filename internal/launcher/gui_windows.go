@@ -214,6 +214,15 @@ func scrollFocusedControlIntoView() {
 	call(user, "GetWindowRect", focus, unsafe.Pointer(&bounds))
 	call(user, "MapWindowPoints", 0, win, unsafe.Pointer(&bounds), 2)
 	call(user, "GetClientRect", win, unsafe.Pointer(&client))
+	if focus == controls[filenameFormatEdit] {
+		var sample rect
+		if call(user, "GetWindowRect", controls[filenameFormatExampleLabel], unsafe.Pointer(&sample)) != 0 {
+			call(user, "MapWindowPoints", 0, win, unsafe.Pointer(&sample), 2)
+			if sample.bottom-bounds.top <= client.bottom-client.top {
+				bounds.bottom = sample.bottom
+			}
+		}
+	}
 	if bounds.top < client.top {
 		scrollTo(scrollPosition + int(bounds.top-client.top))
 	} else if bounds.bottom > client.bottom {
@@ -708,9 +717,9 @@ var noteSuggestionsPath string
 
 func launcherContentHeight(showDetails bool) int {
 	if showDetails {
-		return 767
+		return 820
 	}
-	return 650
+	return 703
 }
 
 // The live form can contain folder and mode edits that have not been saved together.
@@ -763,10 +772,12 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	add(34, "STATIC", "Filename format", 0, 20, 378, 145, 27)
 	add(filenameFormatEdit, "EDIT", "", 0x810080, 165, 375, 285, 28)
 	add(filenameFormatSave, "BUTTON", "Save format", 0x10000, 460, 375, 115, 28)
-	add(filenameFormatReset, "BUTTON", "Reset to default", 0x10000, 585, 375, 135, 28)
-	add(35, "STATIC", "%n track   %D d1t01   %s s1t01   %t title   %a album   %d date   %e extension   %% percent", 0, 20, 408, 700, 24)
-	add(filenameFormatExampleLabel, "STATIC", "", 0x4000, 20, 432, 700, 24)
-	add(33, "STATIC", "Copy and Update process eligible recordings after they settle. Conflicting evidence requires review.", 0, 20, 457, 700, 42)
+	add(filenameFormatReset, "BUTTON", "Restore default", 0x10000, 585, 375, 135, 28)
+	// A read-only multiline edit wraps long filenames and lets users select and
+	// scroll the full sample with the keyboard or mouse.
+	add(filenameFormatExampleLabel, "EDIT", "", 0xa10804, 20, 408, 700, 49)
+	add(35, "STATIC", filenameNumberingHelp+"\r\n%D disc/track   %s set/track   %t title   %a album   %d date   %e extension   %% percent", 0x80, 20, 462, 700, 45)
+	add(33, "STATIC", "Copy and Update process eligible recordings after they settle. Conflicting evidence requires review.", 0, 20, 510, 700, 42)
 	label := "Start preview"
 	if config.Mode == app.Copy {
 		label = "Start copying eligible recordings"
@@ -774,22 +785,22 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	if config.Mode == app.Write {
 		label = "Start updating originals"
 	}
-	add(10, "BUTTON", label, 0x10001, 20, 505, 350, 32)
-	add(11, "BUTTON", "Stop", 0x10000, 380, 505, 90, 32)
-	add(12, "BUTTON", "Open browser", 0x10000, 480, 505, 140, 32)
-	add(14, "BUTTON", "Quit", 0x10000, 630, 505, 90, 32)
-	add(20, "STATIC", "Stopped", 0, 20, 547, 700, 24)
-	add(21, "EDIT", "Choose folders and click Start.", 0x808080, 20, 573, 700, 27)
-	add(15, "BUTTON", "Show details", 0x10000, 20, 610, 140, 28)
-	add(16, "BUTTON", "Help", 0x10000, 170, 610, 100, 28)
-	add(36, "STATIC", "When window closes", 0, 285, 613, 160, 25)
-	add(closeActionCombo, "COMBOBOX", "", 0x10003, 452, 610, 268, 105)
+	add(10, "BUTTON", label, 0x10001, 20, 558, 350, 32)
+	add(11, "BUTTON", "Stop", 0x10000, 380, 558, 90, 32)
+	add(12, "BUTTON", "Open browser", 0x10000, 480, 558, 140, 32)
+	add(14, "BUTTON", "Quit", 0x10000, 630, 558, 90, 32)
+	add(20, "STATIC", "Stopped", 0, 20, 600, 700, 24)
+	add(21, "EDIT", "Choose folders and click Start.", 0x808080, 20, 626, 700, 27)
+	add(15, "BUTTON", "Show details", 0x10000, 20, 663, 140, 28)
+	add(16, "BUTTON", "Help", 0x10000, 170, 663, 100, 28)
+	add(36, "STATIC", "When window closes", 0, 285, 666, 160, 25)
+	add(closeActionCombo, "COMBOBOX", "", 0x10003, 452, 663, 268, 105)
 	for _, choice := range []string{"Keep running in the system tray", "Quit Track Tagger"} {
 		call(user, "SendMessageW", controls[closeActionCombo], 0x143, 0, choice) // CB_ADDSTRING
 	}
 	selectCloseAction()
-	add(22, "EDIT", "", 0xa10844, 20, 650, 700, 65)
-	add(13, "BUTTON", "Copy details", 0x10000, 580, 725, 140, 28)
+	add(22, "EDIT", "", 0xa10844, 20, 703, 700, 65)
+	add(13, "BUTTON", "Copy details", 0x10000, 580, 778, 140, 28)
 	call(user, "ShowWindow", controls[22], 0)
 	call(user, "ShowWindow", controls[13], 0)
 }

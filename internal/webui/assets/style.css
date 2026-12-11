@@ -64,6 +64,32 @@ html[data-layout=compact] main:has(#recording-library)>.intro{margin:0 0 6px;fon
 #review-help { white-space:pre-line; }
 
 .artwork select { font-size:.85rem; }
+
+.filename-format-preview {
+  margin: .55rem 0 .85rem;
+  padding: .55rem .75rem;
+  border-left: 3px solid #839876;
+  background: #f7f7f2;
+  overflow-wrap: anywhere;
+}
+.filename-format-preview strong {
+  font-size: .85rem;
+}
+#filename-example {
+  min-block-size: 1lh;
+}
+#filename-example-name {
+  white-space: pre-wrap;
+}
+#filename-example-message {
+  color: #8c321d;
+}
+.filename-format-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
 #artwork-preview img { display:block; max-width:100%; max-height:12rem; border:1px solid var(--line); border-radius:3px; }
 #artwork-preview img[hidden] { display:none; }
 #artwork-preview-status:empty { margin:0; }

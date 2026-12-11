@@ -5,10 +5,13 @@ package launcher
 import (
 	"fmt"
 	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 	"unsafe"
 
 	"track-tagger/internal/filenameformat"
+	"track-tagger/internal/preferences"
 )
 
 func TestNativeLauncherFilenameControlsFit(t *testing.T) {
@@ -17,7 +20,7 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 			createNativeLayoutFixture(t, dpi, 820)
 			set(filenameFormatExampleLabel, filenameFormatExample(filenameformat.Default))
 
-			ids := []int{7, 9, 17, 18, 19, autoFFPCheckbox, 33, 34, 35, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel}
+			ids := []int{1, 2, 3, 8, 7, 9, 17, 18, 19, autoFFPCheckbox, 33, 34, 35, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel}
 			bounds := make(map[int]rect, len(ids))
 			for _, id := range ids {
 				control := controls[id]
@@ -44,7 +47,8 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 				requireNativeControlTextFits(t, id, int32(12*dpi/96), false)
 			}
 			requireNativeControlTextFits(t, 33, 0, true)
-			for _, id := range []int{34, 35, filenameFormatExampleLabel} {
+			requireNativeControlTextFits(t, 35, 0, true)
+			for _, id := range []int{34, filenameFormatExampleLabel} {
 				requireNativeControlTextFits(t, id, 0, false)
 			}
 			for _, format := range []string{"%d - %n %t.%e", "%s %t.%e"} {
@@ -52,6 +56,63 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 				requireNativeControlTextFits(t, filenameFormatExampleLabel, 0, false)
 			}
 		})
+	}
+}
+
+func TestNativeLauncherFilenameDraft(t *testing.T) {
+	createNativeLayoutFixture(t, 96, 820)
+	t.Setenv("AppData", t.TempDir())
+	oldFormat := loadedFilenameFormat
+	t.Cleanup(func() { loadedFilenameFormat = oldFormat })
+	const saved = "%s %t.%e"
+	if err := preferences.SetFilenameFormat(saved); err != nil {
+		t.Fatal(err)
+	}
+	loadFilenameFormat()
+	requireSample := func(want string) {
+		t.Helper()
+		if got := get(filenameFormatExampleLabel); !strings.Contains(got, want) {
+			t.Fatalf("filename preview = %q, want %q", got, want)
+		}
+	}
+	requireSample("Sample filename: s1t01 Morning Dew.flac")
+	edit := controls[filenameFormatEdit]
+	// Replace the extension token, then type the correction as a native edit.
+	call(user, "SendMessageW", edit, 0xb1, len(saved)-1, len(saved)) // EM_SETSEL
+	call(user, "SendMessageW", edit, 0xc2, 1, ptr("q"))              // EM_REPLACESEL
+	requireSample("unknown filename format token %q")
+	call(user, "SendMessageW", edit, 0xb1, len(saved)-1, len(saved))
+	call(user, "SendMessageW", edit, 0x102, int('e'), 1) // WM_CHAR
+	requireSample("Sample filename: s1t01 Morning Dew.flac")
+
+	drafts := []struct{ format, sample string }{
+		{"%n %t.%e", "Sample filename: 01 Morning Dew.flac"},
+		{"%D %t.%e", "Sample filename: d1t01 Morning Dew.flac"},
+		{"%s %t.%e", "Sample filename: s1t01 Morning Dew.flac"},
+		{"%d - %n %t.%e", "Sample filename: 1977-05-08 - t01 Morning Dew.flac"},
+		{"%n %a %% %t.%e", "Sample filename: 01 Cornell % Morning Dew.flac"},
+		{"%n %t", "filename format must end with .%e"},
+	}
+	for _, draft := range drafts {
+		set(filenameFormatEdit, draft.format)
+		requireSample(draft.sample)
+	}
+	if got := preferences.FilenameFormat(); got != saved {
+		t.Fatalf("draft changed saved filename format to %q", got)
+	}
+	longDraft := "%n " + strings.Repeat("W", 250) + ".%e"
+	set(filenameFormatEdit, longDraft)
+	requireSample("Sample filename: 01 " + strings.Repeat("W", 247) + ".flac")
+	if lines := call(user, "SendMessageW", controls[filenameFormatExampleLabel], 0xba, 0, 0); lines <= 1 { // EM_GETLINECOUNT
+		t.Fatal("long sample filename did not wrap")
+	}
+	call(user, "SendMessageW", win, 0x111, filenameFormatReset, controls[filenameFormatReset]) // WM_COMMAND / BN_CLICKED
+	requireSample("Sample filename: 01 Morning Dew.flac")
+	if got := get(filenameFormatEdit); got != filenameformat.Default {
+		t.Fatalf("restored field = %q, want %q", got, filenameformat.Default)
+	}
+	if got := preferences.FilenameFormat(); got != filenameformat.Default {
+		t.Fatalf("restored saved filename format = %q, want %q", got, filenameformat.Default)
 	}
 }
 
@@ -108,7 +169,24 @@ func createNativeLayoutFixture(t *testing.T, dpi, height int) {
 	scrollPosition, scrollMaximum = 0, 0
 	details, config = false, defaultSettings()
 	instance := call(kernel, "GetModuleHandleW", 0)
-	win = call(user, "CreateWindowExW", 0, ptr("STATIC"), ptr("Launcher layout test"), 0x00200000,
+	className := wide("TrackTaggerLauncherLayoutTest")
+	class := wc{
+		proc: syscall.NewCallback(func(window uintptr, message uint32, w, l uintptr) uintptr {
+			if message == 0x111 && l != 0 && (l == controls[filenameFormatEdit] || l == controls[filenameFormatReset]) {
+				return proc(window, message, w, l)
+			}
+			return call(user, "DefWindowProcW", window, uintptr(message), w, l)
+		}),
+		instance:   instance,
+		background: 16,
+		class:      className,
+	}
+	class.size = uint32(unsafe.Sizeof(class))
+	if call(user, "RegisterClassExW", unsafe.Pointer(&class)) == 0 {
+		t.Fatal("register native launcher layout test window")
+	}
+	t.Cleanup(func() { call(user, "UnregisterClassW", unsafe.Pointer(className), instance) })
+	win = call(user, "CreateWindowExW", 0, unsafe.Pointer(className), ptr("Track Tagger"), 0x00ea0000,
 		0, 0, 760*dpi/96, height*dpi/96, 0, 0, instance, 0)
 	if win == 0 {
 		t.Fatal("create native launcher layout test window")
