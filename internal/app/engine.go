@@ -218,6 +218,11 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				item.Evidence = r.Evidence
 				item.Notes = r.Notes
 				item.TechnicalReports = r.TechnicalReports
+				item.ManifestIssues = r.ManifestIssues
+				// Saved reviews may still contain itemized diagnostics from older versions.
+				item.ReviewReasons = slices.DeleteFunc(item.ReviewReasons, func(reason string) bool {
+					return strings.HasPrefix(reason, "manifest references missing file: ")
+				})
 				item.Fingerprint = r.Fingerprint
 				item.ContinuousSetNumbering = r.ContinuousSetNumbering
 				item.FilenameDateEvidence = r.FilenameDateEvidence

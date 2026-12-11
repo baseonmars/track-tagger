@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 7
+const completedPreviewVersion = 8
 
 type completedPreviewState struct {
 	CompletionEvidence string `json:"Evidence"`
@@ -139,6 +139,16 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 
 func (p completedPreview) currentVersion() bool {
 	if p.Version == completedPreviewVersion {
+		return true
+	}
+	// Older snapshots with checksum manifests lack grouped reference diagnostics.
+	for path := range p.Inputs {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".ffp", ".md5", ".sfv":
+			return false
+		}
+	}
+	if p.Version == 7 {
 		return true
 	}
 	// Older multi-disc snapshots can contain different set numbers, titles, or filenames.

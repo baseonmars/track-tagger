@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -185,7 +186,7 @@ func TestDuplicateAndMissingManifest(t *testing.T) {
 	dir := fixture(t, "show", 1, notes("Band", 1)+"01. Duplicate\n")
 	os.WriteFile(filepath.Join(dir, "checksums.ffp"), []byte("missing.flac:0123456789abcdef\n"), 0644)
 	r := only(t, dir)
-	if !hasReason(r, "duplicate numbering") || !hasReason(r, "manifest references missing") {
+	if !hasReason(r, "duplicate numbering") || !hasReason(r, "checksums.ffp lists 1 unresolved filename reference") {
 		t.Fatal(r)
 	}
 }
@@ -655,5 +656,33 @@ func TestOrdinalConcertDatesRetainValidation(t *testing.T) {
 	r := only(t, fixture(t, "conflicts", 1, "Crosby, Stills and Nash\nOrpheum Theatre\nMinneapolis, MN\nAugust 27th, 1992\nArtist: Other Band\nDate: August 28th, 1992\n01 Song\n"))
 	if !hasReason(r, "conflicting concert dates") || !hasReason(r, "conflicting artist") {
 		t.Fatalf("lost conflicts: %+v", r)
+	}
+}
+
+func TestManifestReferenceIssuesGroupRelativePathsAndAccessErrors(t *testing.T) {
+	dir := t.TempDir()
+	manifest := filepath.Join(dir, "Set II", "old.ffp")
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(manifest), "directory.flac"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	current := strings.Repeat("a", 32) + " Known.flac title.FLAC"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(manifest), current), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	data := "\uFEFF" + current + ":0123456789abcdef0123456789abcdef\n" +
+		"Old Title.flac:0123456789abcdef0123456789abcdef\n" +
+		"directory.flac:0123456789abcdef0123456789abcdef\n"
+	if err := os.WriteFile(manifest, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r := Recording{Path: dir}
+	checkManifest(&r, manifest)
+	if len(r.ManifestIssues) != 1 || len(r.ReviewReasons) != 1 {
+		t.Fatalf("expected one grouped issue, got %+v", r)
+	}
+	issue := r.ManifestIssues[0]
+	if issue.Path != "Set II/old.ffp" || !slices.Equal(issue.Missing, []string{"Old Title.flac"}) ||
+		!slices.Equal(issue.Inaccessible, []string{"directory.flac"}) {
+		t.Fatalf("unexpected manifest details: %+v", issue)
 	}
 }

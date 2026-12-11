@@ -70,8 +70,17 @@ func (w WebBackend) List(ctx context.Context) ([]webui.Recording, error) {
 	return rows, nil
 }
 func webRecord(r Item) webui.Recording {
-	out := webui.Recording{ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, NoShowNotes: r.NoShowNotes, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, FilenameFormat: effectiveFilenameFormat(r.FilenameFormat), Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, Reasons: r.ReviewReasons}
+	out := webui.Recording{ID: r.ID, Fingerprint: r.Fingerprint, Path: r.Path, RelativePath: r.RelativePath, Reviewed: r.Reviewed, PlaybackOnly: r.PlaybackOnly, NoShowNotes: r.NoShowNotes, DateUnknown: r.DateUnknown, RenameFiles: r.RenameFiles, FilenameFormat: effectiveFilenameFormat(r.FilenameFormat), Status: r.Status, Metadata: map[string]string{"ARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date}, Artwork: r.ArtworkCandidates, SelectedArtwork: r.Artwork, ManifestIssues: r.ManifestIssues}
 	out.PendingRecovery = r.pendingRecovery
+	out.UnresolvedFFP = slices.ContainsFunc(r.ManifestIssues, func(issue catalog.ManifestIssue) bool {
+		return strings.EqualFold(filepath.Ext(issue.Path), ".ffp")
+	})
+	// The recording page presents each manifest summary alongside its details.
+	for _, reason := range r.ReviewReasons {
+		if !slices.ContainsFunc(r.ManifestIssues, func(issue catalog.ManifestIssue) bool { return issue.Summary() == reason }) {
+			out.Reasons = append(out.Reasons, reason)
+		}
+	}
 	// Find checksum evidence without validating manifests while rendering the form.
 	candidate := r
 	candidate.Reviewed = false

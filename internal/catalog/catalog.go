@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -68,6 +69,8 @@ type Recording struct {
 	TechnicalReports       []string   `json:"technical_reports,omitempty"`
 	Evidence               []Evidence `json:"evidence"`
 	ReviewReasons          []string   `json:"review_reasons"`
+
+	ManifestIssues []ManifestIssue `json:"manifest_issues,omitempty"`
 }
 
 var discDir = regexp.MustCompile(`(?i)^(?:disc|disk|cd|set)[ _-]*(\d+)$`)
@@ -966,25 +969,43 @@ func chooseArt(r *Recording) {
 	}
 }
 
+var manifestFLACPrefix = regexp.MustCompile(`(?i)^.*\.flac`)
 var bsdChecksum = regexp.MustCompile(`(?i)^MD5 \((.+\.flac)\) = [0-9a-f]{32}$`)
 
+// ManifestIssue lists unresolved filename references from one checksum manifest.
+type ManifestIssue struct {
+	Path         string   `json:"path"`
+	Missing      []string `json:"missing,omitempty"`
+	Inaccessible []string `json:"inaccessible,omitempty"`
+}
+
+func (issue ManifestIssue) Summary() string {
+	count := len(issue.Missing) + len(issue.Inaccessible)
+	if count == 1 {
+		return issue.Path + " lists 1 unresolved filename reference"
+	}
+	return fmt.Sprintf("%s lists %d unresolved filename references", issue.Path, count)
+}
+
 func checkManifest(r *Recording, path string) {
+	rel, _ := filepath.Rel(r.Path, path)
+	issue := ManifestIssue{Path: filepath.ToSlash(rel)}
 	f, err := os.Open(path)
 	if err != nil {
-		reason(r, "cannot read checksum manifest")
+		reason(r, "cannot read checksum manifest "+issue.Path)
 		return
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, (4<<20)+1))
 	if err != nil {
-		reason(r, "cannot read checksum manifest")
+		reason(r, "cannot read checksum manifest "+issue.Path)
 		return
 	}
 	if len(b) > 4<<20 {
-		reason(r, "checksum manifest exceeds 4 MiB")
+		reason(r, "checksum manifest exceeds 4 MiB: "+issue.Path)
 		return
 	}
-	for _, line := range strings.Split(string(b), "\n") {
+	for _, line := range strings.Split(strings.TrimPrefix(string(b), "\uFEFF"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "#") {
 			continue
@@ -992,10 +1013,10 @@ func checkManifest(r *Recording, path string) {
 		var name string
 		if match := bsdChecksum.FindStringSubmatch(line); match != nil {
 			name = match[1]
-		} else if i := strings.Index(strings.ToLower(line), ".flac"); i >= 0 {
-			part := strings.TrimSpace(line[:i+5])
+		} else if match := manifestFLACPrefix.FindString(line); match != "" {
+			part := strings.TrimSpace(match)
 			fields := strings.Fields(part)
-			if len(fields) > 1 && len(fields[0]) == 32 {
+			if len(match) == len(line) && len(fields) > 1 && len(fields[0]) == 32 {
 				part = strings.TrimSpace(strings.TrimPrefix(part, fields[0]))
 				part = strings.TrimPrefix(part, "*")
 			}
@@ -1003,10 +1024,18 @@ func checkManifest(r *Recording, path string) {
 		}
 		if name != "" {
 			p := filepath.Join(filepath.Dir(path), filepath.FromSlash(strings.ReplaceAll(name, "\\", "/")))
-			if _, err := os.Stat(p); err != nil {
-				reason(r, "manifest references missing file: "+name)
+			info, err := os.Stat(p)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				issue.Missing = append(issue.Missing, name)
+			case err != nil || !info.Mode().IsRegular():
+				issue.Inaccessible = append(issue.Inaccessible, name)
 			}
 		}
+	}
+	if len(issue.Missing)+len(issue.Inaccessible) > 0 {
+		r.ManifestIssues = append(r.ManifestIssues, issue)
+		reason(r, issue.Summary())
 	}
 }
 
