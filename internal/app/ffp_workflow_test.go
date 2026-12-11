@@ -203,3 +203,34 @@ func TestBrowseKeepsApprovedMismatchWhenFLACHeaderChecksumIsAbsent(t *testing.T)
 	}
 	checkNotesBytes(t, manifest, []byte("t01.flac:"+toneFingerprint+"\n"))
 }
+
+func TestFingerprintCreateRefusesReservedRecordingNameBeforeWrite(t *testing.T) {
+	e, audio, _ := fingerprintRecording(t, Write)
+	show := filepath.Join(e.Source, ".track-tagger-show")
+	if err := os.Mkdir(show, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{audio, filepath.Join(e.Source, "notes.txt")} {
+		if err := os.Rename(path, filepath.Join(show, filepath.Base(path))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	track := filepath.Join(show, filepath.Base(audio))
+	before := checkedHash(t, track)
+	p, err := e.Scan()
+	if err != nil || len(p.Recordings) != 1 {
+		t.Fatalf("scan: %v, %v", p, err)
+	}
+	item := &p.Recordings[0]
+	if item.Status != "needs-review" || !strings.Contains(strings.Join(item.ReviewReasons, "\n"), "reserved for recovery") {
+		t.Fatalf("missing reserved-name reason: %s %v", item.Status, item.ReviewReasons)
+	}
+	item.Status = "ready"
+	if jobs, err := e.Apply(p); err == nil || len(jobs) != 0 {
+		t.Fatalf("reserved file apply: %v, %v", jobs, err)
+	}
+	requireAbsent(t, filepath.Join(show, ".track-tagger-show.ffp"))
+	if checkedHash(t, track) != before {
+		t.Fatal("track changed before the reserved target was rejected")
+	}
+}

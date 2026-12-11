@@ -25,6 +25,7 @@ type FFPPlan struct {
 	SHA256      string            `json:"sha256,omitempty"`
 	Conflict    string            `json:"conflict,omitempty"`
 	Remove      map[string]string `json:"remove,omitempty"`
+	RemoveOwned map[string]string `json:"remove_owned,omitempty"`
 	Replacement []byte            `json:"-"`
 }
 
@@ -36,6 +37,7 @@ func validateFFPPlan(expected, actual *FFPPlan) error {
 		expected.Action != actual.Action || expected.Path != actual.Path || expected.Target != actual.Target ||
 		expected.Original != actual.Original || expected.Before != actual.Before ||
 		expected.Conflict != actual.Conflict || !maps.Equal(expected.Remove, actual.Remove) ||
+		!maps.Equal(expected.RemoveOwned, actual.RemoveOwned) ||
 		(expected.SHA256 != "" && expected.SHA256 != actual.SHA256) {
 		return errors.New("the standalone FLAC fingerprint plan changed; refresh the recording and approve the current plan")
 	}
@@ -84,27 +86,21 @@ func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts, st
 	if retained.Path != "" {
 		plan.Path, plan.Original = retained.Path, retained.SHA256
 	}
+	var copyConflict string
+	if strings.HasPrefix(filepath.Base(plan.Path), catalog.ReservedFilePrefix) {
+		return nil, fmt.Errorf("cannot create fingerprint file %s because its name is reserved for recovery files; rename the recording folder or provide a standalone .ffp with a different name", filepath.Base(plan.Path))
+	}
 	var err error
 	plan.Target, err = e.destination(plan.Path)
 	if err != nil {
 		return nil, err
 	}
 	if e.Mode == Copy && e.store != nil {
-		// Strict apply also checks contents and ownership immediately before staging.
-		if strict {
-			plan.Before, err = e.targetAllowed(plan.Target)
-		} else {
-			var ev catalog.Evidence
-			ev, err = e.outputCache.FingerprintStamped(plan.Target)
-			if os.IsNotExist(err) {
-				err = nil
-			} else if err == nil {
-				plan.Before, err = e.store.known(plan.Target)
-				if err == nil && (plan.Before == "" || plan.Before != ev.SHA256) {
-					err = fmt.Errorf("destination collision or external edit: %s", plan.Target)
-				}
-			}
+		plan.Before, err = e.copyFFPBefore(plan.Target, strict)
+		if err != nil {
+			return nil, err
 		}
+		copyConflict, err = e.planPriorCopyFFPs(item, plan, canonical, strict)
 		if err != nil {
 			return nil, err
 		}
@@ -161,6 +157,17 @@ func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts, st
 		default:
 			hash := hashBytes(rewritten)
 			plan.Action, plan.Replacement, plan.SHA256 = "Update filenames", rewritten, hash
+			if copyConflict != "" {
+				plan.Conflict = copyConflict
+				if !approveConflicts {
+					plan.Action = ""
+					return plan, errors.New(plan.Conflict)
+				}
+				if hash == plan.Original {
+					plan.Action = "Copy"
+				}
+				return plan, nil
+			}
 			if hash == plan.Original && (plan.Before == "" || plan.Before == hash) {
 				return nil, nil
 			}
@@ -170,6 +177,13 @@ func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts, st
 				plan.Action = "Keep"
 			}
 			return plan, nil
+		}
+	}
+	if copyConflict != "" {
+		if plan.Conflict == "" {
+			plan.Conflict = copyConflict
+		} else {
+			plan.Conflict += ". " + copyConflict
 		}
 	}
 	if plan.Conflict != "" && !approveConflicts {
@@ -193,7 +207,7 @@ func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts, st
 	if plan.Replacement != nil {
 		plan.SHA256 = hashBytes(plan.Replacement)
 	}
-	if plan.Before != "" && plan.Before == plan.SHA256 && len(plan.Remove) == 0 {
+	if plan.Before != "" && plan.Before == plan.SHA256 && len(plan.Remove) == 0 && len(plan.RemoveOwned) == 0 {
 		if plan.Original == "" {
 			return nil, nil
 		}
@@ -202,6 +216,90 @@ func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts, st
 		}
 	}
 	return plan, nil
+}
+
+func (e *Engine) planPriorCopyFFPs(item Item, plan *FFPPlan, canonical string, strict bool) (string, error) {
+	root, err := e.destination(item.Path)
+	if err != nil {
+		return "", err
+	}
+	previous, err := e.store.copyFingerprintTargets(item.ID, root)
+	if err != nil {
+		return "", err
+	}
+	current := map[string]string{renamePathKey(plan.Target): plan.Target}
+	for source := range plan.Remove {
+		target, err := e.destination(source)
+		if err != nil {
+			return "", err
+		}
+		current[renamePathKey(target)] = target
+	}
+	canonicalTarget := filepath.Join(root, filepath.Base(canonical))
+	if current[renamePathKey(canonicalTarget)] == "" && !slices.ContainsFunc(previous, func(target string) bool {
+		return renamePathKey(target) == renamePathKey(canonicalTarget)
+	}) {
+		before, err := e.copyFFPBefore(canonicalTarget, strict)
+		if err != nil {
+			return "", err
+		}
+		if before != "" {
+			return "", fmt.Errorf("destination fingerprint competes with the source: %s", canonicalTarget)
+		}
+	}
+	var names []string
+	for _, target := range previous {
+		if current[renamePathKey(target)] == target {
+			continue
+		}
+		if err := safePath(root, target); err != nil {
+			return "", err
+		}
+		before, err := e.copyFFPBefore(target, strict)
+		if err != nil {
+			return "", err
+		}
+		if before == "" {
+			continue
+		}
+		if alias := current[renamePathKey(target)]; alias != "" {
+			return "", fmt.Errorf("case or Unicode collision between destination fingerprints %s and %s", target, alias)
+		}
+		if plan.RemoveOwned == nil {
+			plan.RemoveOwned = make(map[string]string)
+		}
+		plan.RemoveOwned[target] = before
+		name, err := filepath.Rel(root, target)
+		if err != nil {
+			return "", err
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("Fingerprint output %s replaces prior copy fingerprints: %s", filepath.Base(plan.Target), strings.Join(names, ", ")), nil
+}
+
+func (e *Engine) copyFFPBefore(target string, strict bool) (string, error) {
+	if strict {
+		return e.targetAllowed(target)
+	}
+	ev, err := e.outputCache.FingerprintStamped(target)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	known, err := e.store.known(target)
+	if err != nil {
+		return "", err
+	}
+	if known == "" || known != ev.SHA256 {
+		return "", fmt.Errorf("destination collision or external edit: %s", target)
+	}
+	return known, nil
 }
 
 func buildFFP(item Item, outputs []renameOutput, references map[string]string, old map[string][16]byte, strict bool) ([]byte, error) {

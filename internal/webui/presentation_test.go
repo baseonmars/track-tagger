@@ -170,5 +170,8 @@ func TestRecordingOffersCompanionPreviewForMissingFFP(t *testing.T) {
 		if got := strings.Contains(w.Body.String(), `id="checksum-preview"`); got != enabled {
 			t.Errorf("companion preview present = %v, automatic .ffp = %v", got, enabled)
 		}
+		if got := strings.Contains(w.Body.String(), `data-auto-ffp="true"`); got != enabled {
+			t.Errorf("companion preview approval gate = %v, automatic .ffp = %v", got, enabled)
+		}
 	}
 }

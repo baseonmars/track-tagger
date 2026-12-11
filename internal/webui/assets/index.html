@@ -19,7 +19,7 @@
 {{if $r.PlaybackOnly}}<section id="track-list"><h2>Tracks <span class="count">{{len $r.Tracks}} files</span></h2><p>This recording is available for listening only. Tag editing and writing currently support FLAC recordings only.</p>
 <ul class="listening-tracks">{{range $r.Tracks}}<li><div><strong>{{if .Title}}{{.Title}}{{else}}{{base .File}}{{end}}</strong><span class="count">{{base .File}}</span></div>{{if .PlaybackID}}<button type="button" class="play-track" data-audio-url="/audio?recording={{$r.ID}}&amp;track={{.PlaybackID}}" data-title="{{if .Title}}{{.Title}}{{else}}{{base .File}}{{end}}" aria-label="Play {{base .File}}" disabled>Play</button>{{end}}</li>{{end}}</ul></section>
 {{else}}
-<form action="/review" method="post" id="review-form" data-reviewed="{{$r.Reviewed}}" data-no-show-notes="{{$r.NoShowNotes}}" data-auto-ffp-on-approval="{{$r.AutoFFPOnApproval}}" data-writable="{{.Writable}}" data-status="{{$r.Status}}" data-validated="{{.ReviewReady}}">
+<form action="/review" method="post" id="review-form" data-reviewed="{{$r.Reviewed}}" data-no-show-notes="{{$r.NoShowNotes}}" data-auto-ffp="{{$r.AutoFFP}}" data-auto-ffp-on-approval="{{$r.AutoFFPOnApproval}}" data-writable="{{.Writable}}" data-status="{{$r.Status}}" data-validated="{{.ReviewReady}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="fingerprint" value="{{$r.Fingerprint}}">
 <input type="hidden" name="filename_format" value="{{$r.FilenameFormat}}">
 <input type="hidden" name="notes_signature_enabled" value="{{$r.NotesSignatureEnabled}}">

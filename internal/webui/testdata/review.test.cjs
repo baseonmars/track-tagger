@@ -38,6 +38,7 @@ function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
  });
  const input = (name,value,type='text') => ({name,value,type,checked:false});
  const fields = [input('artist','Band'),input('album','Concert'),input('date','1970'),input('date_unknown','yes','checkbox'),input('track_file','t01.flac'),input('track_title','Song'),input('track_artist',''),input('track_disc','1'),input('track_number','1'),input('approve','yes','checkbox')];
+ if (options.secondTrack) fields.push(input('track_file','t02.flac'),input('track_title','Encore'),input('track_artist',''),input('track_disc','1'),input('track_number','2'));
  if (fetch) fields.push(input('csrf','token'),input('id','one'),input('fingerprint','source'));
  fields.namedItem = name => fields.find(f=>f.name===name);
  const form = Object.assign(node(),{elements:fields,dataset:{reviewed:'true',writable:'true',status:'ready',...options},checkValidity:()=>true});
@@ -59,6 +60,7 @@ function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
     Object.assign(input('cleanup_md5','yes','checkbox'), {checked:true}),
     input('track_skip','t01.flac','checkbox'),
   );
+  if (options.secondTrack) fields.push(input('track_skip','t02.flac','checkbox'));
   const preview = Object.assign(node(), {dataset:{original:'t01.flac'}});
   fields.namedItem('track_file').closest = () => ({querySelector:() => preview});
  }
@@ -259,6 +261,44 @@ test('text edits invalidate the companion preview without starting another check
  await checkCompanions();
  assert.equal(refresh.hidden,true);
  assert.equal(nodes['checksum-preview'].textContent,'Keep the checksum manifest.');
+});
+test('AutoFFP approval waits for the companion preview of the final accepted tracks', async () => {
+ const pending = [];
+ const fetch = url => {
+  assert.equal(url, '/preview-checksums');
+  return new Promise(resolve => pending.push(changes => resolve({ok:true,json:async()=>({changes})})));
+ };
+ const {form,fields,nodes,checkCompanions} = setup({reviewed:'false',status:'needs-review',autoFfp:'true',secondTrack:true}, fetch, true);
+ const save = nodes['save-review'], apply = nodes['apply-review'];
+ const initial = checkCompanions();
+ const skip = fields.find(field => field.name === 'track_skip' && field.value === 't02.flac');
+ skip.checked = true;
+ form.events.input({target:skip});
+ const title = fields.namedItem('track_title');
+ for (const value of ['Edited', 'Edited title']) {
+  title.value = value;
+  form.events.input({target:title});
+ }
+ assert.equal(nodes['refresh-checksum-preview'].hidden,false);
+ const approve = fields.namedItem('approve');
+ approve.checked = true;
+ form.events.input({target:approve});
+ form.events.change({target:approve});
+ const current = checkCompanions();
+ assert.equal(pending.length,2);
+ pending.shift()('Keep the standalone fingerprint file.');
+ await initial;
+ for (const button of [save,apply]) {
+  assert.equal(button.disabled,true);
+  let blocked = false;
+  form.events.submit({submitter:button,preventDefault(){blocked=true;}});
+  assert.equal(blocked,true);
+ }
+ pending.shift()('Rebuild the standalone fingerprint file.');
+ await current;
+ assert.match(nodes['checksum-preview'].textContent,/Rebuild/);
+ assert.equal(save.disabled,false);
+ assert.equal(apply.disabled,false);
 });
 test('a failed companion check can be retried for the same draft', async () => {
  let calls = 0;

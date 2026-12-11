@@ -22,6 +22,30 @@ func (s *Store) copyTarget(completion, source, ordinary string) (string, error) 
 	return target, err
 }
 
+func (s *Store) copyFingerprintTargets(recording, root string) ([]string, error) {
+	prefix := strings.TrimRight(root, string(filepath.Separator)) + string(filepath.Separator)
+	rows, err := s.db.Query(`SELECT DISTINCT f.target FROM jobs j
+		JOIN files f ON f.job=j.id
+		JOIN outputs o ON o.path=f.target AND o.hash=f.after_hash
+		WHERE j.recording=? AND f.status='committed' AND lower(substr(f.target,-4))='.ffp'
+		AND substr(f.target,1,length(?))=?
+		AND NOT EXISTS (SELECT 1 FROM files newer WHERE newer.target=f.target AND newer.id>f.id AND newer.status='committed')
+		ORDER BY f.target`, recording, prefix, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var targets []string
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
+			return nil, err
+		}
+		targets = append(targets, target)
+	}
+	return targets, rows.Err()
+}
+
 // rewrittenManifest checks whether an owned output contains a derived manifest.
 func (s *Store) rewrittenManifest(target string) (bool, error) {
 	hash, err := s.known(target)

@@ -156,29 +156,13 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		if err != nil {
 			return nil, fmt.Errorf("unsupported filename encoding on line %d: %w", i, err)
 		}
-		relative := filepath.FromSlash(strings.ReplaceAll(reference, "\\", "/"))
-		path := filepath.Join(filepath.Dir(manifestPath), relative)
+		path, local := ffpReferencePath(item.Path, manifestPath, reference, managed)
 		track, exists := tracks[path]
 		if comment && !exists {
 			continue
 		}
 		sectionHasEntries = inFingerprintSection
-		// A standalone FFP in a set folder can name another set by going
-		// up to their recording directory. Match only discovered tracks.
-		local := filepath.IsLocal(relative) && !strings.Contains("/"+filepath.ToSlash(relative)+"/", "/../")
-		if managed && !local {
-			tail := filepath.ToSlash(relative)
-			for {
-				next := strings.TrimPrefix(tail, "../")
-				if next == tail {
-					break
-				}
-				tail = next
-			}
-			local = tail != filepath.ToSlash(relative) && filepath.IsLocal(filepath.FromSlash(tail)) &&
-				!strings.Contains("/"+tail+"/", "/../") && inside(item.Path, path)
-		}
-		if !local || strings.ContainsAny(relative, ":\x00") {
+		if !local {
 			return nil, fmt.Errorf("unsafe filename on line %d", i)
 		}
 		key := renamePathKey(path)
@@ -275,6 +259,23 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		prev = change.end
 	}
 	return append(result, data[prev:]...), nil
+}
+
+// A managed FFP in a set folder can name another set within the recording.
+func ffpReferencePath(recording, manifest, reference string, managed bool) (string, bool) {
+	name := strings.ReplaceAll(reference, "\\", "/")
+	relative := filepath.FromSlash(name)
+	path := filepath.Join(filepath.Dir(manifest), relative)
+	local := filepath.IsLocal(relative) && !strings.Contains("/"+name+"/", "/../")
+	if managed && !local {
+		tail := name
+		for strings.HasPrefix(tail, "../") {
+			tail = strings.TrimPrefix(tail, "../")
+		}
+		local = tail != name && filepath.IsLocal(filepath.FromSlash(tail)) &&
+			!strings.Contains("/"+tail+"/", "/../") && inside(recording, path)
+	}
+	return path, local && !strings.ContainsAny(reference, ":\x00\r\n")
 }
 
 // embeddedFFPOutput uses the owned copy when it still derives from this

@@ -307,6 +307,7 @@
   function snapshot() { return JSON.stringify(fields.map(el => el.type === "checkbox" ? el.checked : el.value)); }
   const refreshChecksumPreview = document.getElementById("refresh-checksum-preview");
   const checksumResult = document.getElementById("checksum-preview");
+  const autoFFP = form.dataset.autoFfp === "true";
   const ffpOnApproval = form.dataset.autoFfpOnApproval === "true";
   let previewDraft, previewTimer;
   let previewRequest = 0;
@@ -316,7 +317,7 @@
   let manifestBlocker = "";
   function scheduleChecksumPreview(draft, refresh, ffpApproval) {
     const approvalChanged = ffpApproval !== previewFFPApproval;
-    if (draft === previewDraft && !approvalChanged) return;
+    if (draft === previewDraft && !approvalChanged && (!refresh || previewPending || previewVerified)) return;
     const check = draft !== null && (refresh || approvalChanged || previewDraft === undefined);
     previewDraft = draft;
     previewFFPApproval = ffpApproval;
@@ -352,10 +353,7 @@
       }
     }, 250);
   }
-  if (refreshChecksumPreview) refreshChecksumPreview.addEventListener("click", () => {
-    previewDraft = undefined;
-    update();
-  });
+  if (refreshChecksumPreview) refreshChecksumPreview.addEventListener("click", () => update(true));
   const baseline = snapshot();
   let submitting = false;
   let navigationApproved = false;
@@ -437,7 +435,7 @@
       state.apply = false;
       state.help = manifestBlocker;
     }
-    if (ffpApproval && formValid && validated && !submitting && (!previewVerified || manifestBlocker)) {
+    if ((autoFFP || ffpOnApproval) && state.save && (!previewVerified || manifestBlocker)) {
       state.save = state.apply = false;
       state.help = manifestBlocker || (previewPending ? "Checking companion files before saving…" : "Refresh the companion preview before saving.");
     }
@@ -452,7 +450,8 @@
   }
   function edited(event = {}) {
     if (event.target !== approve && fields.includes(event.target)) approve.checked = false;
-    update(["cleanup_md5", "rename_files", "notes_signature", "notes_target"].includes(event.target?.name));
+    const refreshForApproval = autoFFP && event.target === approve && approve.checked;
+    update(refreshForApproval || ["cleanup_md5", "rename_files", "notes_signature", "notes_target"].includes(event.target?.name));
   }
   form.addEventListener("input", edited);
   form.addEventListener("change", edited);

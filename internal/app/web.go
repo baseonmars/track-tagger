@@ -558,6 +558,9 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 					lines = append(lines, "Remove competing fingerprint file "+target)
 					changedCompanions[path] = true
 				}
+				for _, target := range slices.Sorted(maps.Keys(plan.RemoveOwned)) {
+					lines = append(lines, "Remove prior Copy fingerprint file "+target)
+				}
 			}
 			if plan.Conflict != "" {
 				if plan.Action == "" {

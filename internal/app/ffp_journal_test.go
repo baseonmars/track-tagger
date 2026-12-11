@@ -386,3 +386,59 @@ func TestCompletedCopyTracksGeneratedCanonicalFingerprint(t *testing.T) {
 		requireAbsent(t, filepath.Join(e.Destination, name))
 	}
 }
+
+func TestNestedFFPUndoChecksUnchangedSiblingTrack(t *testing.T) {
+	e, source, tone := fingerprintRecording(t, Write)
+	firstSet := filepath.Join(e.Source, "disc 1")
+	secondSet := filepath.Join(e.Source, "disc 2")
+	for _, dir := range []string{firstSet, secondSet} {
+		if err := os.Mkdir(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(source, filepath.Join(firstSet, "t01.flac")); err != nil {
+		t.Fatal(err)
+	}
+	sibling := filepath.Join(secondSet, "t01.flac")
+	if err := os.WriteFile(sibling, tone, 0644); err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(e.Source, "notes.txt")
+	if err := os.WriteFile(notes, []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\nSet 1\n01. First Song\nSet 2\n01. Second Song\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	e.DisableAutoFFP = true
+	if jobs, err := e.Apply(fixturePlan(t, e)); err != nil || len(jobs) != 1 {
+		t.Fatalf("tag audio: %v %v", jobs, err)
+	}
+	tagged, err := os.ReadFile(sibling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(firstSet, "show.ffp")
+	prior := []byte("../disc 2/t01.flac:" + toneFingerprint + "\n")
+	if err := os.WriteFile(manifest, prior, 0644); err != nil {
+		t.Fatal(err)
+	}
+	e.DisableAutoFFP = false
+	jobs, err := e.Apply(fixturePlan(t, e))
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("rebuild fingerprint: %v %v", jobs, err)
+	}
+	rebuilt := append([]byte("t01.flac:"+toneFingerprint+"\n"), prior...)
+	checkNotesBytes(t, manifest, rebuilt)
+	if err := os.WriteFile(sibling, append(append([]byte(nil), tagged...), 1), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Undo(jobs[0], true); err == nil || !strings.Contains(err.Error(), "file referenced by a checksum manifest changed") {
+		t.Fatalf("expected undo to refuse the changed sibling track: %v", err)
+	}
+	checkNotesBytes(t, manifest, rebuilt)
+	if err := os.WriteFile(sibling, tagged, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Undo(jobs[0], true); err != nil {
+		t.Fatal(err)
+	}
+	checkNotesBytes(t, manifest, prior)
+}

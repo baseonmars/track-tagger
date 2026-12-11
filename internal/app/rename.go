@@ -779,6 +779,14 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 		if !checksum && !fingerprint {
 			continue
 		}
+		recording := b.Item.Path
+		if manifest.ManagedFFP && b.Mode == Copy {
+			var err error
+			recording, err = e.destination(recording)
+			if err != nil {
+				return err
+			}
+		}
 		legacyEncoding := fingerprint && !utf8.Valid(manifest.Metadata)
 		for offset, raw := range ffpLines(string(manifest.Metadata), fingerprint && embeddedFFPCompanion(manifest.Source)) {
 			line := strings.TrimSuffix(raw, "\r")
@@ -803,7 +811,7 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 					if err != nil {
 						return err
 					}
-					path, ok = md5LocalPath(manifest.Prior, strings.ReplaceAll(name, "\\", "/"))
+					path, ok = ffpReferencePath(recording, manifest.Prior, name, manifest.ManagedFFP)
 					if comment {
 						key := norm.NFC.String(path)
 						_, prior := priors[key]

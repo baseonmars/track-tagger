@@ -117,6 +117,13 @@ func (e *Engine) addFFPOutputs(b *renameBatch) error {
 		}
 		b.Outputs = append(b.Outputs, renameOutput{Source: ev.Path, Prior: prior, Target: target, ManagedFFP: true, Remove: true})
 	}
+	for target := range plan.RemoveOwned {
+		rel, err := filepath.Rel(e.Destination, target)
+		if err != nil {
+			return err
+		}
+		b.Outputs = append(b.Outputs, renameOutput{Source: filepath.Join(e.Source, rel), Prior: target, Target: target, ManagedFFP: true, Remove: true})
+	}
 	return nil
 }
 
@@ -129,7 +136,13 @@ func (b *renameBatch) verifyFFPOutputs() error {
 		if b.Item.FFPOnly && !o.ManagedFFP && o.Before == "" {
 			return fmt.Errorf("completed track is missing: %s", o.Target)
 		}
-		if !o.ManagedFFP || o.Remove {
+		if !o.ManagedFFP {
+			continue
+		}
+		if o.Remove {
+			if before := plan.RemoveOwned[o.Target]; before != "" && o.Before != before {
+				return fmt.Errorf("competing fingerprint destination changed while planning: %s", o.Target)
+			}
 			continue
 		}
 		before := plan.Original
