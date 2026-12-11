@@ -33,6 +33,7 @@ type completedPreview struct {
 	KeepFilenames             bool
 	FilenameFormat            string
 	DisableAutomaticChecksums bool
+	AutoFFP                   bool
 	Settle                    time.Duration
 	State                     completedPreviewState
 	Inputs                    map[string]media.FileStamp
@@ -100,7 +101,7 @@ func (e *Engine) loadCompletedPreview(id string) []byte {
 func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewState, raw []byte) (Item, webui.Recording, bool) {
 	var snapshot completedPreview
 	if len(raw) == 0 || json.Unmarshal(raw, &snapshot) != nil ||
-		!snapshot.currentVersion() || snapshot.Source != e.Source || snapshot.Policy != e.DatePolicy() ||
+		snapshot.AutoFFP != !e.DisableAutoFFP || !snapshot.currentVersion() || snapshot.Source != e.Source || snapshot.Policy != e.DatePolicy() ||
 		snapshot.KeepFilenames != e.KeepFilenames || snapshot.DisableAutomaticChecksums != e.DisableAutomaticChecksums ||
 		effectiveFilenameFormat(snapshot.FilenameFormat) != e.FilenameFormat() || snapshot.Settle != e.Settle ||
 		snapshot.State != state || snapshot.Item.ID != d.ID || snapshot.Item.Path != d.Path ||
@@ -176,7 +177,7 @@ func (e *Engine) rememberCompleted(ctx context.Context, state completedPreviewSt
 	}
 	raw, err := json.Marshal(completedPreview{
 		Version: completedPreviewVersion, Source: e.Source, Policy: e.DatePolicy(), KeepFilenames: e.KeepFilenames, FilenameFormat: e.FilenameFormat(),
-		DisableAutomaticChecksums: e.DisableAutomaticChecksums, Settle: e.Settle, State: state, Inputs: inputs, Outputs: outputs,
+		AutoFFP: !e.DisableAutoFFP, DisableAutomaticChecksums: e.DisableAutomaticChecksums, Settle: e.Settle, State: state, Inputs: inputs, Outputs: outputs,
 		Item: item, Row: row, HasReview: item.hasSavedReview, NotesChoices: item.notesChoices,
 	})
 	if err == nil {
@@ -207,7 +208,7 @@ func (e *Engine) completedOutputs(ctx context.Context, item Item) map[string]med
 			return nil
 		}
 		stamp, err := media.PreviewFileStamp(target)
-		if os.IsNotExist(err) && item.CleanupMD5 && strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
+		if os.IsNotExist(err) && (item.CleanupMD5 && strings.EqualFold(filepath.Ext(ev.Path), ".md5") || item.AutoFFP && strings.EqualFold(filepath.Ext(ev.Path), ".ffp")) {
 			owned, err := e.store.companionOutput(target, ev.SHA256, "")
 			if err != nil || !owned {
 				return nil
@@ -229,5 +230,25 @@ func (e *Engine) completedOutputs(ctx context.Context, item Item) map[string]med
 		}
 		stamps[target] = stamp
 	}
+	if item.AutoFFP {
+		target, known, err := e.completedCopyFingerprint(item)
+		if err != nil {
+			return nil
+		}
+		if target == "" {
+			return stamps
+		}
+		stamp, err := media.PreviewFileStamp(target)
+		if err != nil {
+			return nil
+		}
+		ev, err := e.outputCache.FingerprintStampedContext(ctx, target, stamp)
+		after, statErr := media.PreviewFileStamp(target)
+		if err != nil || statErr != nil || after != stamp || known != ev.SHA256 {
+			return nil
+		}
+		stamps[target] = stamp
+	}
+
 	return stamps
 }

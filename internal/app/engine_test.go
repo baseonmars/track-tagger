@@ -37,7 +37,8 @@ func engineFixture(t *testing.T, mode Mode) (*Engine, string) {
 	if err = os.WriteFile(filepath.Join(source, "notes.txt"), []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. First Song\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	e, err := New(Options{Source: source, State: filepath.Join(root, "state"), Destination: filepath.Join(root, "output"), Mode: mode, KeepFilenames: true})
+	// The metadata-only fixture has synthetic, undecodable frames. Fingerprint tests enable generation with decodable audio.
+	e, err := New(Options{DisableAutoFFP: true, Source: source, State: filepath.Join(root, "state"), Destination: filepath.Join(root, "output"), Mode: mode, KeepFilenames: true})
 	if err != nil {
 		t.Fatal(err)
 	}

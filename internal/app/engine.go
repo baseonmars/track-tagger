@@ -37,9 +37,13 @@ type Options struct {
 	KeepFilenames              bool
 	FilenameFormat             string
 	DisableAutomaticChecksums  bool
+	DisableAutoFFP             bool
 }
 type Item struct {
-	CleanupMD5 bool `json:"cleanup_md5,omitempty"`
+	AutoFFP    bool     `json:"auto_ffp,omitempty"`
+	FFP        *FFPPlan `json:"ffp,omitempty"`
+	FFPOnly    bool     `json:"ffp_only,omitempty"`
+	CleanupMD5 bool     `json:"cleanup_md5,omitempty"`
 	catalog.Recording
 	AutomaticChecksums    bool          `json:"-"` // Use the current setting when applying a saved plan.
 	Reviewed              bool          `json:"Reviewed"`
@@ -226,6 +230,9 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			}
 		}
 	}
+	approvedFFP := item.FFP
+	item.AutoFFP = !e.DisableAutoFFP && (!item.hasSavedReview || item.AutoFFP)
+	item.FFP, item.FFPOnly = nil, false
 	item.AutomaticChecksums = !e.DisableAutomaticChecksums
 	item.pcmProofs = &e.pcmProofs
 	waiting := r.Status == "waiting"
@@ -271,7 +278,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			paths := []string{}
 			if e.Mode == Copy {
 				for _, ev := range item.Evidence {
-					if item.CleanupMD5 && strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
+					if item.CleanupMD5 && strings.EqualFold(filepath.Ext(ev.Path), ".md5") || item.AutoFFP && strings.EqualFold(filepath.Ext(ev.Path), ".ffp") {
 						target, x := e.destination(ev.Path)
 						if x != nil {
 							return Item{}, x
@@ -379,6 +386,23 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	}
 	if item.Status == "ready" {
 		if err := item.validateFilenameFormat(); err != nil {
+			item.Status = "needs-review"
+			item.renameBlocked = err
+			item.ReviewReasons = append(item.ReviewReasons, err.Error())
+		}
+	}
+	if !r.PlaybackOnly && !item.NoShowNotes && !waiting && (item.Status != "completed" || e.Mode != DryRun) {
+		err := e.decorateFFP(&item, browse)
+		if err == nil && item.hasSavedReview && item.AutoFFP && !item.FFPOnly && item.Status != "completed" {
+			if browse && approvedFFP != nil {
+				// The saved review already verified its PCM and source evidence.
+				// A header-only browse cannot reconstruct that proof.
+				item.FFP, err = e.approvedFFPForDestination(approvedFFP)
+			} else {
+				err = e.checkApprovedFFP(approvedFFP, item.FFP)
+			}
+		}
+		if err != nil {
 			item.Status = "needs-review"
 			item.renameBlocked = err
 			item.ReviewReasons = append(item.ReviewReasons, err.Error())
@@ -630,7 +654,13 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	if err := item.validateFilenameFormat(); err != nil {
 		return err
 	}
-	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item))
+	item.AutoFFP = !e.DisableAutoFFP
+	item.FFPOnly = false
+	item.FFP, err = e.planFFP(item, nil, true, true)
+	if err != nil {
+		return err
+	}
+	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item) || e.checkApprovedFFP(previous.FFP, item.FFP) != nil)
 }
 
 func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
@@ -646,7 +676,7 @@ func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
 		}
 	}
 	r.RenameFiles = !e.KeepFilenames
-	return Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, FilenameFormat: e.FilenameFormat()}, nil
+	return Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, FilenameFormat: e.FilenameFormat(), AutoFFP: !e.DisableAutoFFP}, nil
 }
 
 func planIDs(p Plan) []string {
@@ -703,7 +733,7 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 				ids = append(ids, b.Job)
 				continue
 			}
-			if b.Item.Reviewed == item.Reviewed && SameInputs(b.Item.Recording, item.Recording) && sameItemProposal(b.Item, item) {
+			if b.Item.Reviewed == item.Reviewed && SameInputs(b.Item.Recording, item.Recording) && sameItemProposal(b.Item, item) && e.checkApprovedFFP(item.FFP, b.Item.FFP) == nil {
 				ids = append(ids, b.Job)
 				continue
 			}
@@ -760,6 +790,18 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 		item.FilenameDateEvidence = base.FilenameDateEvidence
 		item.AutomaticChecksums = !e.DisableAutomaticChecksums
 		item.pcmProofs = &e.pcmProofs
+		if e.DisableAutoFFP {
+			if item.FFPOnly {
+				continue
+			}
+			item.AutoFFP, item.FFP = false, nil
+		}
+		if item.FFPOnly {
+			current, err := e.decorate(base, false)
+			if err != nil || !current.FFPOnly || current.Status != "ready" || !sameItemProposal(current, item) {
+				return ids, errors.New("fingerprint backfill changed; scan again")
+			}
+		}
 		if !item.Reviewed && !sameTagProposal(base, item.Recording) {
 			return ids, errors.New("edited plans require Reviewed: true")
 		}
@@ -823,9 +865,39 @@ func (e *Engine) targetAllowed(target string) (string, error) {
 	return h, nil
 }
 func (e *Engine) applyItem(item Item) (id string, err error) {
-	rename, err := e.renameMoves(item)
-	if err != nil {
-		return "", err
+	var rename []renameOutput
+	if !item.FFPOnly {
+		rename, err = e.renameMoves(item)
+		if err != nil {
+			return "", err
+		}
+	}
+	if item.AutoFFP {
+		var outputs []renameOutput
+		if item.FFPOnly {
+			outputs, err = e.ffpOnlyOutputs(item)
+		} else {
+			outputs, _, err = e.renameOutputs(item, true)
+		}
+		if err != nil {
+			return "", err
+		}
+		actual, err := e.planFFP(item, outputs, item.Reviewed, true)
+		if err != nil {
+			return "", err
+		}
+		if err = e.checkApprovedFFP(item.FFP, actual); err != nil {
+			return "", err
+		}
+		item.FFP = actual
+		if actual != nil {
+			rename = outputs
+		}
+	} else {
+		item.FFP = nil
+	}
+	if item.FFPOnly {
+		return e.applyFFPOnly(item, rename)
 	}
 	removals, err := e.planMD5(item)
 	if err != nil {
@@ -1377,7 +1449,7 @@ func sameTagProposal(a, b catalog.Recording) bool {
 	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
 }
 func sameItemProposal(a, b Item) bool {
-	return a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.AutomaticDiscNumbers == b.AutomaticDiscNumbers && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
+	return a.AutoFFP == b.AutoFFP && a.FFPOnly == b.FFPOnly && a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.AutomaticDiscNumbers == b.AutomaticDiscNumbers && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
 }
 
 func (e *Engine) revalidate(item Item) error {

@@ -36,6 +36,8 @@ type Recording struct {
 	HasMD5, HasChecksums   bool
 	CleanupMD5             bool
 	AutomaticChecksums     bool
+	AutoFFP                bool
+	AutoFFPOnApproval      bool
 	Reviewed               bool
 	PlaybackOnly           bool
 	NoShowNotes            bool

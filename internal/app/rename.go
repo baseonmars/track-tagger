@@ -170,6 +170,9 @@ func validateRenameManifests(item Item, checksums map[string]*renameMD5, allowed
 			if !strings.EqualFold(filepath.Ext(ev.Path), ".ffp") {
 				return fmt.Errorf("cannot rename files while checksum manifest %s is present; keep Rename FLAC files unchecked to apply tags", filepath.Base(ev.Path))
 			}
+			if item.AutoFFP {
+				continue
+			}
 			if item.AutomaticChecksums || item.Reviewed {
 				if _, err := planRenameFFP(item, ev, nil); err != nil {
 					return fmt.Errorf("cannot rename files with checksum manifest %s: %w", filepath.Base(ev.Path), err)
@@ -206,6 +209,7 @@ type renameOutput struct {
 	Companion     bool
 	Remove        bool
 	StaleManifest bool `json:",omitempty"`
+	ManagedFFP    bool `json:",omitempty"`
 	FileMode      os.FileMode
 	SourceHash    string
 }
@@ -365,7 +369,7 @@ func (b *renameBatch) checkPreflight(s *Store, verifyContents bool) error {
 			if h == "" || known == "" || h != known {
 				return fmt.Errorf("destination collision or external edit for %s: %s", o.Source, o.Prior)
 			}
-			if o.Remove && !b.Undo && h != sources[o.Source] {
+			if o.Remove && !o.ManagedFFP && !b.Undo && h != sources[o.Source] {
 				return fmt.Errorf("owned destination manifest differs from the approved source: %s", o.Prior)
 			}
 		} else if h == "" || h != sources[o.Prior] {
@@ -459,8 +463,12 @@ func renameMovesAudio(item Item, outputs []renameOutput) bool {
 
 func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manifestDecision, verifiedMD5 map[string]*renameMD5) (string, error) {
 	b := renameBatch{Source: e.Source, Destination: e.Destination, Mode: e.Mode, Item: item, Phase: "evacuating", Outputs: outputs}
+	metadataEvidence := item.Evidence
+	if item.FFPOnly {
+		metadataEvidence = nil
+	}
 	ownedManifests := make(map[string]bool)
-	for _, ev := range item.Evidence {
+	for _, ev := range metadataEvidence {
 		extension := strings.ToLower(filepath.Ext(ev.Path))
 		if extension != ".md5" && (e.Mode != Copy || extension != ".ffp") {
 			continue
@@ -500,7 +508,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 	reviewedRename := item.Reviewed && renameWouldChange(item)
 	namesMoving := renameMovesAudio(item, outputs)
 	automaticRename := namesMoving && item.AutomaticChecksums
-	for _, ev := range item.Evidence {
+	for _, ev := range metadataEvidence {
 		if namesMoving && embeddedFFPCompanion(ev.Path) {
 			replacement, before, err := e.embeddedFFPOutput(item, ev, outputs, true)
 			if err != nil {
@@ -523,6 +531,9 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 		}
 		switch strings.ToLower(filepath.Ext(ev.Path)) {
 		case ".ffp":
+			if item.AutoFFP {
+				continue
+			}
 			data, err := renderRenameFFP(item, ev, outputs, true)
 			if err != nil {
 				return "", fmt.Errorf("cannot update checksum manifest %s: %w", filepath.Base(ev.Path), err)
@@ -551,6 +562,9 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 			b.Outputs = append(b.Outputs, renameOutput{Source: ev.Path, Prior: ev.Path, Target: ev.Path})
 		}
 	}
+	if err := e.addFFPOutputs(&b); err != nil {
+		return "", err
+	}
 	// Whole-file checksums describe the staged audio and companion outputs.
 	slices.SortStableFunc(b.Outputs, func(a, c renameOutput) int {
 		switch {
@@ -565,6 +579,9 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 	if err := b.preflight(e.store); err != nil {
 		return "", err
 	}
+	if err := b.verifyFFPOutputs(); err != nil {
+		return "", err
+	}
 	sourceHashes := make(map[string]string, len(item.Evidence))
 	for _, ev := range item.Evidence {
 		sourceHashes[ev.Path] = ev.SHA256
@@ -572,7 +589,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 	var lines []string
 	for i := range b.Outputs {
 		o := &b.Outputs[i]
-		if !o.Remove {
+		if !o.Remove || o.ManagedFFP {
 			continue
 		}
 		if e.Mode == Copy && o.Prior == "" {
@@ -587,7 +604,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 		lines = append(lines, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, true))
 	}
 	var note notesEdit
-	if item.NotesSignatureEnabled && item.AddNotesSignature {
+	if !item.FFPOnly && item.NotesSignatureEnabled && item.AddNotesSignature {
 		lines = append(lines, notesSignature)
 	}
 	if replacement, ok := fingerprints[notesTarget(item)]; len(lines) > 0 && ok {
@@ -614,7 +631,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 	}
 	// Capture prior copy bytes while staging because the mixed MD5 output is
 	// computed last and can make the batch eligible for whole-copy Undo.
-	captureCopyState := e.Mode == Copy && (b.restoresCopyState() || len(fingerprints) > 0 || len(checksums) > 0)
+	captureCopyState := e.Mode == Copy && (b.restoresCopyState() || item.FFP != nil || len(fingerprints) > 0 || len(checksums) > 0)
 	var copyStateOnly []*renameOutput
 	stageManifest := func(o *renameOutput, replacement []byte, sourceHash string) error {
 		priorHash := o.Before
@@ -630,6 +647,13 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 		t, audio := tracks[o.Source]
 		if !audio {
 			sourceHash := sourceHashes[o.Source]
+			if o.ManagedFFP && !o.Remove {
+				err := stageRenameManifest(o, item.FFP.Replacement, sourceHash)
+				if err == nil && e.Mode == Copy && o.Before != o.After {
+					b.RestoreCopy = true
+				}
+				return err
+			}
 			if replacement, ok := fingerprints[o.Source]; ok {
 				if !item.Reviewed && !automaticRename && hashBytes(replacement) != o.Before {
 					return fmt.Errorf("updating FLAC fingerprints in %s requires approval; save and apply a review for the requested filenames", filepath.Base(o.Source))
@@ -756,10 +780,19 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 			continue
 		}
 		_, checksum := checksums[manifest.Source]
-		checksum = checksum || manifest.Remove
+		checksum = checksum || (manifest.Remove && !manifest.ManagedFFP)
 		_, fingerprint := fingerprints[manifest.Source]
+		fingerprint = fingerprint || manifest.ManagedFFP
 		if !checksum && !fingerprint {
 			continue
+		}
+		recording := b.Item.Path
+		if manifest.ManagedFFP && b.Mode == Copy {
+			var err error
+			recording, err = e.destination(recording)
+			if err != nil {
+				return err
+			}
 		}
 		legacyEncoding := fingerprint && !utf8.Valid(manifest.Metadata)
 		for offset, raw := range ffpLines(string(manifest.Metadata), fingerprint && embeddedFFPCompanion(manifest.Source)) {
@@ -785,7 +818,7 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 					if err != nil {
 						return err
 					}
-					path, ok = md5LocalPath(manifest.Prior, strings.ReplaceAll(name, "\\", "/"))
+					path, ok = ffpReferencePath(recording, manifest.Prior, name, manifest.ManagedFFP)
 					if comment {
 						key := norm.NFC.String(path)
 						_, prior := priors[key]
@@ -838,6 +871,11 @@ func stageRenameManifest(o *renameOutput, replacement []byte, sourceHash string)
 	}
 	path, want := o.Prior, o.Before
 	if path == "" {
+		if o.ManagedFFP && sourceHash == "" {
+			o.Companion, o.FileMode = true, 0644
+			o.After = hashBytes(replacement)
+			return writeCompanionStage(o.Stage, replacement, o.FileMode)
+		}
 		path, want = o.Source, sourceHash
 		if hashBytes(replacement) == want {
 			return o.stageCopy(path, want)
@@ -915,6 +953,10 @@ func (o *renameOutput) stageCopy(path, want string) error {
 func (b *renameBatch) stage(transform func(*renameOutput) error) error {
 	for i := range b.Outputs {
 		o := &b.Outputs[i]
+		if b.Item.FFPOnly && !o.ManagedFFP {
+			o.After = o.Before
+			continue
+		}
 		if o.Remove {
 			if err := transform(o); err != nil {
 				return err
@@ -1112,6 +1154,14 @@ func (e *Engine) commitRename(b *renameBatch) error {
 		if err = expectRenameHash(o.Stage, o.After); err != nil {
 			return err
 		}
+		if o.ManagedFFP {
+			if err := safePath(b.root(), o.Target); err != nil {
+				return err
+			}
+			if err := checkFFPAbsent(o); err != nil {
+				return err
+			}
+		}
 		if err = media.MoveExclusive(o.Stage, o.Target); err != nil {
 			return fmt.Errorf("publish destination for %s: %w", o.Source, err)
 		}
@@ -1199,6 +1249,11 @@ func (b *renameBatch) currentEvidence() (map[string]catalog.Evidence, error) {
 		}
 		switch {
 		case h == o.After:
+			if o.ManagedFFP && (o.Prior == "" || b.Phase == "publishing") {
+				if err = checkFFPAbsent(o); err != nil {
+					return nil, err
+				}
+			}
 			if b.Phase == "publishing" {
 				if err = expectRenameHash(o.Target, ""); err != nil {
 					return nil, err
@@ -1359,7 +1414,8 @@ func (e *Engine) undoRename(job, source, path string, files []FileJournal) error
 		if f.Companion && f.AfterHash == "" {
 			prior = ""
 		}
-		b.Outputs = append(b.Outputs, renameOutput{Source: f.Target, Prior: prior, Target: f.Source})
+		remove := f.Companion && f.BeforeHash == ""
+		b.Outputs = append(b.Outputs, renameOutput{Source: f.Target, Prior: prior, Target: f.Source, Remove: remove})
 		originals[f.Target] = f
 	}
 	if len(b.Outputs) == 0 {

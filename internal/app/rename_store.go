@@ -22,6 +22,30 @@ func (s *Store) copyTarget(completion, source, ordinary string) (string, error) 
 	return target, err
 }
 
+func (s *Store) copyFingerprintTargets(recording, root string) ([]string, error) {
+	prefix := strings.TrimRight(root, string(filepath.Separator)) + string(filepath.Separator)
+	rows, err := s.db.Query(`SELECT DISTINCT f.target FROM jobs j
+		JOIN files f ON f.job=j.id
+		JOIN outputs o ON o.path=f.target AND o.hash=f.after_hash
+		WHERE j.recording=? AND f.status='committed' AND lower(substr(f.target,-4))='.ffp'
+		AND substr(f.target,1,length(?))=?
+		AND NOT EXISTS (SELECT 1 FROM files newer WHERE newer.target=f.target AND newer.id>f.id AND newer.status='committed')
+		ORDER BY f.target`, recording, prefix, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var targets []string
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
+			return nil, err
+		}
+		targets = append(targets, target)
+	}
+	return targets, rows.Err()
+}
+
 // rewrittenManifest checks whether an owned output contains a derived manifest.
 func (s *Store) rewrittenManifest(target string) (bool, error) {
 	hash, err := s.known(target)
@@ -50,6 +74,13 @@ func (s *Store) startRename(b *renameBatch) error {
 		summary := "metadata update"
 		if renameMovesAudio(b.Item, b.Outputs) {
 			summary = "filename and metadata update"
+		}
+		if b.Item.FFP != nil && b.Item.FFP.Action != "Keep" {
+			if b.Item.FFPOnly {
+				summary = "FLAC fingerprint update"
+			} else {
+				summary += " with FLAC fingerprint update"
+			}
 		}
 		if _, err = tx.Exec("INSERT INTO jobs VALUES(?,?,?,?)", b.Job, b.Item.ID, "running", summary); err != nil {
 			return err
@@ -267,13 +298,13 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	priors := make(map[string]string)
 	for _, o := range b.Outputs {
 		targets[o.Source] = o.Target
-		if o.Remove {
+		if o.Remove && !o.ManagedFFP {
 			cleanup = append(cleanup, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, true))
 		}
 		if o.Stage != "" || o.Remove {
 			priors[o.Target] = o.Prior
 			before := o.Before
-			if o.Companion && !o.Remove && before == "" {
+			if o.Companion && !o.Remove && !o.ManagedFFP && before == "" {
 				// Undo restores the original source notes into a newly tagged copy.
 				before = hashBytes(o.Metadata)
 			}
@@ -311,6 +342,7 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	item.Fingerprint, item.Evidence = fresh.Fingerprint, fresh.Evidence
 	ev := evidence(fresh)
 	if item.Reviewed {
+		item.FFP, item.FFPOnly = nil, false
 		data, err := json.Marshal(item)
 		if err != nil {
 			return err

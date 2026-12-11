@@ -23,6 +23,7 @@
 @property(nonatomic, strong) NSButton *saveFilenameFormat;
 @property(nonatomic, strong) NSButton *resetFilenameFormat;
 @property(nonatomic, strong) NSButton *updateChecksums;
+@property(nonatomic, strong) NSButton *autoFFP;
 @property(nonatomic, strong) NSTextField *status;
 @property(nonatomic, strong) NSTextField *details;
 @property(nonatomic, strong) NSTextField *reviewURL;
@@ -49,7 +50,7 @@ static TTLauncher *launcher;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 492)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 526)
                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                                backing:NSBackingStoreBuffered
                                                  defer:NO];
@@ -94,6 +95,7 @@ static TTLauncher *launcher;
     NSTextField *formatHelp = [NSTextField labelWithString:@"%n track   %D d1t01   %s s1t01   %t title   %a album   %d date   %e extension   %% percent"];
     formatHelp.textColor = NSColor.secondaryLabelColor;
     [self loadFilenameFormat];
+    self.autoFFP = [NSButton checkboxWithTitle:@"Automatically create or rebuild .ffp files" target:self action:@selector(changeAutoFFPPreference:)];
     self.updateChecksums = [NSButton checkboxWithTitle:@"Automatically update verified checksums" target:self action:@selector(changeChecksumPreference:)];
     NSGridView *folders = [NSGridView gridViewWithViews:@[
         @[[NSTextField labelWithString:@"Music folder"], self.source, self.chooseSource],
@@ -126,7 +128,7 @@ static TTLauncher *launcher;
     self.details.textColor = NSColor.secondaryLabelColor;
     self.details.selectable = YES;
 
-    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, formatControls, formatHelp, self.filenameExample, self.updateChecksums, actions, state, self.details]];
+    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, formatControls, formatHelp, self.filenameExample, self.updateChecksums, self.autoFFP, actions, state, self.details]];
     layout.orientation = NSUserInterfaceLayoutOrientationVertical;
     layout.alignment = NSLayoutAttributeLeading;
     layout.spacing = 14;
@@ -146,6 +148,7 @@ static TTLauncher *launcher;
     [self showState:TTStopped url:@"" message:@""];
     self.renameFLACFiles.state = ttReadRenamePreference() > 0 ? NSControlStateValueOn : NSControlStateValueOff;
     self.updateChecksums.state = ttReadChecksumPreference() > 0 ? NSControlStateValueOn : NSControlStateValueOff;
+    self.autoFFP.state = ttReadAutoFFPPreference() > 0 ? NSControlStateValueOn : NSControlStateValueOff;
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     if (@available(macOS 14.0, *)) {
@@ -170,6 +173,7 @@ static TTLauncher *launcher;
     self.saveFilenameFormat.enabled = stopped;
     self.resetFilenameFormat.enabled = stopped;
     self.updateChecksums.enabled = stopped;
+    self.autoFFP.enabled = stopped;
     self.mode.enabled = stopped;
     self.source.enabled = stopped;
     self.chooseSource.enabled = stopped;
@@ -232,6 +236,13 @@ static TTLauncher *launcher;
     }
 }
 
+- (void)changeAutoFFPPreference:(id)sender {
+    BOOL enabled = self.autoFFP.state == NSControlStateValueOn;
+    if (!ttSaveAutoFFPPreference(enabled)) {
+        self.autoFFP.state = enabled ? NSControlStateValueOff : NSControlStateValueOn;
+    }
+}
+
 - (void)changeChecksumPreference:(id)sender {
     BOOL enabled = self.updateChecksums.state == NSControlStateValueOn;
     if (!ttSaveChecksumPreference(enabled)) {
@@ -289,11 +300,16 @@ static TTLauncher *launcher;
     self.updateChecksums.state = updateChecksums ? NSControlStateValueOn : NSControlStateValueOff;
     NSString *source = self.source.stringValue;
     NSString *destination = self.destination.stringValue;
+    int autoFFP = ttReadAutoFFPPreference();
+    if (autoFFP < 0) {
+        return;
+    }
+    self.autoFFP.state = autoFFP ? NSControlStateValueOn : NSControlStateValueOff;
     ttStart((char *)(source.length ? source.fileSystemRepresentation : ""),
             (char *)(destination.length ? destination.fileSystemRepresentation : ""),
             (int)self.mode.indexOfSelectedItem, self.usDates.state == NSControlStateValueOn,
             self.noteSuggestions.state == NSControlStateValueOn,
-            renameFLACFiles, updateChecksums);
+            renameFLACFiles, updateChecksums, autoFFP);
 }
 
 - (void)stopService:(id)sender { ttStop(); }
