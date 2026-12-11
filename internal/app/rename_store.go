@@ -162,18 +162,36 @@ func (s *Store) completeRename(b *renameBatch, completion string) error {
 	return tx.Commit()
 }
 
-func (s *Store) renamePending(source, recording string) (bool, error) {
-	var pending bool
-	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
-		WHERE source=? AND recording=?)`, source, recording).Scan(&pending)
-	return pending, err
+type pendingRename struct {
+	job, summary, destination string
+	mode                      Mode
 }
 
-func (s *Store) renamePendingInMode(source, destination string, mode Mode, recording string) (bool, error) {
-	var pending bool
-	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
-		WHERE source=? AND mode=? AND (mode!='copy' OR destination=?) AND recording=?)`, source, mode, destination, recording).Scan(&pending)
-	return pending, err
+func (s *Store) pendingRenameJobs(source, recording string) ([]pendingRename, error) {
+	query := `SELECT jobs.id,
+		CASE WHEN rename_batches.id = 'undo-' || jobs.id THEN 'Undo changes' ELSE jobs.summary END,
+		rename_batches.mode, rename_batches.destination
+		FROM rename_batches JOIN jobs ON rename_batches.job = jobs.id
+		WHERE rename_batches.source = ?`
+	args := []any{source}
+	if recording != "" {
+		query += " AND jobs.recording = ?"
+		args = append(args, recording)
+	}
+	rows, err := s.db.Query(query+" ORDER BY rename_batches.id", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var pending []pendingRename
+	for rows.Next() {
+		var job pendingRename
+		if err := rows.Scan(&job.job, &job.summary, &job.mode, &job.destination); err != nil {
+			return nil, err
+		}
+		pending = append(pending, job)
+	}
+	return pending, rows.Err()
 }
 
 func (s *Store) manifestUndoInputs(job string) (map[string]string, error) {

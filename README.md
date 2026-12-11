@@ -139,6 +139,8 @@ When automatic checksum updates are off, **Clean up whole-file MD5 manifests** d
 
 During a rename, Track Tagger moves each original it replaces to a temporary name beginning with `.track-tagger-rename-backup-`. A backup can hold an entire FLAC track. Track Tagger checks the published files before removing the backups. If you see these files or `.track-tagger-rename-stage-*` after processing stops, leave them in their original folder. Close any player or editor using the files, then restart with the same source, write or copy mode, copy destination if applicable, and state directory so Track Tagger can finish recovery.
 
+A pending job blocks new reviews for that recording until recovery finishes. Check the recording page or **History & undo** for the job ID and the settings needed to resume. If recovery fails again, check **Show details** in the Windows launcher or the terminal running Track Tagger for the error.
+
 Older Windows builds could leave `.track-tagger-removed-*` files after a write. They may contain a full original track or a removed companion file. After recovery succeeds, stop Track Tagger, verify the expected recording and companion files, and move any leftover `.track-tagger-removed-*` files out of the music tree before deciding whether to discard them. Keep unrecognized backup files until you know what created them.
 
 ## Web access and services
