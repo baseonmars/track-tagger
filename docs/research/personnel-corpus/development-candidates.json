@@ -1,0 +1,539 @@
+[
+  {
+    "show_id": "ia:poor man s whiskey:2015-02-07",
+    "act": "Poor Man's Whiskey",
+    "date": "2015-02-07",
+    "cohort": "development-candidates",
+    "selection": "heading",
+    "items": [
+      "PMW2015-02-07.Matrix"
+    ],
+    "notes": [
+      {
+        "note_id": "b42e2814503ca3797864",
+        "item": "PMW2015-02-07.Matrix",
+        "file": "PMW20150207.txt",
+        "url": "https://archive.org/download/PMW2015-02-07.Matrix/PMW20150207.txt",
+        "path": "note/b42e2814503ca3797864",
+        "sha256": "e19d03e9709114b7e0eb9cce5c9402876c4858eab63581a886142ef0c9337585",
+        "bytes": 3146,
+        "encoding": "cp1252",
+        "codepoints": 3146,
+        "kind": "note",
+        "normalized_sha256": "311b5d162c5e384e6e49de9c84a641ee061f59699420afb39f2eb8b86113347a"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "PMW2015-02-07.Matrix",
+        "url": "https://archive.org/metadata/PMW2015-02-07.Matrix",
+        "sha256": "d8b03d25ac2e81ff1dd3fa5c439c1ebafc15d5379e5ccb941937279379d56f81",
+        "license_url": null,
+        "family_keys": [
+          "taper:530d95f707fc8ba232cd75882093db729f2540cdc4a70d5a5468ddf04764873a",
+          "transferer:355ffd76d1be9c1e02db18320c023293f9354f81dab6a71c6b52b846388aeb4a",
+          "uploader:32b7cc50d8087bddcf75dc0b6796e817825a060efc761560708cafbbb9c2be9d"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:the drams:2006-11-18",
+    "act": "The Drams",
+    "date": "2006-11-18",
+    "cohort": "development-candidates",
+    "selection": "heading",
+    "items": [
+      "TheDrams2006-11-18.m300.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "e75865e4231b09639934",
+        "item": "TheDrams2006-11-18.m300.flac16",
+        "file": "Thedrams2006-11-18_info.txt",
+        "url": "https://archive.org/download/TheDrams2006-11-18.m300.flac16/Thedrams2006-11-18_info.txt",
+        "path": "note/e75865e4231b09639934",
+        "sha256": "be9c8b1c415d8a4bded76c0cb00109b156f9388e47c3b69c367f110546e69414",
+        "bytes": 2950,
+        "encoding": "utf-8",
+        "codepoints": 2950,
+        "kind": "note",
+        "normalized_sha256": "2a7d37e2cb875e587f704ba199fcf6d5798401f6c388e4411d9cf7017e93a5fe"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "TheDrams2006-11-18.m300.flac16",
+        "url": "https://archive.org/metadata/TheDrams2006-11-18.m300.flac16",
+        "sha256": "d64a1b32c3a3221f63c4b75d4305a9be29fba1c7dc5240c57080d42a0b064954",
+        "license_url": null,
+        "family_keys": [
+          "taper:f51249619e5e6653e22e3ad160e8d759d2c9b3ca989fee6970c5b78f1c18d346",
+          "transferer:f50f5d66644c2007c5b04fbf161956d72a0bb2e513d704ef2d10ac7fffbf21b4",
+          "uploader:19c952104fce36bfa3bd4d684957d993845a586e9a357fd02a92a7d0463d73ff"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:almost acoustic band:2004-03-12",
+    "act": "Almost Acoustic Band",
+    "date": "2004-03-12",
+    "cohort": "development-candidates",
+    "selection": "heading",
+    "items": [
+      "aab2004-03-12.shnf"
+    ],
+    "notes": [
+      {
+        "note_id": "8c6f70991f100dc222f0",
+        "item": "aab2004-03-12.shnf",
+        "file": "aab2004-03-12.txt",
+        "url": "https://archive.org/download/aab2004-03-12.shnf/aab2004-03-12.txt",
+        "path": "note/8c6f70991f100dc222f0",
+        "sha256": "76a7c69479816639c42e8ad06c9b39b46dee472f64dfdde4f77fe5c5c9e62e01",
+        "bytes": 792,
+        "encoding": "utf-8",
+        "codepoints": 792,
+        "kind": "note",
+        "normalized_sha256": "d8815703578cd7d56d748504828cbab617d637926f52c510fd99e94ce8e385df"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "aab2004-03-12.shnf",
+        "url": "https://archive.org/metadata/aab2004-03-12.shnf",
+        "sha256": "0add8e517c3d65aec628e60acafdb7240b1ba71fe7eeb23b515c758fed6ce641",
+        "license_url": null,
+        "family_keys": [
+          "taper:c6e7cd0504289d6fe339bac8c794a2852114199302d5ebd579af4b744ee9a21c",
+          "transferer:c6e7cd0504289d6fe339bac8c794a2852114199302d5ebd579af4b744ee9a21c",
+          "uploader:a8df53cd9c27c4f2845b2bd37fed65002d3a847f175f8b72a5aba69418538619"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:bernie worrell and the woo warriors:2004-07-29",
+    "act": "Bernie Worrell and the WOO Warriors",
+    "date": "2004-07-29",
+    "cohort": "development-candidates",
+    "selection": "heading",
+    "items": [
+      "bwww2004-07-29.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "afd3c6b570f5263f5e6e",
+        "item": "bwww2004-07-29.flac16",
+        "file": "bwww2004-07-29.fingerprint.txt",
+        "url": "https://archive.org/download/bwww2004-07-29.flac16/bwww2004-07-29.fingerprint.txt",
+        "path": "note/afd3c6b570f5263f5e6e",
+        "sha256": "1dd33c7b33d4f29f61243278572a99fc7e5a00e85105d9a77cb57082576be7e4",
+        "bytes": 1652,
+        "encoding": "utf-8",
+        "codepoints": 1652,
+        "kind": "technical",
+        "normalized_sha256": "360724acb756057596243a885fd19efb02491dfe6f30ce0da26fd19ed7b5435a"
+      },
+      {
+        "note_id": "3b382acce9144bb81b46",
+        "item": "bwww2004-07-29.flac16",
+        "file": "bwww2004-07-29.txt",
+        "url": "https://archive.org/download/bwww2004-07-29.flac16/bwww2004-07-29.txt",
+        "path": "note/3b382acce9144bb81b46",
+        "sha256": "a669c28dbb3e2d74795a025ec18fb8da98cfcd7c50cccca51b8c94c8d6182ca4",
+        "bytes": 892,
+        "encoding": "utf-8",
+        "codepoints": 892,
+        "kind": "note",
+        "normalized_sha256": "854a922cc83d5a1791d5e74047e415e2e9b71882eaf2c444637568150c3620a1"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "bwww2004-07-29.flac16",
+        "url": "https://archive.org/metadata/bwww2004-07-29.flac16",
+        "sha256": "355cce171b4533725c0b7bfa8853bbc1ae895956c496debb21bb777094ad314d",
+        "license_url": null,
+        "family_keys": [
+          "taper:9e0ef343823888872f554804a8c64fe9ca5065281d34753985ac7dda3a5acc67",
+          "uploader:71365d502978060a55846dd9cc1ffe856e23d11ab3290ec89278d878a4d55e9a"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:dead company:2015-11-10",
+    "act": "Dead & Company",
+    "date": "2015-11-10",
+    "cohort": "development-candidates",
+    "selection": "heading",
+    "items": [
+      "deadco2015-11-10.m21.burke.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "a9ed1f70fbf807dae72e",
+        "item": "deadco2015-11-10.m21.burke.flac16",
+        "file": "deadco2015-11-10.m21.nbob.pfa.722.burke.info16.txt",
+        "url": "https://archive.org/download/deadco2015-11-10.m21.burke.flac16/deadco2015-11-10.m21.nbob.pfa.722.burke.info16.txt",
+        "path": "note/a9ed1f70fbf807dae72e",
+        "sha256": "9330f40faca7f2700f820253d26da9ff0ab722bfc32f25baf56aaad56dbfef72",
+        "bytes": 3544,
+        "encoding": "cp1252",
+        "codepoints": 3544,
+        "kind": "note",
+        "normalized_sha256": "3d4d191a41fbe2e0e68bba664cbec99cad7ed177ce2899a1cf92c816959febbe"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "deadco2015-11-10.m21.burke.flac16",
+        "url": "https://archive.org/metadata/deadco2015-11-10.m21.burke.flac16",
+        "sha256": "c30d99e0ced2f03c18a8435420ce3555bb8f7e0c9585108467e5b6ae9d094046",
+        "license_url": null,
+        "family_keys": [
+          "taper:7906039a7038259c2fc1d011b48aed8918ae72ea18b91ca4f61aeb2ad66d2519",
+          "uploader:5b7fb5c0b3afc5707eb4f4ddcad91a3afed63fd20fe26413a8176a40e3b320cc"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:domestic problems:2002-01-25",
+    "act": "Domestic Problems",
+    "date": "2002-01-25",
+    "cohort": "development-candidates",
+    "selection": "heading",
+    "items": [
+      "dp2002-01-25.dsbd.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "be4624eaf94e5881f8aa",
+        "item": "dp2002-01-25.dsbd.flac16",
+        "file": "dp2002-01-25.dsbd.ffp.txt",
+        "url": "https://archive.org/download/dp2002-01-25.dsbd.flac16/dp2002-01-25.dsbd.ffp.txt",
+        "path": "note/be4624eaf94e5881f8aa",
+        "sha256": "15ba4241418967c144f50bffdd746234fa027fdca0b4cb7fbf253f19ef61641b",
+        "bytes": 1311,
+        "encoding": "utf-8",
+        "codepoints": 1311,
+        "kind": "technical",
+        "normalized_sha256": "d6754e09f74032c4c89d5b0732bc1c71ac173614e75eae525b7bc3563f8bc12b"
+      },
+      {
+        "note_id": "dc268146150560e2c0a3",
+        "item": "dp2002-01-25.dsbd.flac16",
+        "file": "dp2002-01-25.dsbd.txt",
+        "url": "https://archive.org/download/dp2002-01-25.dsbd.flac16/dp2002-01-25.dsbd.txt",
+        "path": "note/dc268146150560e2c0a3",
+        "sha256": "6b38a1c50b0c217c1ca3677c55e9f925853577722b5c6374fb673250970e3cec",
+        "bytes": 994,
+        "encoding": "utf-8",
+        "codepoints": 994,
+        "kind": "note",
+        "normalized_sha256": "2032ad6b97798290951df4c6ce64fb328dc750611698d6307f43a46bb4e3bb4a"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "dp2002-01-25.dsbd.flac16",
+        "url": "https://archive.org/metadata/dp2002-01-25.dsbd.flac16",
+        "sha256": "903658afddb119fb4ed748f0e620b0ac91382992e12f3012a7d665b9b4f227b5",
+        "license_url": null,
+        "family_keys": [
+          "taper:bf24622c76641ac09c276fa44cb2081082ba4fb6aaa2691d59d9520ed2f9ca74",
+          "transferer:bf24622c76641ac09c276fa44cb2081082ba4fb6aaa2691d59d9520ed2f9ca74",
+          "uploader:427076dbf033685322830d58795099ff7e30dcaa1f538d57c0a0b40d793f19bc"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:phil lesh and friends:1976-05-17",
+    "act": "Phil Lesh and Friends",
+    "date": "1976-05-17",
+    "cohort": "development-candidates",
+    "selection": "name-dash-role",
+    "items": [
+      "1976-05-17.tltt.sbd.eurodead.9780.sbeok.flacf"
+    ],
+    "notes": [
+      {
+        "note_id": "3a3d0651218c11b0124e",
+        "item": "1976-05-17.tltt.sbd.eurodead.9780.sbeok.flacf",
+        "file": "etree.txt",
+        "url": "https://archive.org/download/1976-05-17.tltt.sbd.eurodead.9780.sbeok.flacf/etree.txt",
+        "path": "note/3a3d0651218c11b0124e",
+        "sha256": "5b911366e11de6f6fbc211ed9af5f38a2d0581fa3abcb82df3ff0e1ca9e40bfa",
+        "bytes": 2273,
+        "encoding": "utf-8",
+        "codepoints": 2273,
+        "kind": "technical",
+        "normalized_sha256": "3354341200e0cf33be2a250e25dad9ef8fed4bd4a8452b183818ed6978168c0c"
+      },
+      {
+        "note_id": "b9a8ea7f02354ff55298",
+        "item": "1976-05-17.tltt.sbd.eurodead.9780.sbeok.flacf",
+        "file": "phil1976-05-17.9780.txt",
+        "url": "https://archive.org/download/1976-05-17.tltt.sbd.eurodead.9780.sbeok.flacf/phil1976-05-17.9780.txt",
+        "path": "note/b9a8ea7f02354ff55298",
+        "sha256": "98583e7fd905056aff4c5147cb52f937ad06439464a3a073c24e300b5eed8e9a",
+        "bytes": 1048,
+        "encoding": "utf-8",
+        "codepoints": 1048,
+        "kind": "note",
+        "normalized_sha256": "5aa3161a2ea7ba45163f98d9d3762a821d3d0a8055e04a1adf2e27f247026efd"
+      },
+      {
+        "note_id": "ee08a8d476d526675879",
+        "item": "1976-05-17.tltt.sbd.eurodead.9780.sbeok.flacf",
+        "file": "shntool.txt",
+        "url": "https://archive.org/download/1976-05-17.tltt.sbd.eurodead.9780.sbeok.flacf/shntool.txt",
+        "path": "note/ee08a8d476d526675879",
+        "sha256": "508bd155b494e3338715b08aa4c9360751bc3820edcce94447567df7b5d6300a",
+        "bytes": 1625,
+        "encoding": "utf-8",
+        "codepoints": 1625,
+        "kind": "technical",
+        "normalized_sha256": "c18a8089048c377335f017fb0e486d1468a117774598345b829b18ffee5a28cf"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "1976-05-17.tltt.sbd.eurodead.9780.sbeok.flacf",
+        "url": "https://archive.org/metadata/1976-05-17.tltt.sbd.eurodead.9780.sbeok.flacf",
+        "sha256": "d639cacd7124d75e46c296bc4e72a7d2da3d6f51dcbd623eb3472454aaa9a7be",
+        "license_url": null,
+        "family_keys": [
+          "uploader:0a1e060022e62effd871eca0d853f592f60e7da833b494577f44b771c6e88240"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:420 band:1993-06-07",
+    "act": "420 Band",
+    "date": "1993-06-07",
+    "cohort": "development-candidates",
+    "selection": "name-dash-role",
+    "items": [
+      "420band1993-06-07"
+    ],
+    "notes": [
+      {
+        "note_id": "13d13e6aab062eea0e00",
+        "item": "420band1993-06-07",
+        "file": "420band1993-06-07ffp.txt",
+        "url": "https://archive.org/download/420band1993-06-07/420band1993-06-07ffp.txt",
+        "path": "note/13d13e6aab062eea0e00",
+        "sha256": "9473928304578f20ae74f8bd65b96945cdf950955df3fb5b16b7df6b1e4b0509",
+        "bytes": 944,
+        "encoding": "utf-8",
+        "codepoints": 944,
+        "kind": "technical",
+        "normalized_sha256": "789eaa10fa5519e2ee47d105bc21b5028357687342126f74fad3832b7b278e48"
+      },
+      {
+        "note_id": "2d1ea4f38da63d8cbae6",
+        "item": "420band1993-06-07",
+        "file": "420band1993-06-07info.txt",
+        "url": "https://archive.org/download/420band1993-06-07/420band1993-06-07info.txt",
+        "path": "note/2d1ea4f38da63d8cbae6",
+        "sha256": "ecc7471238c40300a9a144d689f4113c78c69cc5d26ebc30d7397176999bb0db",
+        "bytes": 518,
+        "encoding": "utf-8",
+        "codepoints": 518,
+        "kind": "note",
+        "normalized_sha256": "8c689e897db8807e2ea5a3419021d9e4e0a7f5206542ece97f47be35867df8f6"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "420band1993-06-07",
+        "url": "https://archive.org/metadata/420band1993-06-07",
+        "sha256": "3a95d83244e9b30e687f84ef95b204b83cd994009c89af22111ac2184e4fd351",
+        "license_url": null,
+        "family_keys": [
+          "uploader:746fd43e2819a6cb80ddffec99df26185bb157c0c2e13b7e342a91340c432bd0"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:7 below a tribute to phish:2013-01-12",
+    "act": "7 Below - A Tribute to Phish",
+    "date": "2013-01-12",
+    "cohort": "development-candidates",
+    "selection": "name-dash-role",
+    "items": [
+      "7b2013-01-12.sbd"
+    ],
+    "notes": [
+      {
+        "note_id": "b2fd7c77533137b7343a",
+        "item": "7b2013-01-12.sbd",
+        "file": "7b2013-01-12.txt",
+        "url": "https://archive.org/download/7b2013-01-12.sbd/7b2013-01-12.txt",
+        "path": "note/b2fd7c77533137b7343a",
+        "sha256": "9b8d239f4a4a092c505dfaf3a59f55d7296d0e58bd8395073334befa4063fc78",
+        "bytes": 690,
+        "encoding": "utf-8",
+        "codepoints": 690,
+        "kind": "note",
+        "normalized_sha256": "d0cb206ab889e85f2830ea2c772071a8d2495626331be789b888e823f2e25273"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "7b2013-01-12.sbd",
+        "url": "https://archive.org/metadata/7b2013-01-12.sbd",
+        "sha256": "3bda7f901d90332025f4b09f087933b4d509b85d40744b0b879ddf307a83ceca",
+        "license_url": null,
+        "family_keys": [
+          "taper:8fed86b05abce0592d066c25b07feda40e3c9a09105a98ab1780525ecbdb2134",
+          "uploader:8bfa7a6fa8e882c48024c65524535b37eaf06e4896baa1a525f1816486e7f054"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:7 walkers:2010-05-28",
+    "act": "7 Walkers",
+    "date": "2010-05-28",
+    "cohort": "development-candidates",
+    "selection": "name-dash-role",
+    "items": [
+      "7walkers2010-05-28.tlm170.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "1281fb271ed67cedbdf4",
+        "item": "7walkers2010-05-28.tlm170.flac16",
+        "file": "7walkers2010-05-28.txt",
+        "url": "https://archive.org/download/7walkers2010-05-28.tlm170.flac16/7walkers2010-05-28.txt",
+        "path": "note/1281fb271ed67cedbdf4",
+        "sha256": "03d8e96fb3fc01fa7a311a261a1eeb6a78b7272fd3ed6be0832d541eced8cb8b",
+        "bytes": 2398,
+        "encoding": "utf-8",
+        "codepoints": 2398,
+        "kind": "note",
+        "normalized_sha256": "6082f859699b2b7ade69fc83dfd714f343d3f0548401e4447bec2e5c0986abad"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "7walkers2010-05-28.tlm170.flac16",
+        "url": "https://archive.org/metadata/7walkers2010-05-28.tlm170.flac16",
+        "sha256": "e192908e861aff843bfae1d6041da92a38b26bdfb84c80c5f7f3811aeaedb47a",
+        "license_url": null,
+        "family_keys": [
+          "taper:598604958a7560c8bbbf39ebce7d8c3a73e593f0c236b89ed4849ed62ad428f4",
+          "transferer:598604958a7560c8bbbf39ebce7d8c3a73e593f0c236b89ed4849ed62ad428f4",
+          "uploader:cc1d7258695b7740771d04c7cb9d5eb9b0d16ddda9b51a14f78def8e14ea1583"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:antwerp s placebo:2018-03-10",
+    "act": "Antwerp's Placebo",
+    "date": "2018-03-10",
+    "cohort": "development-candidates",
+    "selection": "name-dash-role",
+    "items": [
+      "AP2018-03-10.SBD.FLAC"
+    ],
+    "notes": [
+      {
+        "note_id": "8d036779624b2867e4f5",
+        "item": "AP2018-03-10.SBD.FLAC",
+        "file": "AP_20180310.txt",
+        "url": "https://archive.org/download/AP2018-03-10.SBD.FLAC/AP_20180310.txt",
+        "path": "note/8d036779624b2867e4f5",
+        "sha256": "b5dd5a1c9a54be9438f17284833f032841697f43527ae83ee85c0178095fa163",
+        "bytes": 1518,
+        "encoding": "utf-8",
+        "codepoints": 1518,
+        "kind": "note",
+        "normalized_sha256": "7aa11073e603cc2ef4979f4332edbc484007bf68a6c5bb449ec2b7eea43a2a5e"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "AP2018-03-10.SBD.FLAC",
+        "url": "https://archive.org/metadata/AP2018-03-10.SBD.FLAC",
+        "sha256": "61314c86bd829502196f3cfa68fbbf55f11fea239948e344cbd661f51f6d8998",
+        "license_url": null,
+        "family_keys": [
+          "taper:89eb83c86e084ed0d42a1d69c7455ed6da41787965acde8b9295be3a03000231",
+          "uploader:ff6171af19f941368f9a60f50966d1de82de8d52e51216d76b791d25901f1fa8"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:built to spill:2023-04-20",
+    "act": "Built to Spill",
+    "date": "2023-04-20",
+    "cohort": "development-candidates",
+    "selection": "name-dash-role",
+    "items": [
+      "BTS2023-04-20.vwmule"
+    ],
+    "notes": [
+      {
+        "note_id": "294d5a3f6261b3476e9f",
+        "item": "BTS2023-04-20.vwmule",
+        "file": "bts2023-04-20.txt",
+        "url": "https://archive.org/download/BTS2023-04-20.vwmule/bts2023-04-20.txt",
+        "path": "note/294d5a3f6261b3476e9f",
+        "sha256": "7e26940069b4fdfb7cf0b43dbef6673640383986cbb212c71b09728100a719bd",
+        "bytes": 1700,
+        "encoding": "utf-8",
+        "codepoints": 1699,
+        "kind": "note",
+        "normalized_sha256": "fcfbf2a9c0836a0e63a3e08ac153a444d46193d2caa53695a706f17d36af8df1"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "BTS2023-04-20.vwmule",
+        "url": "https://archive.org/metadata/BTS2023-04-20.vwmule",
+        "sha256": "3ef5a54d4e4e69358787eb669422229e6750d4702974efd4093d66b418acdd64",
+        "license_url": null,
+        "family_keys": [
+          "taper:22f3c4a34f9d8274d031adb073fe72bc88ec7c587828836b108eb6b6f363a998",
+          "transferer:22f3c4a34f9d8274d031adb073fe72bc88ec7c587828836b108eb6b6f363a998",
+          "uploader:792934824c7ed1ae04e84a5bd7a63c7036cb95be6d7a617482585ccd3d02d9a8"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  }
+]

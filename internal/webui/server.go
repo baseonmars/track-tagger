@@ -52,6 +52,9 @@ type Recording struct {
 	Artwork                []string
 	SelectedArtwork        string
 	Reasons, Evidence      []string
+	PendingRecovery        string
+	ManifestIssues         []catalog.ManifestIssue
+	UnresolvedFFP          bool
 	Notes                  []Note
 	NotesSignatureEnabled  bool
 	AddNotesSignature      bool
@@ -89,7 +92,7 @@ type Review struct {
 	AddNotesSignature     bool
 	NotesTarget           string
 }
-type Job struct{ ID, RecordingID, Status, Summary string }
+type Job struct{ ID, RecordingID, Status, Summary, PendingRecovery string }
 
 // Status is a cached, immutable view of background validation progress.
 type Status struct {
@@ -440,7 +443,7 @@ func libraryCards(recordings []Recording) []statusCard {
 }
 
 // actionErrorPage sends the user back to the recording after a failed action.
-const actionErrorPage = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Review action needs attention</title><h1>Review action needs attention</h1><p>%s</p><p><a href="/recording?id=%s">Return to recording to review or retry</a></p></html>`
+const actionErrorPage = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Review action needs attention</title><h1>Review action needs attention</h1><p>%s</p><p><a href="/recording?id=%s">Return to recording to review or retry</a></p><p><a href="/history">View job history</a></p></html>`
 
 func (s *server) mutate(w http.ResponseWriter, r *http.Request) {
 	id := r.PostForm.Get("id")

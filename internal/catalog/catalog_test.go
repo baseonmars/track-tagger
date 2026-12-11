@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -185,7 +186,7 @@ func TestDuplicateAndMissingManifest(t *testing.T) {
 	dir := fixture(t, "show", 1, notes("Band", 1)+"01. Duplicate\n")
 	os.WriteFile(filepath.Join(dir, "checksums.ffp"), []byte("missing.flac:0123456789abcdef\n"), 0644)
 	r := only(t, dir)
-	if !hasReason(r, "duplicate numbering") || !hasReason(r, "manifest references missing") {
+	if !hasReason(r, "duplicate numbering") || !hasReason(r, "checksums.ffp lists 1 unresolved filename reference") {
 		t.Fatal(r)
 	}
 }
@@ -655,5 +656,105 @@ func TestOrdinalConcertDatesRetainValidation(t *testing.T) {
 	r := only(t, fixture(t, "conflicts", 1, "Crosby, Stills and Nash\nOrpheum Theatre\nMinneapolis, MN\nAugust 27th, 1992\nArtist: Other Band\nDate: August 28th, 1992\n01 Song\n"))
 	if !hasReason(r, "conflicting concert dates") || !hasReason(r, "conflicting artist") {
 		t.Fatalf("lost conflicts: %+v", r)
+	}
+}
+
+func TestManifestReferenceIssuesGroupRelativePathsAndAccessErrors(t *testing.T) {
+	dir := t.TempDir()
+	manifest := filepath.Join(dir, "Set II", "old.ffp")
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(manifest), "directory.flac"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	current := strings.Repeat("a", 32) + " Known.flac title.FLAC"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(manifest), current), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	data := "\uFEFF" + current + ":0123456789abcdef0123456789abcdef\n" +
+		"Old Title.flac:0123456789abcdef0123456789abcdef\n" +
+		"directory.flac:0123456789abcdef0123456789abcdef\n"
+	if err := os.WriteFile(manifest, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r := Recording{Path: dir}
+	checkManifest(&r, manifest, map[string]bool{filepath.Join(filepath.Dir(manifest), current): true})
+	if len(r.ManifestIssues) != 1 || len(r.ReviewReasons) != 1 {
+		t.Fatalf("expected one grouped issue, got %+v", r)
+	}
+	issue := r.ManifestIssues[0]
+	if issue.Path != "Set II/old.ffp" || !slices.Equal(issue.Missing, []string{"Old Title.flac"}) ||
+		!slices.Equal(issue.Inaccessible, []string{"directory.flac"}) {
+		t.Fatalf("unexpected manifest details: %+v", issue)
+	}
+}
+
+func TestManifestReferenceIssuesRespectRecordingBoundary(t *testing.T) {
+	library := t.TempDir()
+	recording := filepath.Join(library, "Recording")
+	set := filepath.Join(recording, "Set 1")
+	siblingSet := filepath.Join(recording, "Set 2")
+	otherRecording := filepath.Join(library, "Other Recording")
+	nestedRecording := filepath.Join(recording, "Nested Recording")
+	for _, dir := range []string{set, siblingSet, otherRecording, nestedRecording} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(siblingSet, "sibling.flac"),
+		filepath.Join(otherRecording, "outside.flac"),
+		filepath.Join(nestedRecording, "nested.flac"),
+	} {
+		if err := os.WriteFile(path, []byte("fixture"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := filepath.Join(set, "show.FFP")
+	const outside = `..\..\Other Recording\outside.flac`
+	blocked := []string{outside, "../Nested Recording/nested.flac", "unused/../../Set 2/sibling.flac"}
+	if err := os.Symlink(otherRecording, filepath.Join(set, "external")); err == nil {
+		blocked = append(blocked, "external/outside.flac")
+	}
+	var data strings.Builder
+	for _, name := range append([]string{`..\Set 2\sibling.flac`, "../Set 2/missing.flac"}, blocked...) {
+		fmt.Fprintf(&data, "%s:0123456789abcdef0123456789abcdef\n", name)
+	}
+	if err := os.WriteFile(manifest, []byte(data.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(set, "show.md5"), []byte("0123456789abcdef0123456789abcdef *../Set 2/sibling.flac\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := ScanRecording(library, recording)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.ManifestIssues) != 1 {
+		t.Fatalf("expected one grouped issue, got %+v", r)
+	}
+	issue := r.ManifestIssues[0]
+	if issue.Path != "Set 1/show.FFP" || !slices.Equal(issue.Missing, []string{"../Set 2/missing.flac"}) ||
+		!slices.Equal(issue.Inaccessible, blocked) {
+		t.Fatalf("unexpected manifest details: %+v", issue)
+	}
+}
+
+func TestMD5ManifestRejectsRootedReferences(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "existing.flac"), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(dir, "show.md5")
+	references := []string{`\existing.flac`, "/existing.flac"}
+	var data strings.Builder
+	for _, name := range references {
+		fmt.Fprintf(&data, "0123456789abcdef0123456789abcdef *%s\n", name)
+	}
+	if err := os.WriteFile(manifest, []byte(data.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r := Recording{Path: dir}
+	checkManifest(&r, manifest, nil)
+	if len(r.ManifestIssues) != 1 || !slices.Equal(r.ManifestIssues[0].Inaccessible, references) || len(r.ManifestIssues[0].Missing) != 0 {
+		t.Fatalf("expected both rooted references to be inaccessible, got %+v", r.ManifestIssues)
 	}
 }
