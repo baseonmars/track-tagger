@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -274,13 +275,36 @@ func TestCurrentFingerprintRefusesUnverifiableStreamInfo(t *testing.T) {
 		{name: "unknown sample count", edit: func(data []byte) { data[21] &= 0xf0; clear(data[22:26]) }, want: "incomplete FLAC STREAMINFO parameters"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, item, audio := ffpFixture(t)
+			e, path, audio := fingerprintRecording(t, Write)
+			if err := os.WriteFile(filepath.Join(e.Source, "current.ffp"), []byte("t01.flac:"+toneFingerprint+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			awaitWebLibrary(t, e)
+			backend := WebBackend{E: e}
+			if rows, err := backend.List(context.Background()); err != nil || len(rows) != 1 || rows[0].Status != "ready" {
+				t.Fatalf("healthy library: %+v, %v", rows, err)
+			}
 			tc.edit(audio)
-			path := ffpFixtureFile(t, &item, "t01.flac", audio)
-			item.Tracks = []catalog.Track{{Path: path}}
-			ffpFixtureFile(t, &item, "current.ffp", []byte("t01.flac:"+toneFingerprint+"\n"))
-			if plan, err := e.planFFP(item, nil, false, ffpScan); plan != nil || err != nil {
-				t.Fatalf("ordinary scan changed: %+v, %v", plan, err)
+			if err := os.WriteFile(path, audio, 0644); err != nil {
+				t.Fatal(err)
+			}
+			e.invalidateLibrary()
+			awaitWebLibrary(t, e)
+			rows, err := backend.List(context.Background())
+			if err != nil || len(rows) != 1 || rows[0].Status != "needs-review" {
+				t.Fatalf("library after header revision: %+v, %v", rows, err)
+			}
+			detail, err := backend.Get(context.Background(), rows[0].ID)
+			if err != nil || detail.Status != "needs-review" || !strings.Contains(strings.Join(detail.Reasons, "\n"), tc.want) {
+				t.Fatalf("recording detail after header revision: %s, %v, %v", detail.Status, detail.Reasons, err)
+			}
+			plan, err := e.Scan()
+			if err != nil || len(plan.Recordings) != 1 {
+				t.Fatalf("ordinary scan: %+v, %v", plan, err)
+			}
+			item := plan.Recordings[0]
+			if item.Status != "needs-review" || item.FFP != nil || !strings.Contains(strings.Join(item.ReviewReasons, "\n"), tc.want) {
+				t.Fatalf("ordinary scan accepted an unverifiable header: %s, %+v, %v", item.Status, item.FFP, item.ReviewReasons)
 			}
 			if plan, err := e.planFFP(item, nil, true, ffpStrict); plan != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("strict verification returned %+v, %v, want %q", plan, err, tc.want)

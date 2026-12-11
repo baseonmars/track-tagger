@@ -46,6 +46,9 @@ func validateFFPPlan(expected, actual *FFPPlan) error {
 
 type ffpValidation uint8
 
+// An unsupported FLAC cannot be fixed by approving a replacement manifest.
+type ffpVerificationHeaderError struct{ error }
+
 const (
 	ffpBrowse ffpValidation = iota // Header-only browse using cached file evidence.
 	ffpScan                        // Scan with fresh hashes and verify newly built fingerprints.
@@ -155,7 +158,10 @@ func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts boo
 			return nil, fmt.Errorf("read %s: %w", filepath.Base(retained.Path), err)
 		}
 		rewritten, checkErr := rewriteFFPLinesWithPolicy(item, retained.Path, original, audioOutputs, nil, strict, false, true, oldFingerprints)
+		var headerErr ffpVerificationHeaderError
 		switch {
+		case errors.As(checkErr, &headerErr):
+			return nil, checkErr
 		case checkErr != nil:
 			plan.Action = "Rebuild"
 			plan.Conflict = fmt.Sprintf("FLAC fingerprint file %s: %v", filepath.Base(retained.Path), checkErr)

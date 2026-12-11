@@ -203,6 +203,11 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		if (!managed && absent) || (!absent && !strings.EqualFold(sum, old)) || strings.Trim(old, "0") == "" {
 			return nil, fmt.Errorf("PCM checksum is unavailable or does not match %s", reference)
 		}
+		if managed {
+			if err := info.CheckPCMVerificationHeader(); err != nil {
+				return nil, ffpVerificationHeaderError{fmt.Errorf("verify FLAC audio for %s: %w", reference, err)}
+			}
+		}
 		digest, err := hex.DecodeString(old)
 		if err != nil {
 			return nil, fmt.Errorf("invalid PCM checksum for %s: %w", reference, err)
