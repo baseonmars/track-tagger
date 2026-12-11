@@ -209,31 +209,51 @@
   const settings = document.getElementById("filename-settings");
   if (settings) {
     const input = settings.elements.namedItem("filename_format");
-    const output = document.getElementById("filename-example");
+    const example = document.getElementById("filename-example-name");
+    const feedback = document.getElementById("filename-example-message");
+    const reset = document.getElementById("filename-reset");
     let timer;
+    let revision = 0;
+    function showPreview(name, message) {
+      example.textContent = name;
+      example.hidden = !name;
+      feedback.textContent = message;
+      feedback.hidden = !message;
+    }
     function previewFormat() {
-      const value = input.value;
+      const currentRevision = ++revision;
       input.setCustomValidity("");
-      output.textContent = "";
       window.clearTimeout(timer);
+      if (!input.value) {
+        showPreview("", "Enter a filename format to see a sample.");
+        return;
+      }
+      const draft = new URLSearchParams(new FormData(settings));
+      showPreview("", "");
       timer = window.setTimeout(async () => {
         try {
-          const response = await fetch("/settings/filename-example", {method: "POST", body: new URLSearchParams(new FormData(settings))});
+          const response = await fetch("/settings/filename-example", {method: "POST", body: draft});
           const message = (await response.text()).trim();
-          if (input.value !== value) return;
-          output.textContent = response.ok ? "Example: " + message : message;
-          if (response.status === 400) input.setCustomValidity(message);
+          if (currentRevision !== revision) return;
+          if (response.ok) {
+            showPreview(message, "");
+          } else if (response.status === 400) {
+            input.setCustomValidity(message);
+            showPreview("", message);
+          } else {
+            showPreview("", "Could not load the sample filename.");
+          }
         } catch {
-          if (input.value === value) output.textContent = "Could not load the example.";
+          if (currentRevision === revision) showPreview("", "Could not load the sample filename.");
         }
       }, 150);
     }
+    input.setCustomValidity(feedback.textContent);
     input.addEventListener("input", previewFormat);
-    document.getElementById("filename-reset").addEventListener("click", () => {
-      input.value = "%n %t.%e";
+    reset.addEventListener("click", () => {
+      input.value = reset.dataset.default;
       previewFormat();
     });
-    previewFormat();
   }
   const form = document.getElementById("review-form");
   if (!form) return;

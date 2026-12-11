@@ -141,6 +141,9 @@ type server struct {
 }
 type page struct {
 	FilenameFormat         string
+	FilenameFormatDefault  string
+	FilenameExample        string
+	FilenameExampleError   string
 	Status                 Status
 	ReviewReady            bool
 	NoteSuggestions        bool
@@ -363,6 +366,12 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		p.Settings = true
 		if b, ok := s.backend.(filenameSettingsBackend); ok {
 			p.FilenameFormat = b.FilenameFormat()
+			p.FilenameFormatDefault = filenameformat.Default
+			example, previewErr := filenameformat.Example(p.FilenameFormat)
+			p.FilenameExample = example
+			if previewErr != nil {
+				p.FilenameExampleError = previewErr.Error()
+			}
 		}
 		if b, ok := s.backend.(dateSettingsBackend); ok {
 			p.DateSettingsAvailable, p.UseUSDates = true, b.UseUSDates()

@@ -50,7 +50,7 @@ static TTLauncher *launcher;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 526)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 640)
                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                                backing:NSBackingStoreBuffered
                                                  defer:NO];
@@ -85,14 +85,16 @@ static TTLauncher *launcher;
     self.filenameFormat.delegate = self;
     [self.filenameFormat setAccessibilityLabel:@"Filename format"];
     self.saveFilenameFormat = [self button:@"Save format" action:@selector(saveFormat:)];
-    self.resetFilenameFormat = [self button:@"Reset to default" action:@selector(resetFormat:)];
+    self.resetFilenameFormat = [self button:@"Restore default" action:@selector(resetFormat:)];
     NSStackView *formatControls = [NSStackView stackViewWithViews:@[
         [NSTextField labelWithString:@"Filename format"], self.filenameFormat, self.saveFilenameFormat, self.resetFilenameFormat,
     ]];
     formatControls.spacing = 8;
-    self.filenameExample = [NSTextField labelWithString:@""];
-    self.filenameExample.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSTextField *formatHelp = [NSTextField labelWithString:@"%n track   %D d1t01   %s s1t01   %t title   %a album   %d date   %e extension   %% percent"];
+    self.filenameExample = [NSTextField wrappingLabelWithString:@""];
+    self.filenameExample.lineBreakMode = NSLineBreakByCharWrapping;
+    self.filenameExample.maximumNumberOfLines = 0;
+    self.filenameExample.selectable = YES;
+    NSTextField *formatHelp = [NSTextField wrappingLabelWithString:@"%n uses automatic numbering, such as 01 or d2t01.\n%D disc/track   %s set/track   %t title   %a album   %d date   %e extension   %% percent"];
     formatHelp.textColor = NSColor.secondaryLabelColor;
     [self loadFilenameFormat];
     self.autoFFP = [NSButton checkboxWithTitle:@"Automatically create or rebuild .ffp files" target:self action:@selector(changeAutoFFPPreference:)];
@@ -128,7 +130,7 @@ static TTLauncher *launcher;
     self.details.textColor = NSColor.secondaryLabelColor;
     self.details.selectable = YES;
 
-    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, formatControls, formatHelp, self.filenameExample, self.updateChecksums, self.autoFFP, actions, state, self.details]];
+    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, formatControls, self.filenameExample, formatHelp, self.updateChecksums, self.autoFFP, actions, state, self.details]];
     layout.orientation = NSUserInterfaceLayoutOrientationVertical;
     layout.alignment = NSLayoutAttributeLeading;
     layout.spacing = 14;
@@ -141,6 +143,7 @@ static TTLauncher *launcher;
         [layout.topAnchor constraintEqualToAnchor:content.topAnchor constant:20],
         [folders.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
         [formatControls.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
+        [formatHelp.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
         [self.filenameExample.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
         [self.details.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
     ]];
@@ -203,6 +206,9 @@ static TTLauncher *launcher;
     char *format = ttReadFilenameFormat();
     self.loadedFilenameFormat = [NSString stringWithUTF8String:format];
     free(format);
+    if (self.filenameFormat.currentEditor != nil) {
+        [self.window makeFirstResponder:nil];
+    }
     self.filenameFormat.stringValue = self.loadedFilenameFormat;
     [self updateFilenameExample];
 }

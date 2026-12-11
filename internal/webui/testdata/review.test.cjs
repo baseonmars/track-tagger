@@ -455,3 +455,87 @@ test('a new approval checks FFP changes without blocking the unchanged saved rev
  assert.equal(nodes['apply-review'].textContent,'Apply saved review');
  assert.match(nodes['checksum-preview'].textContent,/No checksum manifest changes/);
 });
+
+test('filename settings retain the current draft when old responses arrive', async () => {
+  const defaultFormat = '%n %t.%e';
+  const node = (properties = {}) => ({
+    events: {},
+    addEventListener(name, listener) { this.events[name] = listener; },
+    ...properties,
+  });
+  const input = node({
+    value: defaultFormat, validationMessage: '',
+    setCustomValidity(message) { this.validationMessage = message; },
+  });
+  const name = node({textContent: '01 Morning Dew.flac', hidden: false});
+  const feedback = node({textContent: '', hidden: true});
+  const reset = node({dataset: {default: defaultFormat}});
+  const nodes = {
+    'filename-settings': {elements: {namedItem: () => input}},
+    'filename-example-name': name,
+    'filename-example-message': feedback,
+    'filename-reset': reset,
+  };
+  const timers = new Map();
+  const requests = [];
+  let nextTimer = 0;
+  runInNewContext(readFileSync(require('node:path').join(__dirname, '../assets/review.js'), 'utf8'), {
+    document: {getElementById: id => nodes[id], querySelectorAll: () => []},
+    window: {
+      setTimeout(callback) { timers.set(++nextTimer, callback); return nextTimer; },
+      clearTimeout(id) { timers.delete(id); },
+    },
+    URLSearchParams,
+    FormData: class extends URLSearchParams {
+      constructor() { super({filename_format: input.value, csrf: 'token'}); }
+    },
+    fetch: (url, options) => new Promise(resolve => requests.push({url, ...options, resolve})),
+  });
+  function previewDraft(value) {
+    input.value = value;
+    input.events.input();
+    return runTimer();
+  }
+  function runTimer() {
+    assert.equal(timers.size, 1);
+    const [[id, callback]] = timers;
+    timers.delete(id);
+    return callback();
+  }
+
+  assert.equal(timers.size, 0);
+  assert.equal(name.textContent, '01 Morning Dew.flac');
+  const first = previewDraft('%s %t.%e');
+  const invalid = previewDraft('%q');
+  const latest = previewDraft('%s %t.%e');
+  for (const [index, request] of requests.entries()) {
+    assert.equal(request.url, '/settings/filename-example');
+    assert.equal(request.method, 'POST');
+    assert.equal(request.body.get('csrf'), 'token');
+    assert.equal(request.body.get('filename_format'), index === 1 ? '%q' : '%s %t.%e');
+  }
+  requests[2].resolve({ok: true, text: async () => 's1t01 Morning Dew.flac'});
+  await latest;
+  requests[1].resolve({status: 400, text: async () => 'unknown filename format token %q'});
+  requests[0].resolve({status: 400, text: async () => 'old response for the same value'});
+  await Promise.all([first, invalid]);
+  assert.equal(name.textContent, 's1t01 Morning Dew.flac');
+  assert.equal(input.validationMessage, '');
+
+  const invalidDraft = previewDraft('%n %t');
+  requests[3].resolve({status: 400, text: async () => 'filename format must end with .%e'});
+  await invalidDraft;
+  assert.equal(feedback.textContent, 'filename format must end with .%e');
+  assert.equal(input.validationMessage, feedback.textContent);
+  assert.equal(name.hidden, true);
+
+  reset.events.click();
+  assert.equal(input.value, defaultFormat);
+  assert.equal(input.validationMessage, '');
+  const restored = runTimer();
+  requests[4].resolve({ok: true, text: async () => '01 Morning Dew.flac'});
+  await restored;
+  assert.equal(name.textContent, '01 Morning Dew.flac');
+  assert.equal(name.hidden, false);
+  assert.equal(feedback.hidden, true);
+});
