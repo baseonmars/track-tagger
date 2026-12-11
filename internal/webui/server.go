@@ -52,6 +52,8 @@ type Recording struct {
 	Artwork                []string
 	SelectedArtwork        string
 	Reasons, Evidence      []string
+	ManifestIssues         []catalog.ManifestIssue
+	UnresolvedFFP          bool
 	Notes                  []Note
 	NotesSignatureEnabled  bool
 	AddNotesSignature      bool

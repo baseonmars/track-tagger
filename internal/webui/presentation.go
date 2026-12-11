@@ -126,6 +126,8 @@ func issueSummary(r Recording) []string {
 			} else {
 				label = "Check the performer on track " + identifier + "; enter a track artist if different."
 			}
+		case strings.HasSuffix(reason, " unresolved filename reference"), strings.HasSuffix(reason, " unresolved filename references"):
+			label = reason
 		case strings.Contains(reason, "mixed performers"):
 			label = "Check performers against the notes; enter a track artist where different."
 		case reason == "artist is missing":
