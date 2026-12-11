@@ -540,6 +540,10 @@ func TestFilenameSettingsPreviewAndSave(t *testing.T) {
 	if w := post(h, "/settings/filename-example", form, "http://localhost"); w.Code != 200 || w.Body.String() != "1977-05-08 - t01 Morning Dew.flac" || b.format != "%n %t.%e" {
 		t.Fatalf("example: %d %q", w.Code, w.Body.String())
 	}
+	form.Set("filename_format", "%s %t.%e")
+	if w := post(h, "/settings/filename-example", form, "http://localhost"); w.Code != 200 || w.Body.String() != "s1t01 Morning Dew.flac" || b.format != "%n %t.%e" {
+		t.Fatalf("set prefix example: %d %q", w.Code, w.Body.String())
+	}
 	if w := post(h, "/settings/filename-format", form, "http://localhost"); w.Code != 303 || b.format != form.Get("filename_format") {
 		t.Fatalf("save: %d %q", w.Code, b.format)
 	}

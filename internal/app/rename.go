@@ -47,18 +47,21 @@ func (item Item) renameDestination(path string, t catalog.Track) string {
 }
 
 func (item Item) renderFilename(path string, t catalog.Track) string {
-	number := fmt.Sprintf("%02d", t.Number)
+	if item.ContinuousSetNumbering && filenameformat.UsesExplicitNumber(item.FilenameFormat) {
+		return ""
+	}
+	includeDisc := item.AutomaticDiscNumbers && t.DiscTotal > 1 && filepath.Dir(t.Path) == item.Path
 	if item.FilenameFormat == "" || item.FilenameFormat == filenameformat.Default {
 		name := renameFilename(t.Number, t.Title)
-		if item.IdentifierSafeNames && (catalog.FilenameDirectoryDisc(t.Path) != t.Disc || renameIdentifierLike.MatchString(name)) {
+		if item.IdentifierSafeNames && (includeDisc || catalog.FilenameDirectoryDisc(t.Path) != t.Disc || renameIdentifierLike.MatchString(name)) {
 			// Preserve the default prefix for flat multidisc recordings
 			// and titles containing competing identifiers.
-			number = fmt.Sprintf("d%dt%s", t.Disc, number)
+			number := fmt.Sprintf("d%dt%02d", t.Disc, t.Number)
 			return filenameformat.Render(filenameformat.Default, number, t.Title, "", "", "flac")
 		}
 		return name
 	}
-	return filenameformat.RenderTrack(item.FilenameFormat, path, t.Disc, t.Number, t.Title, item.Album, item.Date)
+	return filenameformat.RenderTrack(item.FilenameFormat, path, t.Disc, t.Number, t.Title, item.Album, item.Date, includeDisc)
 }
 
 func (item Item) validateFilenameFormat() error {
@@ -83,6 +86,9 @@ func (item Item) validateCustomFilename(path string, t catalog.Track) error {
 	if item.FilenameFormat == "" || item.FilenameFormat == filenameformat.Default {
 		return nil
 	}
+	if item.ContinuousSetNumbering && filenameformat.UsesExplicitNumber(item.FilenameFormat) {
+		return errors.New("use %n for recordings with continuous set numbering because their filenames do not identify individual sets")
+	}
 	if filenameformat.UsesDate(item.FilenameFormat) && strings.TrimSpace(item.Date) == "" {
 		return errors.New("the filename format uses %d; enter a concert date or change the format")
 	}
@@ -91,7 +97,7 @@ func (item Item) validateCustomFilename(path string, t catalog.Track) error {
 		return fmt.Errorf("the filename format cannot produce a safe name preserving the disc and track number for %s; change the format", filepath.Base(t.Path))
 	}
 	if item.ContinuousSetNumbering && !catalog.MatchesContinuousSetFileNumber(filepath.Join(filepath.Dir(path), name), t.Number) {
-		return fmt.Errorf("the filename format would break continuous set numbering for %s; start the format with %%n", filepath.Base(t.Path))
+		return fmt.Errorf("the filename format would break continuous set numbering for %s; use %%n for the track number and place it first if needed", filepath.Base(t.Path))
 	}
 	return nil
 }

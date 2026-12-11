@@ -1102,6 +1102,17 @@ func TestCustomFilenameRetainsFlatContinuousSetMapping(t *testing.T) {
 	if jobs, err := e.Apply(plan); err == nil || !strings.Contains(err.Error(), "would break continuous set numbering") || len(jobs) != 0 {
 		t.Fatalf("apply accepted a conflicting numeric prefix: %v %v", jobs, err)
 	}
+	for _, format := range []string{"%D %t.%e", "%s %t.%e", "%d%s %t.%e"} {
+		e.filenameFormat.Store(format)
+		blocked, err := e.Scan()
+		if err != nil || len(blocked.Recordings) != 1 || blocked.Recordings[0].Status != "needs-review" ||
+			!strings.Contains(strings.Join(blocked.Recordings[0].ReviewReasons, "\n"), "use %n for recordings with continuous set numbering") {
+			t.Fatalf("scan accepted explicit identifiers for format %q: %+v %v", format, blocked, err)
+		}
+		if got := blocked.Recordings[0].ProposedFilename(blocked.Recordings[0].Tracks[0]); got != "" {
+			t.Fatalf("proposed explicit identifier for continuously numbered track: %q", got)
+		}
+	}
 	e.filenameFormat.Store("%a - %n %t.%e")
 	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
 		t.Fatal(err)
@@ -1138,8 +1149,8 @@ func TestDefaultRenamePreservesContinuousNotesWithCompactSetFilenames(t *testing
 		number   int
 		title    string
 	}{
-		{"set 101.flac", "01 Opening.flac", 1, 1, "Opening"},
-		{"set 102.flac", "02 Second.flac", 1, 2, "Second"},
+		{"set 101.flac", "d1t01 Opening.flac", 1, 1, "Opening"},
+		{"set 102.flac", "d1t02 Second.flac", 1, 2, "Second"},
 		{"set 201.flac", "d2t01 Interlude.flac", 2, 1, "Interlude"},
 		{"set 202.flac", "d2t02 Fourth.flac", 2, 2, "Fourth"},
 		{"set 301.flac", "d3t01 Finale.flac", 3, 1, "Finale"},

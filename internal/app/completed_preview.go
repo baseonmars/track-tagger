@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 6
+const completedPreviewVersion = 7
 
 type completedPreviewState struct {
 	CompletionEvidence string `json:"Evidence"`
