@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 6
+const completedPreviewVersion = 7
 
 type completedPreviewState struct {
 	CompletionEvidence string `json:"Evidence"`
@@ -57,7 +57,9 @@ func (e *Engine) completedState(id string) (completedPreviewState, bool) {
 		FROM (SELECT ? AS id) AS recording
 		LEFT JOIN reviews r ON r.id = recording.id
 		WHERE NOT EXISTS (SELECT 1 FROM holds WHERE id = recording.id)
-	`, e.completionKey(id), notesSignatureSetting, id).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled)
+		AND NOT EXISTS (SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
+			WHERE source=? AND mode=? AND (mode!='copy' OR destination=?) AND jobs.recording=recording.id)
+	`, e.completionKey(id), notesSignatureSetting, id, e.Source, e.Mode, e.Destination).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled)
 	state.Review = sha256.Sum256(review)
 	return state, err == nil
 }
@@ -125,6 +127,10 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	snapshot.Item.FilenameFormat = effectiveFilenameFormat(snapshot.Item.FilenameFormat)
 	snapshot.Row.FilenameFormat = snapshot.Item.FilenameFormat
 	snapshot.Item.hasSavedReview = snapshot.HasReview
+	if !snapshot.HasReview {
+		// Drafts from old snapshots use the same numbering policy as a new review.
+		snapshot.Item.AutomaticDiscNumbers = true
+	}
 	snapshot.Item.NotesSignatureEnabled = state.NotesEnabled
 	snapshot.Item.notesChoices = snapshot.NotesChoices
 	return snapshot.Item, snapshot.Row, true
@@ -134,7 +140,7 @@ func (p completedPreview) currentVersion() bool {
 	if p.Version == completedPreviewVersion {
 		return true
 	}
-	// Older multi-disc snapshots can contain different set numbers or titles.
+	// Older multi-disc snapshots can contain different set numbers, titles, or filenames.
 	for _, track := range p.Item.Tracks {
 		if track.Disc > 1 {
 			return false
@@ -142,7 +148,7 @@ func (p completedPreview) currentVersion() bool {
 	}
 	// Versions 3 and 4 predate filename formats. Version 3 also predates
 	// pass-through completions, so keep only reviewed or notes-backed rows.
-	return p.Version == 5 || p.Version == 4 ||
+	return p.Version == 6 || p.Version == 5 || p.Version == 4 ||
 		(p.Version == 3 && (p.Item.Reviewed || len(showNotes(p.Item)) > 0))
 }
 

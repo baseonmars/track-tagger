@@ -268,3 +268,90 @@ func TestFilenamePreviewUsesAvailableRecordingWhileLibraryStillValidates(t *test
 		t.Fatalf("on-demand preview = %q, %v", names, err)
 	}
 }
+
+func TestDiscAndSetFilenameFormatsCopyAndRediscover(t *testing.T) {
+	for _, tc := range []struct {
+		name, format string
+		legacy       bool
+		want         [2]string
+	}{
+		{name: "automatic", format: filenameformat.Default, want: [2]string{"d1t01 First.flac", "d2t01 Second.flac"}},
+		{name: "custom automatic", format: "%a - %n %t.%e", want: [2]string{"1970-01-20 - Hall, London - d1t01 First.flac", "1970-01-20 - Hall, London - d2t01 Second.flac"}},
+		{name: "explicit disc", format: "%D %t.%e", want: [2]string{"d1t01 First.flac", "d2t01 Second.flac"}},
+		{name: "explicit set", format: "%s %t.%e", want: [2]string{"s1t01 First.flac", "s2t01 Second.flac"}},
+		{name: "legacy", format: filenameformat.Default, legacy: true, want: [2]string{"01 First.flac", "d2t01 Second.flac"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, first := engineFixture(t, Copy)
+			second := filepath.Join(e.Source, "s2t01.flac")
+			renameFixtureAudio(t, second, 2)
+			const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\nSet 1\n01. First\nSet 2\n01. Second\n"
+			if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+				t.Fatal(err)
+			}
+			e.KeepFilenames = false
+			e.filenameFormat.Store(tc.format)
+			plan := fixturePlan(t, e)
+			if tc.legacy {
+				plan.Recordings[0].AutomaticDiscNumbers = false
+			}
+			raw, err := json.Marshal(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan = Plan{}
+			if err := json.Unmarshal(raw, &plan); err != nil {
+				t.Fatal(err)
+			}
+			item := plan.Recordings[0]
+			for i, track := range item.Tracks {
+				if got := item.ProposedFilename(track); got != tc.want[i] {
+					t.Fatalf("proposed filename = %q, want %q", got, tc.want[i])
+				}
+			}
+			before := [2]string{checkedHash(t, first), checkedHash(t, second)}
+			if _, err := e.Apply(plan); err != nil {
+				t.Fatal(err)
+			}
+			if got := [2]string{checkedHash(t, first), checkedHash(t, second)}; got != before {
+				t.Fatal("copy changed source")
+			}
+			rescan, err := catalog.ScanRecording(e.Destination, e.Destination)
+			if err != nil || rescan.Status != "ready" || len(rescan.Tracks) != len(tc.want) {
+				t.Fatalf("rescan of renamed copy: %+v, %v", rescan, err)
+			}
+			for i, track := range rescan.Tracks {
+				if track.Disc != i+1 || track.Number != 1 || filepath.Base(track.Path) != tc.want[i] {
+					t.Fatalf("rescanned track %d = %+v, expected %q", i+1, track, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestAutomaticDiscFilenameUsesDirectoryAndSkips(t *testing.T) {
+	tracks := []catalog.Track{
+		{Path: filepath.Join("show", "Set 1", "t01.flac"), Disc: 1, Number: 1, Title: "First"},
+		{Path: filepath.Join("show", "Set 2", "t01.flac"), Disc: 2, Number: 1, Title: "Second"},
+	}
+	item := Item{
+		Recording:            catalog.Recording{Path: "show", RenameFiles: true, Tracks: tracks},
+		IdentifierSafeNames:  true,
+		AutomaticDiscNumbers: true,
+	}
+	catalog.RefreshPlan(&item.Recording)
+	for i, want := range []string{"01 First.flac", "01 Second.flac"} {
+		if got := item.ProposedFilename(tracks[i]); got != want {
+			t.Fatalf("proposed filename = %q, want %q", got, want)
+		}
+	}
+	tracks[0].Path = filepath.Join("show", "t01.flac")
+	tracks[1].Skip = true
+	catalog.RefreshPlan(&item.Recording)
+	if got := item.ProposedFilename(tracks[0]); got != "01 First.flac" {
+		t.Fatalf("proposed filename with disc 2 skipped = %q", got)
+	}
+	if got := item.ProposedFilename(tracks[1]); got != "" {
+		t.Fatalf("skipped track would be renamed to %q", got)
+	}
+}

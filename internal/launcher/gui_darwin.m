@@ -91,7 +91,7 @@ static TTLauncher *launcher;
     formatControls.spacing = 8;
     self.filenameExample = [NSTextField labelWithString:@""];
     self.filenameExample.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSTextField *formatHelp = [NSTextField labelWithString:@"%n track number   %t title   %a album   %d date   %e extension   %% percent"];
+    NSTextField *formatHelp = [NSTextField labelWithString:@"%n track   %D d1t01   %s s1t01   %t title   %a album   %d date   %e extension   %% percent"];
     formatHelp.textColor = NSColor.secondaryLabelColor;
     [self loadFilenameFormat];
     self.updateChecksums = [NSButton checkboxWithTitle:@"Automatically update verified checksums" target:self action:@selector(changeChecksumPreference:)];

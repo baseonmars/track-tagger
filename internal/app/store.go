@@ -214,7 +214,9 @@ func (s *Store) saveSetting(name string, value bool) error {
 	return err
 }
 func (s *Store) History() ([]Job, error) {
-	rows, err := s.db.Query("SELECT id,recording,status,summary FROM jobs ORDER BY id DESC")
+	rows, err := s.db.Query(`SELECT id,recording,
+		CASE WHEN EXISTS (SELECT 1 FROM rename_batches WHERE job=jobs.id) THEN 'running' ELSE status END,
+		summary FROM jobs ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}

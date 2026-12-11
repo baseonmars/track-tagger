@@ -4,7 +4,6 @@ package media
 
 import (
 	"os"
-	"path/filepath"
 
 	"golang.org/x/sys/windows"
 )
@@ -48,16 +47,8 @@ func moveFile(temp, dest string, flags uint32) error {
 	return windows.MoveFileEx(from, to, flags|windows.MOVEFILE_WRITE_THROUGH)
 }
 
-// Remove moves the journaled file out of the recording with write-through.
+// Remove deletes the journaled path directly so a failed deletion leaves
+// recovery at that path, without creating a second temporary file.
 func Remove(path string) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".track-tagger-removed-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return Replace(path, name)
+	return os.Remove(path)
 }

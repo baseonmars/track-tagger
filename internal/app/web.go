@@ -352,6 +352,7 @@ func (w WebBackend) PreviewFilenames(ctx context.Context, id string, v webui.Rev
 			return nil, errors.New("the filename format changed; refresh the recording")
 		}
 		item.IdentifierSafeNames = base.IdentifierSafeNames
+		item.AutomaticDiscNumbers = base.AutomaticDiscNumbers
 		names := make([]string, len(item.Tracks))
 		if !item.RenameFiles {
 			for i, track := range base.Tracks {
@@ -362,6 +363,7 @@ func (w WebBackend) PreviewFilenames(ctx context.Context, id string, v webui.Rev
 		if err := validateTrackMappings(base.Tracks, item.Tracks); err != nil {
 			return nil, err
 		}
+		catalog.RefreshPlan(&item.Recording)
 		if err := item.validateFilenameFormat(); err != nil {
 			return nil, err
 		}
@@ -423,6 +425,7 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 		return preview, errors.New("the filename format changed; refresh the recording")
 	}
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
+	item.AutomaticDiscNumbers = previous.AutomaticDiscNumbers
 	item.FilenameDateEvidence = base.FilenameDateEvidence
 	item.AutomaticChecksums = !e.DisableAutomaticChecksums
 	item.pcmProofs = &e.pcmProofs
