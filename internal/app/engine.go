@@ -430,6 +430,17 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			item.Status = "playback-only"
 		}
 	}
+	if e.store != nil && e.Mode != DryRun {
+		pending, err := e.store.renamePendingInMode(e.Source, e.Destination, e.Mode, item.ID)
+		if err != nil {
+			return Item{}, err
+		}
+		if pending {
+			item.Status = "waiting"
+			item.NoShowNotes = false
+			item.ReviewReasons = append(item.ReviewReasons, "Write recovery is pending. Leave temporary files in place and close any program using this recording.")
+		}
+	}
 	return item, nil
 }
 

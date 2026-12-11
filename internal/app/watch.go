@@ -128,6 +128,7 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 	}
 	schedule := watchSchedule{}
 	lastScan := time.Time{}
+	lastRecovery := time.Now()
 	lastEvent := time.Time{}
 	dirty := true
 	lastLibraryError := ""
@@ -240,6 +241,16 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 			fallback(err)
 			dirty = true
 		case now := <-tick.C:
+			recoveryInterval := reconcile
+			if poll {
+				recoveryInterval = 15 * time.Second
+			}
+			if ctx.Err() == nil && now.Sub(lastRecovery) >= recoveryInterval {
+				lastRecovery = now
+				if err := e.RecoverRenames(); err != nil {
+					log("rename recovery: " + err.Error())
+				}
+			}
 			due := now.Sub(lastScan) >= reconcile
 			if poll && now.Sub(lastScan) >= 15*time.Second {
 				due = true

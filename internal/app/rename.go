@@ -218,6 +218,7 @@ type renameBatch struct {
 	RestoreCopy         bool
 	Item                Item
 	Phase               string
+	CompletionEvidence  string `json:",omitempty"`
 	Outputs             []renameOutput
 	ManifestUndoInputs  map[string]string
 }
@@ -1283,7 +1284,11 @@ func (e *Engine) cleanupRename(b *renameBatch) error {
 			return err
 		}
 	}
-	return e.store.removeRename(b.Key)
+	completion := string(b.Mode) + "|" + b.Destination + "|" + b.Item.ID
+	if b.Mode == Write && b.Source == e.Source && e.Mode == Write {
+		completion = e.completionKey(b.Item.ID)
+	}
+	return e.store.completeRename(b, completion)
 }
 
 // resumeRenames runs with both writer locks held. Pending work for a different
