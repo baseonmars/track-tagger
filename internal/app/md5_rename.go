@@ -42,6 +42,9 @@ func (e *Engine) automaticTagMD5(item Item, removals []string) (map[string]*rena
 }
 
 func (e *Engine) tagMD5InputsChange(item Item) (bool, error) {
+	if plan := item.FFP; plan != nil && plan.Action != "" && (plan.Original != "" || len(plan.Remove) != 0) {
+		return true, nil
+	}
 	if item.NotesSignatureEnabled && item.AddNotesSignature {
 		note := e.planNotesEdit(item, notesTarget(item), notesSignature)
 		if note.replacement != nil {
@@ -140,6 +143,9 @@ func planRenameMD5(item Item, path string) (*renameMD5, error) {
 		key := renamePathKey(source)
 		if !valid || sources[source] == "" || aliases[key] != 1 || seen[key] || strings.EqualFold(filepath.Ext(source), ".md5") {
 			return nil, fmt.Errorf("%s line %d has an unsupported, unresolved, or duplicate path %q", filepath.Base(path), i+1, name)
+		}
+		if item.FFP != nil && item.FFP.Remove[source] != "" {
+			return nil, fmt.Errorf("%s line %d references %s, which the fingerprint rebuild would remove", filepath.Base(path), i+1, name)
 		}
 		seen[key] = true
 		if err := safePath(item.Path, source); err != nil {

@@ -157,3 +157,18 @@ func TestRecordingNotesControlsAndDateSearchLocation(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordingOffersCompanionPreviewForMissingFFP(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		b := &fakeBackend{recording: &Recording{ID: "one", Path: "show", AutoFFP: enabled}}
+		h, err := New(Config{}, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/recording?id=one", nil))
+		if got := strings.Contains(w.Body.String(), `id="checksum-preview"`); got != enabled {
+			t.Errorf("companion preview present = %v, automatic .ffp = %v", got, enabled)
+		}
+	}
+}

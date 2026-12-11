@@ -16,6 +16,7 @@ import (
 const (
 	keepFilenamesMarker    = "keep-original-filenames"
 	disableChecksumsMarker = "disable-automatic-checksums"
+	disableAutoFFPMarker   = "disable-automatic-ffp"
 	filenameFormatFile     = "filename-format"
 	maxFilenameFormatBytes = 4096
 )
@@ -82,6 +83,11 @@ func SetRenameFiles(enabled bool) error { return setDefaultOnPreference(keepFile
 func AutomaticChecksums() (bool, error) { return defaultOnPreference(disableChecksumsMarker) }
 func SetAutomaticChecksums(enabled bool) error {
 	return setDefaultOnPreference(disableChecksumsMarker, enabled)
+}
+
+func AutoFFP() (bool, error) { return defaultOnPreference(disableAutoFFPMarker) }
+func SetAutoFFP(enabled bool) error {
+	return setDefaultOnPreference(disableAutoFFPMarker, enabled)
 }
 
 func preferencePath(marker string) (string, error) {

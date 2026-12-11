@@ -387,3 +387,31 @@ test('each note copies its displayed text or selects it for manual copying witho
   assert.match(statuses[1].textContent, /Copy command/);
   assert.equal(statuses[0].textContent, undefined);
 });
+
+test('a new approval checks FFP changes without blocking the unchanged saved review', async () => {
+ const previews = [
+  {changes:'No checksum manifest changes are planned.'},
+  {changes:'Create /recording/recording.ffp'},
+  {changes:'No checksum manifest changes are planned.'},
+ ];
+ const fetch = async () => ({ok:true,json:async()=>previews.shift()});
+ const {form,fields,nodes,checkCompanions} = setup({autoFfpOnApproval:'true'}, fetch, true);
+ const approve = fields.namedItem('approve');
+ await checkCompanions();
+ assert.equal(nodes['apply-review'].disabled,false);
+ assert.equal(nodes['apply-review'].textContent,'Apply saved review');
+ approve.checked = true;
+ form.events.change({target:approve});
+ assert.equal(nodes['save-review'].disabled,true);
+ assert.equal(nodes['apply-review'].disabled,true);
+ await checkCompanions();
+ assert.equal(nodes['checksum-preview'].textContent,'Create /recording/recording.ffp');
+ assert.equal(nodes['save-review'].disabled,false);
+ assert.equal(nodes['apply-review'].textContent,'Save and apply');
+ approve.checked = false;
+ form.events.change({target:approve});
+ await checkCompanions();
+ assert.equal(nodes['apply-review'].disabled,false);
+ assert.equal(nodes['apply-review'].textContent,'Apply saved review');
+ assert.match(nodes['checksum-preview'].textContent,/No checksum manifest changes/);
+});

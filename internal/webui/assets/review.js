@@ -307,18 +307,24 @@
   function snapshot() { return JSON.stringify(fields.map(el => el.type === "checkbox" ? el.checked : el.value)); }
   const refreshChecksumPreview = document.getElementById("refresh-checksum-preview");
   const checksumResult = document.getElementById("checksum-preview");
+  const ffpOnApproval = form.dataset.autoFfpOnApproval === "true";
   let previewDraft, previewTimer;
   let previewRequest = 0;
   let previewPending = false;
+  let previewVerified = false;
+  let previewFFPApproval = false;
   let manifestBlocker = "";
-  function scheduleChecksumPreview(draft, refresh) {
-    if (draft === previewDraft) return;
-    const check = draft !== null && (refresh || previewDraft === undefined);
+  function scheduleChecksumPreview(draft, refresh, ffpApproval) {
+    const approvalChanged = ffpApproval !== previewFFPApproval;
+    if (draft === previewDraft && !approvalChanged) return;
+    const check = draft !== null && (refresh || approvalChanged || previewDraft === undefined);
     previewDraft = draft;
+    previewFFPApproval = ffpApproval;
     const request = ++previewRequest;
     window.clearTimeout(previewTimer);
     manifestBlocker = "";
     previewPending = check;
+    previewVerified = false;
     refreshChecksumPreview.hidden = draft === null || check;
     checksumResult.hidden = draft === null;
     checksumResult.textContent = check ? "Checking companion files…" :
@@ -333,6 +339,7 @@
         if (request !== previewRequest) return;
         checksumResult.textContent = [preview.changes, preview.blocker].filter(Boolean).join("\n");
         manifestBlocker = preview.blocker;
+        previewVerified = true;
       } catch (error) {
         if (request !== previewRequest) return;
         checksumResult.textContent = error.message || "Could not check companion files.";
@@ -419,7 +426,8 @@
     const draft = snapshot();
     const validated = form.dataset.validated !== "false";
     if (form.elements.namedItem("filename_format")) previewNames(validated && formValid && rename.checked ? draft : null);
-    if (checksumResult) scheduleChecksumPreview(validated && formValid ? draft : null, refreshCompanions);
+    const ffpApproval = ffpOnApproval && approve.checked;
+    if (checksumResult) scheduleChecksumPreview(validated && formValid ? draft : null, refreshCompanions, ffpApproval);
     const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== baseline, approved: approve.checked, valid: formValid, submitting, validated, noShowNotes: form.dataset.noShowNotes === "true" });
     if (state.apply && previewPending) {
       state.apply = false;
@@ -428,6 +436,10 @@
     if (manifestBlocker) {
       state.apply = false;
       state.help = manifestBlocker;
+    }
+    if (ffpApproval && formValid && validated && !submitting && (!previewVerified || manifestBlocker)) {
+      state.save = state.apply = false;
+      state.help = manifestBlocker || (previewPending ? "Checking companion files before saving…" : "Refresh the companion preview before saving.");
     }
     if (namesPending || nameError) {
       state.save = state.apply = false;

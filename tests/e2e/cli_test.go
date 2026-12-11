@@ -55,6 +55,10 @@ func setup(t *testing.T) fixture {
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("APPDATA", filepath.Join(root, "config"))
+	// These legacy fixtures exercise opaque frame preservation with deliberately undecodable audio.
+	if err := preferences.SetAutoFFP(false); err != nil {
+		t.Fatal(err)
+	}
 	f := fixture{filepath.Join(root, "source"), filepath.Join(root, "state"), filepath.Join(root, "copies")}
 	show := filepath.Join(f.source, "show")
 	if err := os.MkdirAll(show, 0755); err != nil {

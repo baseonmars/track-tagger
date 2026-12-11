@@ -302,3 +302,29 @@ func TestUnattendedMD5ForTagsOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestPreviewFingerprintPlanAppliesToNewCopy(t *testing.T) {
+	f := setupWithChecksumOptOut(t)
+	if err := preferences.SetAutoFFP(true); err != nil {
+		t.Fatal(err)
+	}
+	show := filepath.Join(f.source, "show")
+	if err := os.Remove(filepath.Join(show, "checksums.md5")); err != nil {
+		t.Fatal(err)
+	}
+	tone := checksumTestRead(t, filepath.Join("..", "testdata", "tone.flac"))
+	for _, name := range []string{"t01.flac", "t02.flac"} {
+		write(t, filepath.Join(show, name), tone)
+	}
+	before := snapshot(t, f.source)
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	run(t, true, "scan", f.source, "--dry-run", "--plan", plan, "--state", f.state, "--settle", "0s")
+	unchanged(t, f.source, before)
+	run(t, true, "apply", plan, "--copy", f.dest, "--state", f.state, "--settle", "0s")
+	unchanged(t, f.source, before)
+	fp := checksumTestRead(t, filepath.Join(f.dest, "show", "show.ffp"))
+	const digest = ":4486c1ce3fcbea73ee2293a29fb9e716\n"
+	if want := "01 Opening [intro].flac" + digest + "02 Finale _ Encore.flac" + digest; string(fp) != want {
+		t.Fatalf("generated Copy fingerprint = %q, want %q", fp, want)
+	}
+}

@@ -51,6 +51,13 @@ func (s *Store) startRename(b *renameBatch) error {
 		if renameMovesAudio(b.Item, b.Outputs) {
 			summary = "filename and metadata update"
 		}
+		if b.Item.FFP != nil && b.Item.FFP.Action != "Keep" {
+			if b.Item.FFPOnly {
+				summary = "FLAC fingerprint update"
+			} else {
+				summary += " with FLAC fingerprint update"
+			}
+		}
 		if _, err = tx.Exec("INSERT INTO jobs VALUES(?,?,?,?)", b.Job, b.Item.ID, "running", summary); err != nil {
 			return err
 		}
@@ -234,13 +241,13 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	priors := make(map[string]string)
 	for _, o := range b.Outputs {
 		targets[o.Source] = o.Target
-		if o.Remove {
+		if o.Remove && !o.ManagedFFP {
 			cleanup = append(cleanup, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, true))
 		}
 		if o.Stage != "" || o.Remove {
 			priors[o.Target] = o.Prior
 			before := o.Before
-			if o.Companion && !o.Remove && before == "" {
+			if o.Companion && !o.Remove && !o.ManagedFFP && before == "" {
 				// Undo restores the original source notes into a newly tagged copy.
 				before = hashBytes(o.Metadata)
 			}
@@ -278,6 +285,7 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	item.Fingerprint, item.Evidence = fresh.Fingerprint, fresh.Evidence
 	ev := evidence(fresh)
 	if item.Reviewed {
+		item.FFP, item.FFPOnly = nil, false
 		data, err := json.Marshal(item)
 		if err != nil {
 			return err

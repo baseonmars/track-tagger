@@ -132,8 +132,30 @@ func ttSaveChecksumPreference(enabled C.int) C.int {
 	return 1
 }
 
+//export ttReadAutoFFPPreference
+func ttReadAutoFFPPreference() C.int {
+	enabled, err := preferences.AutoFFP()
+	if err != nil {
+		macUpdate(C.TTStopped, "", "Could not load the automatic .ffp preference: "+err.Error())
+		return -1
+	}
+	if enabled {
+		return 1
+	}
+	return 0
+}
+
+//export ttSaveAutoFFPPreference
+func ttSaveAutoFFPPreference(enabled C.int) C.int {
+	if err := preferences.SetAutoFFP(enabled != 0); err != nil {
+		macUpdate(C.TTStopped, "", "Could not save the automatic .ffp preference: "+err.Error())
+		return 0
+	}
+	return 1
+}
+
 //export ttStart
-func ttStart(src, dst *C.char, selectedMode, usDates, noteSuggestions, renameFLACFiles, updateChecksums C.int) {
+func ttStart(src, dst *C.char, selectedMode, usDates, noteSuggestions, renameFLACFiles, updateChecksums, autoFFP C.int) {
 	if macLauncher.state != C.TTStopped || macLauncher.quitting {
 		return
 	}
@@ -154,7 +176,7 @@ func ttStart(src, dst *C.char, selectedMode, usDates, noteSuggestions, renameFLA
 	macUpdate(C.TTStarting, "", "")
 	noteSuggestionsPath := resolveNoteSuggestionsPath(macLauncher.noteSuggestionsPath, s.NoteSuggestions)
 	go func() {
-		session, err := startMacSession(ctx, s, renameFLACFiles != 0, updateChecksums != 0, noteSuggestionsPath)
+		session, err := startMacSession(ctx, s, renameFLACFiles != 0, updateChecksums != 0, autoFFP != 0, noteSuggestionsPath)
 		if err != nil {
 			macPost(func() { macFinished(err, ctx.Err() != nil) })
 			return
@@ -175,7 +197,7 @@ func ttStart(src, dst *C.char, selectedMode, usDates, noteSuggestions, renameFLA
 	}()
 }
 
-func startMacSession(ctx context.Context, s Settings, renameFLACFiles, updateChecksums bool, noteSuggestionsPath string) (*service.Session, error) {
+func startMacSession(ctx context.Context, s Settings, renameFLACFiles, updateChecksums, autoFFP bool, noteSuggestionsPath string) (*service.Session, error) {
 	if err := checkMacFolder(s.Source, s.Mode == app.Write); err != nil {
 		if s.Mode == app.Write {
 			return nil, fmt.Errorf("cannot use music folder: %w. Choose a readable, writable music folder", err)
@@ -188,7 +210,7 @@ func startMacSession(ctx context.Context, s Settings, renameFLACFiles, updateChe
 		}
 	}
 	session, err := service.Start(ctx, service.Options{
-		Options:             app.Options{KeepFilenames: !renameFLACFiles, FilenameFormat: preferences.FilenameFormat(), DisableAutomaticChecksums: !updateChecksums, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, Mode: s.Mode, Settle: 2 * time.Minute},
+		Options:             app.Options{KeepFilenames: !renameFLACFiles, FilenameFormat: preferences.FilenameFormat(), DisableAutomaticChecksums: !updateChecksums, DisableAutoFFP: !autoFFP, ReviewAmbiguousDates: !s.USDates, Source: s.Source, Destination: s.Destination, Mode: s.Mode, Settle: 2 * time.Minute},
 		FallbackPort:        true,
 		NoteSuggestionsPath: noteSuggestionsPath,
 	}, func(line string) { fmt.Fprintln(os.Stderr, line) })

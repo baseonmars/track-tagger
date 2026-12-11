@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	flac "github.com/go-flac/go-flac/v2"
 	"track-tagger/internal/app"
 )
 
@@ -184,12 +183,11 @@ func TestStorageFailureReleasesListener(t *testing.T) {
 
 func TestShutdownKeepsStorageOpenForActiveReview(t *testing.T) {
 	opts := testOptions(t)
-	var audio bytes.Buffer
-	fixture := flac.File{Meta: []*flac.MetaDataBlock{{Type: flac.StreamInfo, Data: make([]byte, 34)}}, Frames: bytes.NewReader([]byte{0xff, 0xf8, 0, 1, 2, 3})}
-	if _, err := fixture.WriteTo(&audio); err != nil {
+	audio, err := os.ReadFile(filepath.Join("..", "..", "tests", "testdata", "tone.flac"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(opts.Source, "t01.flac"), audio.Bytes(), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(opts.Source, "t01.flac"), audio, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(opts.Source, "notes.txt"), []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. First Song\n"), 0600); err != nil {
@@ -274,7 +272,7 @@ func TestShutdownKeepsStorageOpenForActiveReview(t *testing.T) {
 		t.Fatalf("in-flight review was not persisted: %v, %+v", err, saved)
 	}
 	got, err := os.ReadFile(filepath.Join(opts.Source, "t01.flac"))
-	if err != nil || !bytes.Equal(got, audio.Bytes()) {
+	if err != nil || !bytes.Equal(got, audio) {
 		t.Fatal("preview service altered fixture media")
 	}
 }
