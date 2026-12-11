@@ -57,6 +57,7 @@ type Item struct {
 	NoShowNotes           bool          `json:"no_show_notes,omitempty"`
 	notesChoices          []NotesPreview
 	hasSavedReview        bool
+	pendingRecovery       string
 	renameBlocked         error
 	pcmProofs             *pcmVerificationCache
 }
@@ -217,6 +218,11 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				item.Evidence = r.Evidence
 				item.Notes = r.Notes
 				item.TechnicalReports = r.TechnicalReports
+				item.ManifestIssues = r.ManifestIssues
+				// Saved reviews may still contain itemized diagnostics from older versions.
+				item.ReviewReasons = slices.DeleteFunc(item.ReviewReasons, func(reason string) bool {
+					return strings.HasPrefix(reason, "manifest references missing file: ")
+				})
 				item.Fingerprint = r.Fingerprint
 				item.ContinuousSetNumbering = r.ContinuousSetNumbering
 				item.FilenameDateEvidence = r.FilenameDateEvidence
@@ -454,15 +460,18 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			item.Status = "playback-only"
 		}
 	}
-	if e.store != nil && e.Mode != DryRun {
-		pending, err := e.store.renamePendingInMode(e.Source, e.Destination, e.Mode, item.ID)
+	if e.store != nil {
+		pending, err := e.store.pendingRenameJobs(e.Source, item.ID)
 		if err != nil {
 			return Item{}, err
 		}
-		if pending {
-			item.Status = "waiting"
-			item.NoShowNotes = false
-			item.ReviewReasons = append(item.ReviewReasons, "Write recovery is pending. Leave temporary files in place and close any program using this recording.")
+		item.pendingRecovery = e.pendingReviewRecoveryMessage(pending)
+		for _, job := range pending {
+			if e.matchesPendingRename(job) {
+				item.Status = "waiting"
+				item.NoShowNotes = false
+				break
+			}
 		}
 	}
 	return item, nil
@@ -550,6 +559,11 @@ func (e *Engine) SaveReview(id string, item Item) error {
 	if err := e.OpenStorage(); err != nil {
 		return err
 	}
+	unlock, err := e.lockReviewSave(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	r, err := e.strictRecording(id, item.Path)
 	if err != nil {
 		return err
@@ -606,14 +620,31 @@ func (e *Engine) strictRecording(id, path string) (catalog.Recording, error) {
 	}
 	return r, nil
 }
-func (e *Engine) saveReview(r catalog.Recording, item Item) error {
-	pending, err := e.store.renamePending(e.Source, r.ID)
+
+// lockReviewSave checks the journal while holding the same cross-process lock
+// as recovery. Check before discovery, since recovery may have moved all tracks aside.
+func (e *Engine) lockReviewSave(id string) (func(), error) {
+	if id == "" {
+		return nil, errors.New("recording not found")
+	}
+	unlock, err := e.store.acquire()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if pending {
-		return errors.New("a rename job is pending; finish it with the same source, mode and state directory before saving another review")
+	pending, err := e.store.pendingRenameJobs(e.Source, id)
+	if err == nil {
+		if message := e.pendingReviewRecoveryMessage(pending); message != "" {
+			err = errors.New(message)
+		}
 	}
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	if r.Fingerprint != item.Fingerprint || evidence(r) != evidence(item.Recording) {
 		return errors.New("inputs changed; refresh before reviewing")
 	}
@@ -656,7 +687,7 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	}
 	item.AutoFFP = !e.DisableAutoFFP
 	item.FFPOnly = false
-	item.FFP, err = e.planFFP(item, nil, true, true)
+	item.FFP, err = e.planFFP(item, nil, true, ffpStrict)
 	if err != nil {
 		return err
 	}
@@ -882,7 +913,7 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 		if err != nil {
 			return "", err
 		}
-		actual, err := e.planFFP(item, outputs, item.Reviewed, true)
+		actual, err := e.planFFP(item, outputs, item.Reviewed, ffpStrict)
 		if err != nil {
 			return "", err
 		}
@@ -1055,6 +1086,10 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 			err = x
 		}
 	}()
+	sourceHashes := make(map[string]string, len(item.Evidence))
+	for _, ev := range item.Evidence {
+		sourceHashes[ev.Path] = ev.SHA256
+	}
 	skipped := make(map[string]string)
 	for _, o := range outputs {
 		var in media.Info
@@ -1067,6 +1102,9 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 				return id, x
 			}
 			sourceHash = in.FileHash
+			if sourceHash != sourceHashes[o.src] {
+				return id, fmt.Errorf("source changed while staging: %s", o.src)
+			}
 		} else {
 			sourceHash, x = media.Hash(o.src)
 			if x != nil {

@@ -94,3 +94,5 @@ html[data-layout=compact] main:has(#recording-library)>.intro{margin:0 0 6px;fon
 #artwork-preview img[hidden] { display:none; }
 #artwork-preview-status:empty { margin:0; }
 .compact-review #artwork-preview img { max-height:9rem; }
+
+#pending-recovery{overflow-wrap:anywhere}

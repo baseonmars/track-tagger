@@ -14,6 +14,45 @@ import (
 	"github.com/mewkiz/flac/frame"
 )
 
+// CheckPCMVerificationHeader checks whether inspected STREAMINFO has the
+// parameters required to verify decoded PCM.
+func (info Info) CheckPCMVerificationHeader() error {
+	if len(info.Metadata) < 42 {
+		return errors.New("missing FLAC STREAMINFO")
+	}
+	return parsePCMStreamInfo(info.Metadata[8:42]).validate()
+}
+
+type pcmStreamInfo struct {
+	minBlock, maxBlock uint64
+	rate               uint32
+	channels           int
+	bits               uint8
+	total              uint64
+}
+
+func parsePCMStreamInfo(info []byte) pcmStreamInfo {
+	parameters := binary.BigEndian.Uint64(info[10:18])
+	return pcmStreamInfo{
+		minBlock: uint64(binary.BigEndian.Uint16(info[:2])),
+		maxBlock: uint64(binary.BigEndian.Uint16(info[2:4])),
+		rate:     uint32(parameters >> 44),
+		channels: int((parameters>>41)&7) + 1,
+		bits:     uint8((parameters>>36)&31) + 1,
+		total:    parameters & ((1 << 36) - 1),
+	}
+}
+
+func (info pcmStreamInfo) validate() error {
+	if info.minBlock < 16 || info.maxBlock < info.minBlock || info.rate == 0 || info.total == 0 {
+		return errors.New("invalid or incomplete FLAC STREAMINFO parameters")
+	}
+	if info.bits < 4 || info.bits > 24 {
+		return fmt.Errorf("automatic FLAC verification does not support %d-bit audio", info.bits)
+	}
+	return nil
+}
+
 // VerifyPCMChecksum checks a local FLAC against an independent audio fingerprint
 // and proves that the exact encoded file decoded here matches the scan evidence.
 func VerifyPCMChecksum(path string, expected [md5.Size]byte, expectedSHA256 string) error {
@@ -54,20 +93,13 @@ func verifyPCMChecksum(path, expectedSHA256 string, expected *[md5.Size]byte, al
 	if expected != nil && headerMD5 != *expected && (!allowAbsentHeader || headerMD5 != ([md5.Size]byte{})) {
 		return [md5.Size]byte{}, errors.New("FLAC STREAMINFO checksum differs from the independent fingerprint")
 	}
+	stream := parsePCMStreamInfo(info)
+	if err := stream.validate(); err != nil {
+		return [md5.Size]byte{}, err
+	}
 
-	minBlock := uint64(binary.BigEndian.Uint16(info[:2]))
-	maxBlock := uint64(binary.BigEndian.Uint16(info[2:4]))
-	parameters := binary.BigEndian.Uint64(info[10:18])
-	rate := uint32(parameters >> 44)
-	channels := int((parameters>>41)&7) + 1
-	bits := uint8((parameters>>36)&31) + 1
-	total := parameters & ((1 << 36) - 1)
-	if minBlock < 16 || maxBlock < minBlock || rate == 0 || total == 0 {
-		return [md5.Size]byte{}, errors.New("invalid or incomplete FLAC STREAMINFO parameters")
-	}
-	if bits < 4 || bits > 24 {
-		return [md5.Size]byte{}, fmt.Errorf("automatic FLAC verification does not support %d-bit audio", bits)
-	}
+	minBlock, maxBlock := stream.minBlock, stream.maxBlock
+	rate, channels, bits, total := stream.rate, stream.channels, stream.bits, stream.total
 
 	pcm := md5.New()
 	var fixed bool

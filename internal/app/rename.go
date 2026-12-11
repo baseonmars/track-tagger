@@ -16,6 +16,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 	"track-tagger/internal/catalog"
 	"track-tagger/internal/filenameformat"
+	"track-tagger/internal/localpath"
 	"track-tagger/internal/media"
 )
 
@@ -818,7 +819,7 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 					if err != nil {
 						return err
 					}
-					path, ok = ffpReferencePath(recording, manifest.Prior, name, manifest.ManagedFFP)
+					path, ok = localpath.FFPReference(recording, manifest.Prior, name, manifest.ManagedFFP)
 					if comment {
 						key := norm.NFC.String(path)
 						_, prior := priors[key]
@@ -1514,6 +1515,39 @@ func (b *renameBatch) originalEvidence() map[string]catalog.Evidence {
 		want[norm.NFC.String(ev.Path)] = ev
 	}
 	return want
+}
+
+func (e *Engine) matchesPendingRename(job pendingRename) bool {
+	return e.Source == job.source && e.Mode != DryRun && e.Mode == job.mode && (job.mode != Copy || e.Destination == job.destination)
+}
+
+func (e *Engine) pendingRecoveryMessage(pending []pendingRename) string {
+	if len(pending) == 0 {
+		return ""
+	}
+	var message strings.Builder
+	for _, job := range pending {
+		fmt.Fprintf(&message, "Job %s (%s) is pending. ", job.job, job.summary)
+		mode := "Write mode"
+		if job.mode == Copy {
+			mode = fmt.Sprintf("Copy mode with destination %s", job.destination)
+		}
+		if e.matchesPendingRename(job) {
+			fmt.Fprintf(&message, "Track Tagger retries recovery in this %s session. ", mode)
+		} else {
+			fmt.Fprintf(&message, "Restart Track Tagger in %s using source %s and state directory %s. ", mode, job.source, e.State)
+		}
+	}
+	message.WriteString("Leave temporary files in place and close any player or editor using the recording. If recovery remains blocked, check Show details in the Windows launcher or the terminal running Track Tagger.")
+	return message.String()
+}
+
+func (e *Engine) pendingReviewRecoveryMessage(pending []pendingRename) string {
+	message := e.pendingRecoveryMessage(pending)
+	if message != "" {
+		message += " Reopen the recording after recovery to save your review."
+	}
+	return message
 }
 
 // RecoverRenames resumes journaled moves before a writable scan or watch tries

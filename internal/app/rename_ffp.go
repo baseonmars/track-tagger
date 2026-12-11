@@ -12,6 +12,7 @@ import (
 	"golang.org/x/text/encoding/charmap"
 
 	"track-tagger/internal/catalog"
+	"track-tagger/internal/localpath"
 	"track-tagger/internal/media"
 )
 
@@ -156,7 +157,7 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		if err != nil {
 			return nil, fmt.Errorf("unsupported filename encoding on line %d: %w", i, err)
 		}
-		path, local := ffpReferencePath(item.Path, manifestPath, reference, managed)
+		path, local := localpath.FFPReference(item.Path, manifestPath, reference, managed)
 		track, exists := tracks[path]
 		if comment && !exists {
 			continue
@@ -203,6 +204,11 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		if (!managed && absent) || (!absent && !strings.EqualFold(sum, old)) || strings.Trim(old, "0") == "" {
 			return nil, fmt.Errorf("PCM checksum is unavailable or does not match %s", reference)
 		}
+		if managed {
+			if err := info.CheckPCMVerificationHeader(); err != nil {
+				return nil, ffpVerificationHeaderError{fmt.Errorf("verify FLAC audio for %s: %w", reference, err)}
+			}
+		}
 		digest, err := hex.DecodeString(old)
 		if err != nil {
 			return nil, fmt.Errorf("invalid PCM checksum for %s: %w", reference, err)
@@ -211,8 +217,8 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 			// A populated header lets preview classify ordinary manifests
 			// without decoding. With no header checksum, compare the decoded
 			// PCM with the independent manifest before calling it current.
-			expected := [16]byte(digest)
-			if _, err := media.VerifiedPCMChecksum(path, sourceHashes[path], &expected); err != nil {
+			proof := pcmProof{fileSHA256: sourceHashes[path], pcmMD5: [16]byte(digest)}
+			if err := item.pcmProofs.verify(path, proof); err != nil {
 				return nil, fmt.Errorf("verify PCM checksum for %s: %w", reference, err)
 			}
 		}
@@ -259,23 +265,6 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		prev = change.end
 	}
 	return append(result, data[prev:]...), nil
-}
-
-// A managed FFP in a set folder can name another set within the recording.
-func ffpReferencePath(recording, manifest, reference string, managed bool) (string, bool) {
-	name := strings.ReplaceAll(reference, "\\", "/")
-	relative := filepath.FromSlash(name)
-	path := filepath.Join(filepath.Dir(manifest), relative)
-	local := filepath.IsLocal(relative) && !strings.Contains("/"+name+"/", "/../")
-	if managed && !local {
-		tail := name
-		for strings.HasPrefix(tail, "../") {
-			tail = strings.TrimPrefix(tail, "../")
-		}
-		local = tail != name && filepath.IsLocal(filepath.FromSlash(tail)) &&
-			!strings.Contains("/"+tail+"/", "/../") && inside(recording, path)
-	}
-	return path, local && !strings.ContainsAny(reference, ":\x00\r\n")
 }
 
 // embeddedFFPOutput uses the owned copy when it still derives from this

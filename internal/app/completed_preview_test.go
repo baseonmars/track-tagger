@@ -201,3 +201,47 @@ func TestNoShowNotesPreviewSurvivesRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyCompletedPreviewRechecksManifestReferences(t *testing.T) {
+	e, _, _ := fingerprintRecording(t, DryRun)
+	if err := os.Remove(filepath.Join(e.Source, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(e.Source, "old.ffp")
+	if err := os.WriteFile(manifest, []byte("01 Old Song.flac:"+toneFingerprint+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	awaitWebLibrary(t, e)
+	status, _ := e.librarySnapshot()
+	id := status.Recordings[0].ID
+	var snapshot completedPreview
+	if err := json.Unmarshal(e.loadCompletedPreview(id), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Version = 7
+	snapshot.Item.ManifestIssues, snapshot.Row.ManifestIssues = nil, nil
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.db.Exec("UPDATE completed_previews SET snapshot = ? WHERE id = ?", raw, e.completionKey(id)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := New(e.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	awaitWebLibrary(t, reopened)
+	row, err := (WebBackend{E: reopened}).Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "completed" || len(row.ManifestIssues) != 1 || row.ManifestIssues[0].Path != "old.ffp" {
+		t.Fatalf("legacy pass-through hid the manifest warning: %+v", row)
+	}
+}

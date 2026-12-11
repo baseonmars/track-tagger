@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 
 	"track-tagger/internal/catalog"
 	"track-tagger/internal/media"
@@ -160,9 +161,14 @@ func (w WebBackend) Status(ctx context.Context) (webui.Status, error) {
 	return s, nil
 }
 func librarySummary(r webui.Recording) webui.Recording {
-	r = cloneWebRecording(r)
-	r.Notes, r.Evidence = nil, nil
+	issues := r.ManifestIssues
+	r.Notes, r.Evidence, r.ManifestIssues = nil, nil, nil
+	r.UnresolvedFFP = false
 	r.Artwork, r.SelectedArtwork = nil, ""
+	r = cloneWebRecording(r)
+	for _, issue := range issues {
+		r.Reasons = append(r.Reasons, issue.Summary())
+	}
 	return r
 }
 
@@ -409,6 +415,11 @@ func cloneWebRecording(r webui.Recording) webui.Recording {
 	r.Artwork = append([]string(nil), r.Artwork...)
 	r.Reasons = append([]string(nil), r.Reasons...)
 	r.Evidence = append([]string(nil), r.Evidence...)
+	r.ManifestIssues = slices.Clone(r.ManifestIssues)
+	for i := range r.ManifestIssues {
+		r.ManifestIssues[i].Missing = slices.Clone(r.ManifestIssues[i].Missing)
+		r.ManifestIssues[i].Inaccessible = slices.Clone(r.ManifestIssues[i].Inaccessible)
+	}
 	r.Notes = append([]webui.Note(nil), r.Notes...)
 	r.NotesChoices = append([]webui.NotesPreview(nil), r.NotesChoices...)
 	metadata := make(map[string]string, len(r.Metadata))
