@@ -204,6 +204,11 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		if (!managed && absent) || (!absent && !strings.EqualFold(sum, old)) || strings.Trim(old, "0") == "" {
 			return nil, fmt.Errorf("PCM checksum is unavailable or does not match %s", reference)
 		}
+		if managed {
+			if err := info.CheckPCMVerificationHeader(); err != nil {
+				return nil, ffpVerificationHeaderError{fmt.Errorf("verify FLAC audio for %s: %w", reference, err)}
+			}
+		}
 		digest, err := hex.DecodeString(old)
 		if err != nil {
 			return nil, fmt.Errorf("invalid PCM checksum for %s: %w", reference, err)
@@ -212,8 +217,8 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 			// A populated header lets preview classify ordinary manifests
 			// without decoding. With no header checksum, compare the decoded
 			// PCM with the independent manifest before calling it current.
-			expected := [16]byte(digest)
-			if _, err := media.VerifiedPCMChecksum(path, sourceHashes[path], &expected); err != nil {
+			proof := pcmProof{fileSHA256: sourceHashes[path], pcmMD5: [16]byte(digest)}
+			if err := item.pcmProofs.verify(path, proof); err != nil {
 				return nil, fmt.Errorf("verify PCM checksum for %s: %w", reference, err)
 			}
 		}

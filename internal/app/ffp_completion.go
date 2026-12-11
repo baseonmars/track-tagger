@@ -84,7 +84,11 @@ func (e *Engine) decorateFFP(item *Item, browse bool) error {
 	if !item.AutoFFP {
 		return nil
 	}
-	plan, err := e.planFFP(*item, outputs, item.Reviewed, !browse)
+	validation := ffpScan
+	if browse {
+		validation = ffpBrowse
+	}
+	plan, err := e.planFFP(*item, outputs, item.Reviewed, validation)
 	item.FFP = plan
 	if err != nil {
 		return err
