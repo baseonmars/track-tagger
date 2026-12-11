@@ -125,6 +125,10 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	snapshot.Item.FilenameFormat = effectiveFilenameFormat(snapshot.Item.FilenameFormat)
 	snapshot.Row.FilenameFormat = snapshot.Item.FilenameFormat
 	snapshot.Item.hasSavedReview = snapshot.HasReview
+	if !snapshot.HasReview {
+		// Drafts from old snapshots use the same numbering policy as a new review.
+		snapshot.Item.AutomaticDiscNumbers = true
+	}
 	snapshot.Item.NotesSignatureEnabled = state.NotesEnabled
 	snapshot.Item.notesChoices = snapshot.NotesChoices
 	return snapshot.Item, snapshot.Row, true
@@ -134,7 +138,7 @@ func (p completedPreview) currentVersion() bool {
 	if p.Version == completedPreviewVersion {
 		return true
 	}
-	// Older multi-disc snapshots can contain different set numbers or titles.
+	// Older multi-disc snapshots can contain different set numbers, titles, or filenames.
 	for _, track := range p.Item.Tracks {
 		if track.Disc > 1 {
 			return false
@@ -142,7 +146,7 @@ func (p completedPreview) currentVersion() bool {
 	}
 	// Versions 3 and 4 predate filename formats. Version 3 also predates
 	// pass-through completions, so keep only reviewed or notes-backed rows.
-	return p.Version == 5 || p.Version == 4 ||
+	return p.Version == 6 || p.Version == 5 || p.Version == 4 ||
 		(p.Version == 3 && (p.Item.Reviewed || len(showNotes(p.Item)) > 0))
 }
 
