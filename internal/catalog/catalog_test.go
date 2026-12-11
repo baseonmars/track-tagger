@@ -676,13 +676,64 @@ func TestManifestReferenceIssuesGroupRelativePathsAndAccessErrors(t *testing.T) 
 		t.Fatal(err)
 	}
 	r := Recording{Path: dir}
-	checkManifest(&r, manifest)
+	checkManifest(&r, manifest, map[string]bool{filepath.Join(filepath.Dir(manifest), current): true})
 	if len(r.ManifestIssues) != 1 || len(r.ReviewReasons) != 1 {
 		t.Fatalf("expected one grouped issue, got %+v", r)
 	}
 	issue := r.ManifestIssues[0]
 	if issue.Path != "Set II/old.ffp" || !slices.Equal(issue.Missing, []string{"Old Title.flac"}) ||
 		!slices.Equal(issue.Inaccessible, []string{"directory.flac"}) {
+		t.Fatalf("unexpected manifest details: %+v", issue)
+	}
+}
+
+func TestManifestReferenceIssuesRespectRecordingBoundary(t *testing.T) {
+	library := t.TempDir()
+	recording := filepath.Join(library, "Recording")
+	set := filepath.Join(recording, "Set 1")
+	siblingSet := filepath.Join(recording, "Set 2")
+	otherRecording := filepath.Join(library, "Other Recording")
+	nestedRecording := filepath.Join(recording, "Nested Recording")
+	for _, dir := range []string{set, siblingSet, otherRecording, nestedRecording} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(siblingSet, "sibling.flac"),
+		filepath.Join(otherRecording, "outside.flac"),
+		filepath.Join(nestedRecording, "nested.flac"),
+	} {
+		if err := os.WriteFile(path, []byte("fixture"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := filepath.Join(set, "show.FFP")
+	const outside = `..\..\Other Recording\outside.flac`
+	blocked := []string{outside, "../Nested Recording/nested.flac", "unused/../../Set 2/sibling.flac"}
+	if err := os.Symlink(otherRecording, filepath.Join(set, "external")); err == nil {
+		blocked = append(blocked, "external/outside.flac")
+	}
+	var data strings.Builder
+	for _, name := range append([]string{`..\Set 2\sibling.flac`, "../Set 2/missing.flac"}, blocked...) {
+		fmt.Fprintf(&data, "%s:0123456789abcdef0123456789abcdef\n", name)
+	}
+	if err := os.WriteFile(manifest, []byte(data.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(set, "show.md5"), []byte("0123456789abcdef0123456789abcdef *../Set 2/sibling.flac\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := ScanRecording(library, recording)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.ManifestIssues) != 1 {
+		t.Fatalf("expected one grouped issue, got %+v", r)
+	}
+	issue := r.ManifestIssues[0]
+	if issue.Path != "Set 1/show.FFP" || !slices.Equal(issue.Missing, []string{"../Set 2/missing.flac"}) ||
+		!slices.Equal(issue.Inaccessible, blocked) {
 		t.Fatalf("unexpected manifest details: %+v", issue)
 	}
 }
