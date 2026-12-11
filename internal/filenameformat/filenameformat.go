@@ -25,7 +25,7 @@ func Example(format string) (string, error) {
 	if err := Validate(format); err != nil {
 		return "", err
 	}
-	name := RenderTrack(format, "example.flac", 1, 1, "Morning Dew", "Cornell", "1977-05-08")
+	name := RenderTrack(format, "example.flac", 1, 1, "Morning Dew", "Cornell", "1977-05-08", false)
 	if name == "" {
 		return "", errors.New("the example does not produce a usable filename")
 	}
@@ -34,19 +34,27 @@ func Example(format string) (string, error) {
 
 // RenderTrack returns a custom FLAC basename that discovery can match to its
 // intended disc and track in the destination directory.
-func RenderTrack(format, path string, disc, track int, title, album, date string) string {
+func RenderTrack(format, path string, disc, track int, title, album, date string, includeDisc bool) string {
 	if format == "" {
 		format = Default
 	}
+	parsed, err := parse(format)
+	if err != nil {
+		return ""
+	}
 	number := fmt.Sprintf("%02d", track)
-	discNumber := fmt.Sprintf("d%dt%s", disc, number)
-	if disc != catalog.FilenameDirectoryDisc(path) {
+	prefix := "d"
+	if parsed.number == 's' {
+		prefix = "s"
+	}
+	discNumber := fmt.Sprintf("%s%dt%s", prefix, disc, number)
+	if parsed.number != 'n' || includeDisc || disc != catalog.FilenameDirectoryDisc(path) {
 		number = discNumber
 	} else if !strings.HasPrefix(format, "%n") {
 		number = "t" + number
 	}
 	render := func(number string) string {
-		name := Render(format, number, title, album, date, "flac")
+		name := renderFilename(format, number, title, album, date, "flac", parsed.date)
 		if name == "" || strings.HasPrefix(strings.ToLower(name), catalog.ReservedFilePrefix) ||
 			!catalog.MatchesFileNumber(filepath.Join(filepath.Dir(path), name), disc, track) {
 			return ""
@@ -62,49 +70,63 @@ func RenderTrack(format, path string, disc, track int, title, album, date string
 
 // UsesDate reports whether a valid format includes a concert date.
 func UsesDate(format string) bool {
-	date, _ := parse(format)
-	return date
+	parsed, _ := parse(format)
+	return parsed.date
 }
 
-func parse(format string) (bool, error) {
+// UsesExplicitNumber reports whether a valid format requests a disc or set identifier.
+func UsesExplicitNumber(format string) bool {
+	parsed, _ := parse(format)
+	return parsed.number == 'D' || parsed.number == 's'
+}
+
+type tokens struct {
+	number byte
+	date   bool
+}
+
+func parse(format string) (tokens, error) {
 	if format == "" {
 		format = Default
 	}
 	if strings.ContainsAny(format, "/\\") {
-		return false, errors.New("filename format cannot contain directory separators")
+		return tokens{}, errors.New("filename format cannot contain directory separators")
 	}
-	var numberCount int
-	var date, hasExtension bool
+	var parsed tokens
+	var hasExtension bool
 	for i := 0; i < len(format); i++ {
 		if format[i] != '%' {
 			continue
 		}
 		i++
 		if i == len(format) {
-			return false, errors.New("use %% for a literal percent in the filename format")
+			return tokens{}, errors.New("use %% for a literal percent in the filename format")
 		}
 		switch format[i] {
-		case 'n':
-			numberCount++
+		case 'n', 'D', 's':
+			if parsed.number != 0 {
+				return tokens{}, errors.New("filename format must contain exactly one of %n, %D, or %s")
+			}
+			parsed.number = format[i]
 		case 'd':
-			date = true
+			parsed.date = true
 		case 't', 'a', '%':
 		case 'e':
 			if i != len(format)-1 || i < 2 || format[i-2] != '.' {
-				return false, errors.New("filename format must end with .%e")
+				return tokens{}, errors.New("filename format must end with .%e")
 			}
 			hasExtension = true
 		default:
-			return false, fmt.Errorf("unknown filename format token %%%c", format[i])
+			return tokens{}, fmt.Errorf("unknown filename format token %%%c", format[i])
 		}
 	}
-	if numberCount != 1 {
-		return false, errors.New("filename format must contain %n exactly once")
+	if parsed.number == 0 {
+		return tokens{}, errors.New("filename format must contain exactly one of %n, %D, or %s")
 	}
 	if !hasExtension {
-		return false, errors.New("filename format must end with .%e")
+		return tokens{}, errors.New("filename format must end with .%e")
 	}
-	return date, nil
+	return parsed, nil
 }
 
 // Render substitutes metadata in a validated format and returns a portable
@@ -113,7 +135,15 @@ func Render(format, number, title, album, date, extension string) string {
 	if format == "" {
 		format = Default
 	}
-	if needsDate, err := parse(format); err != nil || needsDate && strings.TrimSpace(date) == "" {
+	parsed, err := parse(format)
+	if err != nil {
+		return ""
+	}
+	return renderFilename(format, number, title, album, date, extension, parsed.date)
+}
+
+func renderFilename(format, number, title, album, date, extension string, needsDate bool) string {
+	if needsDate && strings.TrimSpace(date) == "" {
 		return ""
 	}
 	var stem strings.Builder
@@ -126,7 +156,7 @@ func Render(format, number, title, album, date, extension string) string {
 		}
 		i++
 		switch format[i] {
-		case 'n':
+		case 'n', 'D', 's':
 			stem.WriteString(number)
 		case 't':
 			stem.WriteString(strings.TrimSpace(title))

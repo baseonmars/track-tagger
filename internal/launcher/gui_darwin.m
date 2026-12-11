@@ -92,7 +92,7 @@ static TTLauncher *launcher;
     formatControls.spacing = 8;
     self.filenameExample = [NSTextField labelWithString:@""];
     self.filenameExample.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSTextField *formatHelp = [NSTextField labelWithString:@"%n track number   %t title   %a album   %d date   %e extension   %% percent"];
+    NSTextField *formatHelp = [NSTextField labelWithString:@"%n track   %D d1t01   %s s1t01   %t title   %a album   %d date   %e extension   %% percent"];
     formatHelp.textColor = NSColor.secondaryLabelColor;
     [self loadFilenameFormat];
     self.autoFFP = [NSButton checkboxWithTitle:@"Automatically create or rebuild .ffp files" target:self action:@selector(changeAutoFFPPreference:)];

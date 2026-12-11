@@ -764,7 +764,7 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	add(filenameFormatEdit, "EDIT", "", 0x810080, 165, 375, 285, 28)
 	add(filenameFormatSave, "BUTTON", "Save format", 0x10000, 460, 375, 115, 28)
 	add(filenameFormatReset, "BUTTON", "Reset to default", 0x10000, 585, 375, 135, 28)
-	add(35, "STATIC", "%n track   %t title   %a album   %d date   %e extension   %% percent", 0, 20, 408, 700, 24)
+	add(35, "STATIC", "%n track   %D d1t01   %s s1t01   %t title   %a album   %d date   %e extension   %% percent", 0, 20, 408, 700, 24)
 	add(filenameFormatExampleLabel, "STATIC", "", 0x4000, 20, 432, 700, 24)
 	add(33, "STATIC", "Copy and Update process eligible recordings after they settle. Conflicting evidence requires review.", 0, 20, 457, 700, 42)
 	label := "Start preview"

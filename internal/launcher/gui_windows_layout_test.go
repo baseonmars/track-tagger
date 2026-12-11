@@ -47,8 +47,10 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 			for _, id := range []int{34, 35, filenameFormatExampleLabel} {
 				requireNativeControlTextFits(t, id, 0, false)
 			}
-			set(filenameFormatExampleLabel, filenameFormatExample("%d - %n %t.%e"))
-			requireNativeControlTextFits(t, filenameFormatExampleLabel, 0, false)
+			for _, format := range []string{"%d - %n %t.%e", "%s %t.%e"} {
+				set(filenameFormatExampleLabel, filenameFormatExample(format))
+				requireNativeControlTextFits(t, filenameFormatExampleLabel, 0, false)
+			}
 		})
 	}
 }
