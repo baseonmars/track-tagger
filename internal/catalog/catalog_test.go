@@ -737,3 +737,24 @@ func TestManifestReferenceIssuesRespectRecordingBoundary(t *testing.T) {
 		t.Fatalf("unexpected manifest details: %+v", issue)
 	}
 }
+
+func TestMD5ManifestRejectsRootedReferences(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "existing.flac"), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(dir, "show.md5")
+	references := []string{`\existing.flac`, "/existing.flac"}
+	var data strings.Builder
+	for _, name := range references {
+		fmt.Fprintf(&data, "0123456789abcdef0123456789abcdef *%s\n", name)
+	}
+	if err := os.WriteFile(manifest, []byte(data.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r := Recording{Path: dir}
+	checkManifest(&r, manifest, nil)
+	if len(r.ManifestIssues) != 1 || !slices.Equal(r.ManifestIssues[0].Inaccessible, references) || len(r.ManifestIssues[0].Missing) != 0 {
+		t.Fatalf("expected both rooted references to be inaccessible, got %+v", r.ManifestIssues)
+	}
+}

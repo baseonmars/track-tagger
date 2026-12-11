@@ -12,31 +12,37 @@ func Inside(root, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel)
 }
 
-// Check rejects paths outside root and symlinks from root through p.
-// Callers may use it before creating files that do not exist yet.
+// Check rejects paths outside root, symlinks, and existing ancestors that are
+// not directories. Callers may use it before creating files that do not exist yet.
 func Check(root, p string) error {
 	if !Inside(root, p) {
 		return fmt.Errorf("path escapes root: %s", p)
 	}
-	return check(root, p)
+	return check(root, p, false)
 }
 
-func check(root, p string) error {
+func check(root, p string, ancestor bool) error {
 	if p != root {
 		parent := filepath.Dir(p)
 		if parent == p {
 			return fmt.Errorf("invalid root")
 		}
-		if err := check(root, parent); err != nil {
+		if err := check(root, parent, true); err != nil {
 			return err
 		}
 	}
 	st, err := os.Lstat(p)
-	if err == nil && st.Mode()&os.ModeSymlink != 0 {
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("symlink refused: %s", p)
 	}
-	if err != nil && !os.IsNotExist(err) {
-		return err
+	if ancestor && !st.IsDir() {
+		return fmt.Errorf("path ancestor is not a directory: %s", p)
 	}
 	return nil
 }

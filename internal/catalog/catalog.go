@@ -1029,9 +1029,10 @@ func checkManifest(r *Recording, path string, audioPaths map[string]bool) {
 			name = part
 		}
 		if name != "" {
-			relative := filepath.FromSlash(strings.ReplaceAll(name, "\\", "/"))
+			normalized := strings.ReplaceAll(name, "\\", "/")
+			relative := filepath.FromSlash(normalized)
 			p := filepath.Join(filepath.Dir(path), relative)
-			local := !filepath.IsAbs(relative) && filepath.VolumeName(relative) == ""
+			local := !strings.HasPrefix(normalized, "/") && filepath.VolumeName(relative) == ""
 			if managedFFP {
 				p, local = localpath.FFPReference(r.Path, path, name, true)
 			}
