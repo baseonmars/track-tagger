@@ -1517,7 +1517,7 @@ func (b *renameBatch) originalEvidence() map[string]catalog.Evidence {
 }
 
 func (e *Engine) matchesPendingRename(job pendingRename) bool {
-	return e.Mode != DryRun && e.Mode == job.mode && (job.mode != Copy || e.Destination == job.destination)
+	return e.Source == job.source && e.Mode != DryRun && e.Mode == job.mode && (job.mode != Copy || e.Destination == job.destination)
 }
 
 func (e *Engine) pendingRecoveryMessage(pending []pendingRename) string {
@@ -1534,11 +1534,19 @@ func (e *Engine) pendingRecoveryMessage(pending []pendingRename) string {
 		if e.matchesPendingRename(job) {
 			fmt.Fprintf(&message, "Track Tagger retries recovery in this %s session. ", mode)
 		} else {
-			fmt.Fprintf(&message, "Restart Track Tagger in %s using source %s and state directory %s. ", mode, e.Source, e.State)
+			fmt.Fprintf(&message, "Restart Track Tagger in %s using source %s and state directory %s. ", mode, job.source, e.State)
 		}
 	}
-	message.WriteString("Leave temporary files in place and close any player or editor using the recording. If recovery remains blocked, check Show details in the Windows launcher or the terminal running Track Tagger. Reopen the recording after recovery to save your review.")
+	message.WriteString("Leave temporary files in place and close any player or editor using the recording. If recovery remains blocked, check Show details in the Windows launcher or the terminal running Track Tagger.")
 	return message.String()
+}
+
+func (e *Engine) pendingReviewRecoveryMessage(pending []pendingRename) string {
+	message := e.pendingRecoveryMessage(pending)
+	if message != "" {
+		message += " Reopen the recording after recovery to save your review."
+	}
+	return message
 }
 
 // RecoverRenames resumes journaled moves before a writable scan or watch tries

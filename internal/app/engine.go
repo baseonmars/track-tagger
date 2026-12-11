@@ -465,7 +465,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		if err != nil {
 			return Item{}, err
 		}
-		item.pendingRecovery = e.pendingRecoveryMessage(pending)
+		item.pendingRecovery = e.pendingReviewRecoveryMessage(pending)
 		for _, job := range pending {
 			if e.matchesPendingRename(job) {
 				item.Status = "waiting"
@@ -633,7 +633,7 @@ func (e *Engine) lockReviewSave(id string) (func(), error) {
 	}
 	pending, err := e.store.pendingRenameJobs(e.Source, id)
 	if err == nil {
-		if message := e.pendingRecoveryMessage(pending); message != "" {
+		if message := e.pendingReviewRecoveryMessage(pending); message != "" {
 			err = errors.New(message)
 		}
 	}

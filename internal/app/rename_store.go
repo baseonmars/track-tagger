@@ -163,20 +163,24 @@ func (s *Store) completeRename(b *renameBatch, completion string) error {
 }
 
 type pendingRename struct {
-	job, summary, destination string
-	mode                      Mode
+	job, summary, source, destination string
+	mode                              Mode
 }
 
+// pendingRenameJobs lists all sources for History when both filters are empty.
 func (s *Store) pendingRenameJobs(source, recording string) ([]pendingRename, error) {
 	query := `SELECT jobs.id,
 		CASE WHEN rename_batches.id = 'undo-' || jobs.id THEN 'Undo changes' ELSE jobs.summary END,
-		rename_batches.mode, rename_batches.destination
-		FROM rename_batches JOIN jobs ON rename_batches.job = jobs.id
-		WHERE rename_batches.source = ?`
-	args := []any{source}
-	if recording != "" {
-		query += " AND jobs.recording = ?"
-		args = append(args, recording)
+		rename_batches.source, rename_batches.mode, rename_batches.destination
+		FROM rename_batches JOIN jobs ON rename_batches.job = jobs.id`
+	var args []any
+	if source != "" || recording != "" {
+		query += " WHERE rename_batches.source = ?"
+		args = append(args, source)
+		if recording != "" {
+			query += " AND jobs.recording = ?"
+			args = append(args, recording)
+		}
 	}
 	rows, err := s.db.Query(query+" ORDER BY rename_batches.id", args...)
 	if err != nil {
@@ -186,7 +190,7 @@ func (s *Store) pendingRenameJobs(source, recording string) ([]pendingRename, er
 	var pending []pendingRename
 	for rows.Next() {
 		var job pendingRename
-		if err := rows.Scan(&job.job, &job.summary, &job.mode, &job.destination); err != nil {
+		if err := rows.Scan(&job.job, &job.summary, &job.source, &job.mode, &job.destination); err != nil {
 			return nil, err
 		}
 		pending = append(pending, job)

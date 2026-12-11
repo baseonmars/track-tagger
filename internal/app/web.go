@@ -288,7 +288,7 @@ func (w WebBackend) History(ctx context.Context) ([]webui.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	pending, err := w.E.store.pendingRenameJobs(w.E.Source, "")
+	pending, err := w.E.store.pendingRenameJobs("", "")
 	if err != nil {
 		return nil, err
 	}

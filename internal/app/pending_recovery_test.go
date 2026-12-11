@@ -212,6 +212,44 @@ func TestHTTPPendingWriteAppearsInHistoryWhenOriginalsWereMoved(t *testing.T) {
 	session.request(http.MethodPost, "/review", fresh, http.StatusSeeOther)
 }
 
+func TestHTTPHistoryShowsPendingRecoveryForAnotherSource(t *testing.T) {
+	original, _ := engineFixture(t, Copy)
+	originalSession := realWeb(t, original, true)
+	_, page := originalSession.recordingPage()
+	form := renderedForm(t, page, "/review")
+	form.Set("rename_files", "yes")
+	originalSession.request(http.MethodPost, "/review", form, http.StatusSeeOther)
+	job := interruptReviewRename(t, original, fixturePlan(t, original))
+
+	otherFixture, _ := engineFixture(t, Copy)
+	opts := otherFixture.Options
+	opts.State = original.State
+	opts.Destination = original.Destination
+	other, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	session := realWeb(t, other, true)
+	history := html.UnescapeString(session.request(http.MethodGet, "/history", nil, http.StatusOK))
+	instructions := "Restart Track Tagger in Copy mode with destination " + original.Destination +
+		" using source " + original.Source + " and state directory " + original.State + "."
+	for _, want := range []string{job, "Recovery pending", instructions} {
+		if !strings.Contains(history, want) {
+			t.Errorf("history missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{`action="/undo"`, "retries recovery in this", "save your review"} {
+		if strings.Contains(history, unwanted) {
+			t.Errorf("history includes inapplicable action or guidance %q", unwanted)
+		}
+	}
+	_, page = session.recordingPage()
+	form = renderedForm(t, page, "/review")
+	form.Set("track_title", "Edited in the other source")
+	session.request(http.MethodPost, "/review", form, http.StatusSeeOther)
+}
+
 func interruptReviewRename(t *testing.T, e *Engine, plan Plan) string {
 	t.Helper()
 	if _, err := e.store.db.Exec("CREATE TRIGGER interrupt_review_rename BEFORE UPDATE OF plan ON rename_batches BEGIN SELECT RAISE(FAIL, 'interrupted'); END"); err != nil {
