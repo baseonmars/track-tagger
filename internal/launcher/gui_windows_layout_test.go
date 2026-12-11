@@ -20,7 +20,7 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 			createNativeLayoutFixture(t, dpi, 820)
 			set(filenameFormatExampleLabel, filenameFormatExample(filenameformat.Default))
 
-			ids := []int{7, 9, 17, 18, 19, autoFFPCheckbox, 33, 34, 35, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel}
+			ids := []int{1, 2, 3, 8, 7, 9, 17, 18, 19, autoFFPCheckbox, 33, 34, 35, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel}
 			bounds := make(map[int]rect, len(ids))
 			for _, id := range ids {
 				control := controls[id]
