@@ -1,0 +1,4 @@
+13ac228280e21deb357453a5978258e6f759045f66b2e494631129526c6c6fc8  tools/personnel-evaluation/candidate.py
+2cbdbfbf4b2d8a6d93aad9703d0e7208a571889891d700af4f992eddedb3f97a  tools/personnel-evaluation/candidate-budget.json
+178defe99835ad22e07147370bb77e34fcf033ff87ff7ef812a4506bf4a8a72e  tools/personnel-evaluation/frozen-model.json
+39bcdd680c179eee96aa4804251f7be24bb95952726d0fa2baf7e21dfd7a8741  tools/personnel-corpus/corpus.py
