@@ -16,6 +16,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 	"track-tagger/internal/catalog"
 	"track-tagger/internal/filenameformat"
+	"track-tagger/internal/localpath"
 	"track-tagger/internal/media"
 )
 
@@ -818,7 +819,7 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 					if err != nil {
 						return err
 					}
-					path, ok = ffpReferencePath(recording, manifest.Prior, name, manifest.ManagedFFP)
+					path, ok = localpath.FFPReference(recording, manifest.Prior, name, manifest.ManagedFFP)
 					if comment {
 						key := norm.NFC.String(path)
 						_, prior := priors[key]

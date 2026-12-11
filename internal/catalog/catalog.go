@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
+	"track-tagger/internal/localpath"
 	"track-tagger/internal/media"
 )
 
@@ -309,6 +310,10 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 	if symlinks {
 		reason(&r, SymlinkReviewReason)
 	}
+	audioPaths := make(map[string]bool, len(files))
+	for _, path := range files {
+		audioPaths[path] = true
+	}
 	var trackListings []noteTrackListing
 	dates := map[string]bool{}
 	var candidates noteDateCandidates
@@ -388,7 +393,7 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 		}
 		r.Evidence = append(r.Evidence, e)
 		if ext == ".md5" || ext == ".ffp" || ext == ".sfv" {
-			checkManifest(&r, p)
+			checkManifest(&r, p, audioPaths)
 		}
 	}
 	filenameEvidence := filenameDates(dir, r.Notes, files)
@@ -987,7 +992,7 @@ func (issue ManifestIssue) Summary() string {
 	return fmt.Sprintf("%s lists %d unresolved filename references", issue.Path, count)
 }
 
-func checkManifest(r *Recording, path string) {
+func checkManifest(r *Recording, path string, audioPaths map[string]bool) {
 	rel, _ := filepath.Rel(r.Path, path)
 	issue := ManifestIssue{Path: filepath.ToSlash(rel)}
 	f, err := os.Open(path)
@@ -1005,6 +1010,7 @@ func checkManifest(r *Recording, path string) {
 		reason(r, "checksum manifest exceeds 4 MiB: "+issue.Path)
 		return
 	}
+	managedFFP := strings.EqualFold(filepath.Ext(path), ".ffp")
 	for _, line := range strings.Split(strings.TrimPrefix(string(b), "\uFEFF"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "#") {
@@ -1023,12 +1029,21 @@ func checkManifest(r *Recording, path string) {
 			name = part
 		}
 		if name != "" {
-			p := filepath.Join(filepath.Dir(path), filepath.FromSlash(strings.ReplaceAll(name, "\\", "/")))
-			info, err := os.Stat(p)
+			relative := filepath.FromSlash(strings.ReplaceAll(name, "\\", "/"))
+			p := filepath.Join(filepath.Dir(path), relative)
+			local := !filepath.IsAbs(relative) && filepath.VolumeName(relative) == ""
+			if managedFFP {
+				p, local = localpath.FFPReference(r.Path, path, name, true)
+			}
+			if !local || localpath.Check(r.Path, p) != nil {
+				issue.Inaccessible = append(issue.Inaccessible, name)
+				continue
+			}
+			info, err := os.Lstat(p)
 			switch {
 			case errors.Is(err, fs.ErrNotExist):
 				issue.Missing = append(issue.Missing, name)
-			case err != nil || !info.Mode().IsRegular():
+			case err != nil || !info.Mode().IsRegular() || (managedFFP && !audioPaths[p]):
 				issue.Inaccessible = append(issue.Inaccessible, name)
 			}
 		}

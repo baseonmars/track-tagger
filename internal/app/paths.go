@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"track-tagger/internal/localpath"
 )
 
 // canonical resolves existing ancestors as well as a not-yet-created leaf.
@@ -31,8 +32,7 @@ func canonical(p string) (string, error) {
 	return filepath.Join(real, filepath.Base(p)), nil
 }
 func inside(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel)
+	return localpath.Inside(root, path)
 }
 func rejectOverlap(a, b string) error {
 	if inside(a, b) || inside(b, a) || sameDirectoryOrAncestor(a, b) || sameDirectoryOrAncestor(b, a) {
@@ -60,26 +60,5 @@ func sameDirectoryOrAncestor(root, path string) bool {
 	}
 }
 func safePath(root, p string) error {
-	if !inside(root, p) {
-		return fmt.Errorf("path escapes root: %s", p)
-	}
-	cur := p
-	for {
-		st, err := os.Lstat(cur)
-		if err == nil && st.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("symlink refused: %s", cur)
-		}
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		if cur == root {
-			break
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return fmt.Errorf("invalid root")
-		}
-		cur = parent
-	}
-	return nil
+	return localpath.Check(root, p)
 }
