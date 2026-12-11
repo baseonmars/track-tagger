@@ -50,7 +50,9 @@ static TTLauncher *launcher;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 660, 640)
+    const CGFloat windowWidth = 660;
+    const CGFloat contentInset = 20;
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, windowWidth, 600)
                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                                backing:NSBackingStoreBuffered
                                                  defer:NO];
@@ -93,6 +95,7 @@ static TTLauncher *launcher;
     self.filenameExample = [NSTextField wrappingLabelWithString:@""];
     self.filenameExample.lineBreakMode = NSLineBreakByCharWrapping;
     self.filenameExample.maximumNumberOfLines = 0;
+    self.filenameExample.preferredMaxLayoutWidth = windowWidth - 2 * contentInset;
     self.filenameExample.selectable = YES;
     NSTextField *formatHelp = [NSTextField wrappingLabelWithString:@"%n uses automatic numbering, such as 01 or d2t01.\n%D disc/track   %s set/track   %t title   %a album   %d date   %e extension   %% percent"];
     formatHelp.textColor = NSColor.secondaryLabelColor;
@@ -138,9 +141,9 @@ static TTLauncher *launcher;
     NSView *content = self.window.contentView;
     [content addSubview:layout];
     [NSLayoutConstraint activateConstraints:@[
-        [layout.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20],
-        [layout.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20],
-        [layout.topAnchor constraintEqualToAnchor:content.topAnchor constant:20],
+        [layout.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:contentInset],
+        [layout.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-contentInset],
+        [layout.topAnchor constraintEqualToAnchor:content.topAnchor constant:contentInset],
         [folders.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
         [formatControls.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
         [formatHelp.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
@@ -341,6 +344,7 @@ static void setMainMenu(void) {
     NSMenuItem *editItem = [[NSMenuItem alloc] init];
     editItem.submenu = [[NSMenu alloc] initWithTitle:@"Edit"];
     [editItem.submenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [editItem.submenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
     [editItem.submenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     [menu addItem:editItem];
     NSApp.mainMenu = menu;
