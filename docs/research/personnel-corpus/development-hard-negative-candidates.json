@@ -1,0 +1,398 @@
+[
+  {
+    "show_id": "ia:56 hope road:2005-01-11",
+    "act": "56 Hope Road",
+    "date": "2005-01-11",
+    "cohort": "development-candidates",
+    "selection": "technical-context-screen",
+    "items": [
+      "56HR-2005-01-11-sbd.flac"
+    ],
+    "notes": [
+      {
+        "note_id": "a9569e5f22c8782da4e9",
+        "item": "56HR-2005-01-11-sbd.flac",
+        "file": "56hoperoad2005-01-11-sbd-flacfingerprintfile.txt",
+        "url": "https://archive.org/download/56HR-2005-01-11-sbd.flac/56hoperoad2005-01-11-sbd-flacfingerprintfile.txt",
+        "path": "note/a9569e5f22c8782da4e9",
+        "sha256": "f710ba7777551544167e220e88427ce99ac57e305eab5f86dcfd149aa1b31fb4",
+        "bytes": 1173,
+        "encoding": "utf-8",
+        "codepoints": 1173,
+        "kind": "technical",
+        "normalized_sha256": "84e1519b00ac58b74e845b3993a45d404ad803919281f93336de26a9ef00d683"
+      },
+      {
+        "note_id": "f2388a5a132a72f2b667",
+        "item": "56HR-2005-01-11-sbd.flac",
+        "file": "56hoperoad2005-01-11-sbd.txt",
+        "url": "https://archive.org/download/56HR-2005-01-11-sbd.flac/56hoperoad2005-01-11-sbd.txt",
+        "path": "note/f2388a5a132a72f2b667",
+        "sha256": "814f800c728c242244042dc933f43791d1fe8f7c7e6e1f051c0bfa79fe702be9",
+        "bytes": 909,
+        "encoding": "cp1252",
+        "codepoints": 909,
+        "kind": "note",
+        "normalized_sha256": "d1892b3ee7d860e655315d06fb907e07e998393bd172f8ac6b470d354168985b"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "56HR-2005-01-11-sbd.flac",
+        "url": "https://archive.org/metadata/56HR-2005-01-11-sbd.flac",
+        "sha256": "14ba4ca242b697117b8f017d33e49aec977fb245b9afcb40edd01462f39fa336",
+        "license_url": null,
+        "family_keys": [
+          "taper:8980c8a5e085830ee7169f0e71795267811f759c03f872ad293226c2bb95ac14",
+          "transferer:8980c8a5e085830ee7169f0e71795267811f759c03f872ad293226c2bb95ac14",
+          "uploader:f14ce9b35af80c460739463e5ed9544980ef224c4552439c75459d06dadbc4b2"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:ari hest:2006-11-10",
+    "act": "Ari Hest",
+    "date": "2006-11-10",
+    "cohort": "development-candidates",
+    "selection": "technical-context-screen",
+    "items": [
+      "AriHest2006-11-10"
+    ],
+    "notes": [
+      {
+        "note_id": "a3e94a1c67d182f697c3",
+        "item": "AriHest2006-11-10",
+        "file": "AHest2006-11-10.txt",
+        "url": "https://archive.org/download/AriHest2006-11-10/AHest2006-11-10.txt",
+        "path": "note/a3e94a1c67d182f697c3",
+        "sha256": "b067b445535ccff6194e9070b45d26379193a61e27a4cecf38a0224a597c3c25",
+        "bytes": 836,
+        "encoding": "utf-8",
+        "codepoints": 836,
+        "kind": "note",
+        "normalized_sha256": "7184d3e0c6889360c2a46f646ac34fa452818e8a765c7f156788eeff18c6025c"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "AriHest2006-11-10",
+        "url": "https://archive.org/metadata/AriHest2006-11-10",
+        "sha256": "c0dfbcfc45a9ce5e201addb7b70afba7a51f25734be859d8d780edb3888dae6a",
+        "license_url": null,
+        "family_keys": [
+          "taper:2eb2711aa127ea5ff7801198d604d180f39ddbe6fa8266d96b7be31cec39c221",
+          "transferer:2eb2711aa127ea5ff7801198d604d180f39ddbe6fa8266d96b7be31cec39c221",
+          "uploader:bba4d52609e2f75e85df01acb23bada9a67fce20a3cf3aa10fee5cd69408352b"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:big daddy love:2012-01-14",
+    "act": "Big Daddy Love",
+    "date": "2012-01-14",
+    "cohort": "development-candidates",
+    "selection": "technical-context-screen",
+    "items": [
+      "BDL2012-01-14.MATRIX"
+    ],
+    "notes": [
+      {
+        "note_id": "da6dafacb83a247c56c6",
+        "item": "BDL2012-01-14.MATRIX",
+        "file": "BDL2012-01-14MATRIX.txt",
+        "url": "https://archive.org/download/BDL2012-01-14.MATRIX/BDL2012-01-14MATRIX.txt",
+        "path": "note/da6dafacb83a247c56c6",
+        "sha256": "a4fc98e830efd039e06a1c929d4b349f3837af8dad06e18226bdf3173420410f",
+        "bytes": 800,
+        "encoding": "utf-8",
+        "codepoints": 800,
+        "kind": "note",
+        "normalized_sha256": "4e3bb5a90064bbb7eb36004d2d5fd0edc125b440727679524020a6ea832ef08a"
+      },
+      {
+        "note_id": "b5588824ba5dac34bf6e",
+        "item": "BDL2012-01-14.MATRIX",
+        "file": "BDL2012-01-14MATRIXFFP.txt",
+        "url": "https://archive.org/download/BDL2012-01-14.MATRIX/BDL2012-01-14MATRIXFFP.txt",
+        "path": "note/b5588824ba5dac34bf6e",
+        "sha256": "5438a07fded6fdc5e88a4c3ab5cb83558cb1e3bea273c125b62807bc037c9abc",
+        "bytes": 1566,
+        "encoding": "utf-8",
+        "codepoints": 1566,
+        "kind": "technical",
+        "normalized_sha256": "cba47466e9ebcd206c03b84dca4d4d9c40f87041a9c31c36c45c96106a002397"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "BDL2012-01-14.MATRIX",
+        "url": "https://archive.org/metadata/BDL2012-01-14.MATRIX",
+        "sha256": "901cae272c373025a98650667d1bf2bbeb743e4b387f26792533544bd663ad32",
+        "license_url": null,
+        "family_keys": [
+          "taper:1e58d1c410bf108e2c08fddcf83c1a89eb78bb093c7aa6aa9fc4611c09bf8002",
+          "transferer:1e58d1c410bf108e2c08fddcf83c1a89eb78bb093c7aa6aa9fc4611c09bf8002",
+          "uploader:c5fde85508888a53b3ea40d35926c4d9169bafda268b4f46e01d82c4ec5a03eb"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:big island shindig:2005-05-14",
+    "act": "Big Island Shindig",
+    "date": "2005-05-14",
+    "cohort": "development-candidates",
+    "selection": "technical-context-screen",
+    "items": [
+      "BIS2005-05-14.sbd.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "2ce30ecdc4ec404a5f59",
+        "item": "BIS2005-05-14.sbd.flac16",
+        "file": "BIS2005-05-14.txt",
+        "url": "https://archive.org/download/BIS2005-05-14.sbd.flac16/BIS2005-05-14.txt",
+        "path": "note/2ce30ecdc4ec404a5f59",
+        "sha256": "e1fa5ff67f6850e31e926c541f03670dda664cdee15b69f383ab9cf50b1779f6",
+        "bytes": 1026,
+        "encoding": "cp1252",
+        "codepoints": 1026,
+        "kind": "note",
+        "normalized_sha256": "22ab36df1b0fb5959c4ee09c9ed935d104778ffeb069531fd4bfded14fea443b"
+      },
+      {
+        "note_id": "97b1bf427ad7db0683fa",
+        "item": "BIS2005-05-14.sbd.flac16",
+        "file": "BIS2005-05-14.txt.ffp.txt",
+        "url": "https://archive.org/download/BIS2005-05-14.sbd.flac16/BIS2005-05-14.txt.ffp.txt",
+        "path": "note/97b1bf427ad7db0683fa",
+        "sha256": "43941b8da258d208e8834981c5eb87a6b9a8b4562219fa5489d4c113087c1f2d",
+        "bytes": 1160,
+        "encoding": "utf-8",
+        "codepoints": 1160,
+        "kind": "technical",
+        "normalized_sha256": "693104bb42728514990b4fd3c767c51043a415b434e1545d91401459a14e6578"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "BIS2005-05-14.sbd.flac16",
+        "url": "https://archive.org/metadata/BIS2005-05-14.sbd.flac16",
+        "sha256": "5b672fb619a0932774e9097502c9d6dc82fe67a09ce43bba93e8e2731b54598c",
+        "license_url": null,
+        "family_keys": [
+          "taper:04c1f64665aa1bbbd438bdd16ee0a302b3c2bef1f3730a9e60fc6494fe0ba346",
+          "transferer:6ecf3e075b3311805b00b1d4fd6fda7fcf27fc9fc2b7e17802284c0720d451ad",
+          "uploader:564735653e806818d1b1b3fd93a73f9337e25af61fe71721ba337522706723ef"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:jon dee graham:2013-02-13",
+    "act": "Jon Dee Graham",
+    "date": "2013-02-13",
+    "cohort": "development-candidates",
+    "selection": "technical-context-screen",
+    "items": [
+      "JDG2013-02-13"
+    ],
+    "notes": [
+      {
+        "note_id": "a4bdea2fb3b25c1bbb64",
+        "item": "JDG2013-02-13",
+        "file": "JonDeeGraham-2013-02-12muckyduckhoustontx-mtx.txt",
+        "url": "https://archive.org/download/JDG2013-02-13/JonDeeGraham-2013-02-12muckyduckhoustontx-mtx.txt",
+        "path": "note/a4bdea2fb3b25c1bbb64",
+        "sha256": "31e9cb82494ba14605348df1b517500077944d2ec7fc72f58f8bba3456e8a181",
+        "bytes": 2280,
+        "encoding": "utf-8",
+        "codepoints": 2280,
+        "kind": "technical",
+        "normalized_sha256": "0ced235d8c71c7eea89e19b73480913d6626501ee2143aeb403c58dbc4c7851c"
+      },
+      {
+        "note_id": "cc00a2ce39b0c9d1f4f7",
+        "item": "JDG2013-02-13",
+        "file": "jondeegraham2013-02-12INFO.txt",
+        "url": "https://archive.org/download/JDG2013-02-13/jondeegraham2013-02-12INFO.txt",
+        "path": "note/cc00a2ce39b0c9d1f4f7",
+        "sha256": "995702084c38ce1fdcb6f98045c1a3a57c66973bc5aa65a73e9d9523c38f3675",
+        "bytes": 985,
+        "encoding": "cp1252",
+        "codepoints": 985,
+        "kind": "note",
+        "normalized_sha256": "52fe8b4a4f37004e5336da6f3633908c8bf347440356a1de4063be48f4ce050c"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "JDG2013-02-13",
+        "url": "https://archive.org/metadata/JDG2013-02-13",
+        "sha256": "5eb800947821b4274d7cf30109c7d95353c235dcab4acdcfa8034a789eed33df",
+        "license_url": null,
+        "family_keys": [
+          "uploader:925b89953d87d18cdb6e6fae52f7c90a2632ddbb88e601d680239f4805f53192"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:low:1997-10-28",
+    "act": "Low",
+    "date": "1997-10-28",
+    "cohort": "development-candidates",
+    "selection": "technical-context-screen",
+    "items": [
+      "Low1997-10-28.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "0de0e48e3a06b50c0e78",
+        "item": "Low1997-10-28.flac16",
+        "file": "low1997-10-28.txt",
+        "url": "https://archive.org/download/Low1997-10-28.flac16/low1997-10-28.txt",
+        "path": "note/0de0e48e3a06b50c0e78",
+        "sha256": "ebc9b378aac7ceb11390d33c0d02b7342c8523137feb29eee5a303084aeb6168",
+        "bytes": 2765,
+        "encoding": "cp1252",
+        "codepoints": 2765,
+        "kind": "note",
+        "normalized_sha256": "23251bef1f9588b3d6ac74d076692702dd2da785d301fcc1430c0eee1a4c1d61"
+      },
+      {
+        "note_id": "46d27b72a775c55f4f2c",
+        "item": "Low1997-10-28.flac16",
+        "file": "low1997-10-28ffp.txt",
+        "url": "https://archive.org/download/Low1997-10-28.flac16/low1997-10-28ffp.txt",
+        "path": "note/46d27b72a775c55f4f2c",
+        "sha256": "d378f15f6bbbaf405156136a9cfda4441bc0de8ed49abf4429b483ec4879b460",
+        "bytes": 798,
+        "encoding": "utf-8",
+        "codepoints": 798,
+        "kind": "technical",
+        "normalized_sha256": "be7732e287e58c4382fdad64aca4636b23ab04d4071400366dfd210864b1bb71"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "Low1997-10-28.flac16",
+        "url": "https://archive.org/metadata/Low1997-10-28.flac16",
+        "sha256": "c6008a017855de2e2bdbbaeb8fb2ccdb8d1c7dfdd2e371c1ebb7475a3e3b932a",
+        "license_url": null,
+        "family_keys": [
+          "taper:5e1a1c3d8b24995bde56e62e0456e070ca9ddbe67f620355b81dcbdc0e0c87f6",
+          "transferer:f8a99be7101f3233405c3c36820cedfbed40110d2686da6f9ba0e6dd4c63ecb1",
+          "uploader:a474559cf2c28aa9e098ef56ba075479144c4c44958022a21293eeefa8d8c7da"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:melvin seals:2018-12-16",
+    "act": "Melvin Seals",
+    "date": "2018-12-16",
+    "cohort": "development-candidates",
+    "selection": "technical-context-screen",
+    "items": [
+      "MJXmas2018-12-16"
+    ],
+    "notes": [
+      {
+        "note_id": "0534a107c25c0dfaaae9",
+        "item": "MJXmas2018-12-16",
+        "file": "AMerryJerryChristmasBand.txt",
+        "url": "https://archive.org/download/MJXmas2018-12-16/AMerryJerryChristmasBand.txt",
+        "path": "note/0534a107c25c0dfaaae9",
+        "sha256": "5ebc482e0035279c05f79bd452870d76e90dac99589a2040c28b01ab11c68497",
+        "bytes": 1128,
+        "encoding": "cp1252",
+        "codepoints": 1128,
+        "kind": "note",
+        "normalized_sha256": "930797e4cb7f35ea2f8a531dffd2a4c3c2b8efba27b032f7c3c19a367943edd5"
+      },
+      {
+        "note_id": "bf24ce642b093705bb97",
+        "item": "MJXmas2018-12-16",
+        "file": "fingerprint.ffp.txt",
+        "url": "https://archive.org/download/MJXmas2018-12-16/fingerprint.ffp.txt",
+        "path": "note/bf24ce642b093705bb97",
+        "sha256": "1c0f83fa7a371631fc184918037f1586aefd31d8df5e2c2688c2d0af45bef4f7",
+        "bytes": 884,
+        "encoding": "utf-8",
+        "codepoints": 884,
+        "kind": "technical",
+        "normalized_sha256": "26be5ef088892a420b540ca6d728a49d2306e73f95b2e77698c43c6a31828f59"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "MJXmas2018-12-16",
+        "url": "https://archive.org/metadata/MJXmas2018-12-16",
+        "sha256": "5a57e0086aba8606a34ce7fd83438b779587568043f7a3c22322bc60053785bf",
+        "license_url": null,
+        "family_keys": [
+          "taper:45369287d964de537148ea8a4bd723535abe90be1377bffb727f17d3f41e5216",
+          "transferer:45369287d964de537148ea8a4bd723535abe90be1377bffb727f17d3f41e5216",
+          "uploader:f37123f4376ba3051aad0c9c774fc742af80f43d9f2b0f5306263107bd36d185"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  },
+  {
+    "show_id": "ia:matt wertz:2004-09-19",
+    "act": "Matt Wertz",
+    "date": "2004-09-19",
+    "cohort": "development-candidates",
+    "selection": "technical-context-screen",
+    "items": [
+      "MWertz2004-09-19.flac16"
+    ],
+    "notes": [
+      {
+        "note_id": "a26a911b8d64ef218dc5",
+        "item": "MWertz2004-09-19.flac16",
+        "file": "MWertz2004-09-19.txt",
+        "url": "https://archive.org/download/MWertz2004-09-19.flac16/MWertz2004-09-19.txt",
+        "path": "note/a26a911b8d64ef218dc5",
+        "sha256": "c6cab3326c4b7d34b282046a94edff890972ae4a0fb288f74e98a9df7023f5e6",
+        "bytes": 676,
+        "encoding": "utf-8",
+        "codepoints": 676,
+        "kind": "note",
+        "normalized_sha256": "742f5f56fcd40d9c8c696496ce25d231179c14a3c1b80183e6c7d9ff8d248e38"
+      }
+    ],
+    "status": "available",
+    "items_metadata": [
+      {
+        "item": "MWertz2004-09-19.flac16",
+        "url": "https://archive.org/metadata/MWertz2004-09-19.flac16",
+        "sha256": "f24193ad6f9acb34ad410fb3b0631741a1ea2e1bd7f0223c3fd8230e0dd0fa04",
+        "license_url": null,
+        "family_keys": [
+          "taper:dcdc02d0617e6b67fbd5fcd013d0d5726638ad38e0c68a84a60bffdb19d25834",
+          "transferer:4f20633b661140c2183f44dee7cf45e3f12a8314e5bfb15542b6738e490898c5",
+          "uploader:e077dbb7b9515cf15ca24b89cec51905e8e18da650701ea06cd89abda1531faa"
+        ],
+        "access": "not indicated"
+      }
+    ]
+  }
+]

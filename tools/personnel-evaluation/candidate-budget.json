@@ -1,0 +1,21 @@
+{
+  "arms": ["control", "rules", "model"],
+  "threads": 1,
+  "maximum_model_bytes": 2097152,
+  "maximum_cold_load_ms": 1000,
+  "target_p95_show_cpu_ms": 500,
+  "maximum_peak_rss_bytes": 268435456,
+  "maximum_notes_per_show": 16,
+  "maximum_bytes_per_note": 131072,
+  "maximum_bytes_per_show": 262144,
+  "maximum_lines_per_note": 2048,
+  "maximum_line_codepoints": 1024,
+  "maximum_model_windows_per_note": 8192,
+  "maximum_audio_files_per_item": 1024,
+  "maximum_show_arm_cpu_ms": 500,
+  "model_minimum_probability": 0.92,
+  "model_iterations": 20,
+  "model_learning_rate": 0.09,
+  "model_l2": 0.0003,
+  "maximum_model_features": 512
+}
