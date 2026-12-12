@@ -124,6 +124,37 @@ func TestCompletedRecordingShowsHistoricalReasonsOnlyInDiagnostics(t *testing.T)
 	}
 }
 
+func TestValidationFailureShowsErrorOnlyOnRecordingPage(t *testing.T) {
+	const reason = "open /private/music/<track>.flac: access denied"
+	recording := Recording{ID: "one", Path: "/private/music/concert", Status: "failed", Reasons: []string{reason}}
+	b := &progressBackend{fakeBackend: fakeBackend{recording: &recording}, status: Status{Validated: true, Phase: "ready", Recordings: []Recording{recording}}}
+	h, err := New(Config{}, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/status", "/recording?id=one"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost"+path, nil))
+		body := w.Body.String()
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d", path, w.Code)
+		}
+		if path != "/recording?id=one" {
+			if strings.Contains(body, "/private/music") || !strings.Contains(body, "View error") {
+				t.Errorf("%s: expected a link to error details without private paths", path)
+			}
+			continue
+		}
+		visible, _, _ := strings.Cut(body, "Source details &amp; diagnostics")
+		if !strings.Contains(visible, html.EscapeString(reason)) || strings.Contains(body, "<track>") {
+			t.Error("expected escaped error above collapsed diagnostics")
+		}
+		if strings.Contains(body, "Concert date needs attention") || strings.Contains(body, `id="review-form"`) {
+			t.Error("validation failure offered an incomplete review")
+		}
+	}
+}
+
 func TestPendingRecordingShowsProgressBeforeReviewControls(t *testing.T) {
 	b := &progressBackend{fakeBackend: fakeBackend{recording: &Recording{ID: "one", Status: "loading", DiscoveredTrackCount: 3}}, status: Status{Phase: "validating", Total: 2}}
 	h, err := New(Config{Writable: true}, b)

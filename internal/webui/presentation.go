@@ -81,7 +81,16 @@ func statusLabel(s string) string {
 	}
 	return s
 }
+
+// A failed write can still have a valid preview and an editable review.
+func (r Recording) ValidationFailed() bool {
+	return r.Status == "failed" && r.Fingerprint == ""
+}
+
 func recordingAction(r Recording) string {
+	if r.ValidationFailed() {
+		return "View error"
+	}
 	if r.PlaybackOnly {
 		return "Listen to recording"
 	}
@@ -94,6 +103,9 @@ func recordingAction(r Recording) string {
 // Summarize known actionable categories, deduplicating overlapping diagnostics
 // for the same file. Raw evidence remains available on the recording page.
 func issueSummary(r Recording) []string {
+	if r.ValidationFailed() {
+		return []string{"Open the recording to see why the check failed."}
+	}
 	if r.Status == "completed" {
 		return nil
 	}

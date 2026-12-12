@@ -326,6 +326,29 @@ func TestLibraryValidationFailureIsolatedToOneRecording(t *testing.T) {
 	}
 }
 
+func TestLibraryReviewReadFailureKeepsDiscoveredRecording(t *testing.T) {
+	e, ds := libraryFixture(t, 1)
+	if err := e.OpenStorage(); err != nil {
+		t.Fatal(err)
+	}
+	d := ds[0]
+	if err := e.store.saveReview(d.ID, "old", "invalid review type"); err != nil {
+		t.Fatal(err)
+	}
+	e.library.validate = func(ctx context.Context, d catalog.Discovery) (catalog.Recording, error) {
+		return libraryRecording(d, "validated"), nil
+	}
+	w := WebBackend{E: e}
+	s := awaitLibraryStatus(t, w, func(s webui.Status) bool { return s.Validated })
+	if len(s.Recordings) != 1 || s.Recordings[0].ID != d.ID || s.Recordings[0].Status != "failed" {
+		t.Fatalf("lost failed recording: %+v", s.Recordings)
+	}
+	r, err := w.Get(context.Background(), d.ID)
+	if err != nil || r.Path != d.Path || r.RelativePath != d.RelativePath || r.Fingerprint != "" || len(r.Reasons) != 1 {
+		t.Fatalf("failed detail unavailable: %+v, %v", r, err)
+	}
+}
+
 func TestLibraryDetailReturnsIndependentSnapshot(t *testing.T) {
 	e, ds := libraryFixture(t, 1)
 	audio := filepath.Join(ds[0].Path, "t01.mp3")

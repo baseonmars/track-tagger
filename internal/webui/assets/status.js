@@ -52,7 +52,10 @@
   function update(status) {
     const selected = recordingId && (status.recordings || []).find(item => item.id === recordingId);
     const refreshReady = !!(selected && selected.ready && (main.dataset.recordingReady !== "true" || status.generation !== initialGeneration));
-    const message = progressText(status, refreshReady);
+    const failed = selected && selected.statusCode === "failed" && !selected.ready;
+    const message = failed && !document.getElementById("validation-error")
+      ? "Track Tagger could not check this recording. Refresh to see the error."
+      : progressText(status, refreshReady);
     if (progress.textContent !== message) progress.textContent = message;
     progress.hidden = !message;
     const changed = status.generation !== generation || main.dataset.validated !== String(status.validated) || main.dataset.phase !== status.phase;

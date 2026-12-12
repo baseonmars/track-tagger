@@ -340,6 +340,8 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 			return
 		}
 		if err != nil {
+			// Decoration can return an empty item. Keep the discovered identity for the error page.
+			item = items[i]
 			item.Status = "failed"
 			item.ReviewReasons = []string{err.Error()}
 			item.Fingerprint = ""
