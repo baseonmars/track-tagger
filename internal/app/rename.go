@@ -211,6 +211,7 @@ type renameOutput struct {
 	Remove        bool
 	StaleManifest bool `json:",omitempty"`
 	ManagedFFP    bool `json:",omitempty"`
+	omitted       bool
 	FileMode      os.FileMode
 	SourceHash    string
 }
@@ -221,11 +222,13 @@ type renameBatch struct {
 	Mode                Mode
 	Undo                bool
 	RestoreCopy         bool
-	Item                Item
-	Phase               string
-	CompletionEvidence  string `json:",omitempty"`
-	Outputs             []renameOutput
-	ManifestUndoInputs  map[string]string
+	// A tag-only Copy keeps the destination files and restores their metadata.
+	CopyMetadataOnly   bool `json:",omitempty"`
+	Item               Item
+	Phase              string
+	CompletionEvidence string `json:",omitempty"`
+	Outputs            []renameOutput
+	ManifestUndoInputs map[string]string
 }
 
 func (b renameBatch) root() string {
@@ -236,6 +239,9 @@ func (b renameBatch) root() string {
 }
 
 func (b renameBatch) restoresCopyState() bool {
+	if b.CopyMetadataOnly {
+		return false
+	}
 	if b.RestoreCopy {
 		return true
 	}
@@ -566,6 +572,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 	if err := e.addFFPOutputs(&b); err != nil {
 		return "", err
 	}
+	b.CopyMetadataOnly = e.Mode == Copy && !namesMoving && item.FFP == nil && len(checksums) == 0 && len(fingerprints) == 0
 	// Whole-file checksums describe the staged audio and companion outputs.
 	slices.SortStableFunc(b.Outputs, func(a, c renameOutput) int {
 		switch {
@@ -599,10 +606,13 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 				return "", err
 			}
 			if owned {
+				// Keep the absence check but do not journal a second removal.
+				o.Remove = false
+				o.omitted = true
 				continue
 			}
 		}
-		lines = append(lines, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, true))
+		lines = append(lines, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, namesMoving))
 	}
 	var note notesEdit
 	if !item.FFPOnly && item.NotesSignatureEnabled && item.AddNotesSignature {
@@ -672,7 +682,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 				}
 				return stageManifest(o, replacement, sourceHash)
 			}
-			if err := e.stageRenameCompanion(o, note, sourceHash); err != nil {
+			if err := e.stageRenameCompanion(o, note, sourceHash, b.CopyMetadataOnly); err != nil {
 				return err
 			}
 			if captureCopyState && o.Prior != "" && o.Before != o.After && !o.Companion {
@@ -707,6 +717,9 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 			}
 		}
 		o.Metadata = in.Metadata
+		if e.Mode == Copy {
+			o.SourceHash = in.FileHash
+		}
 		copySource := o.Source
 		if o.Prior != "" && e.Mode == Copy {
 			prior, err := media.Inspect(o.Prior)
@@ -755,6 +768,9 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 		return "", err
 	}
 	if !b.restoresCopyState() {
+		// Even when filenames changed, Copy Undo normally restores tags
+		// in place. Record that decision for recovery and batched Undo.
+		b.CopyMetadataOnly = e.Mode == Copy
 		for _, o := range copyStateOnly {
 			o.Metadata, o.FileMode, o.Companion, o.SourceHash = nil, 0, false, ""
 		}
@@ -777,8 +793,14 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 	}
 	sourceEvidence := b.originalEvidence()
 	for _, manifest := range b.Outputs {
-		if (manifest.Stage == "" && !manifest.Remove) || manifest.Prior == "" {
+		if manifest.Stage == "" && !manifest.Remove {
 			continue
+		}
+		if manifest.Prior == "" {
+			if !b.CopyMetadataOnly || !manifest.Remove || len(manifest.Metadata) == 0 {
+				continue
+			}
+			manifest.Prior = manifest.Target
 		}
 		_, checksum := checksums[manifest.Source]
 		checksum = checksum || (manifest.Remove && !manifest.ManagedFFP)
@@ -894,18 +916,24 @@ func stageRenameManifest(o *renameOutput, replacement []byte, sourceHash string)
 	return writeCompanionStage(o.Stage, replacement, mode)
 }
 
-func (e *Engine) stageRenameCompanion(o *renameOutput, note notesEdit, sourceHash string) error {
+func (e *Engine) stageRenameCompanion(o *renameOutput, note notesEdit, sourceHash string, copyMetadataOnly bool) error {
 	if o.Remove {
 		o.Companion, o.SourceHash = true, sourceHash
-		if o.Prior == "" {
-			return nil
+		path, want := o.Prior, o.Before
+		if path == "" {
+			if !copyMetadataOnly {
+				return nil
+			}
+			// Undo restores the source MD5 into an ordinary new copy. Capture
+			// its bytes here without publishing an invalid intermediate file.
+			path, want = o.Source, sourceHash
 		}
-		data, mode, err := readCompanion(o.Prior)
+		data, mode, err := readCompanion(path)
 		if err != nil {
 			return err
 		}
-		if hashBytes(data) != o.Before {
-			return fmt.Errorf("manifest changed before staging: %s", o.Prior)
+		if hashBytes(data) != want {
+			return fmt.Errorf("manifest changed before staging: %s", path)
 		}
 		o.Metadata, o.FileMode = data, mode
 		return nil
@@ -954,7 +982,7 @@ func (o *renameOutput) stageCopy(path, want string) error {
 func (b *renameBatch) stage(transform func(*renameOutput) error) error {
 	for i := range b.Outputs {
 		o := &b.Outputs[i]
-		if b.Item.FFPOnly && !o.ManagedFFP {
+		if o.omitted || b.Item.FFPOnly && !o.ManagedFFP {
 			o.After = o.Before
 			continue
 		}
@@ -1315,11 +1343,11 @@ func (e *Engine) cleanupRename(b *renameBatch) error {
 	if err := b.checkPaths(); err != nil {
 		return err
 	}
+	// Recovery can resume here after an interruption. Check new destinations
+	// and expected absences too, before removing any remaining backups.
 	for _, o := range b.Outputs {
-		if o.Backup != "" {
-			if err := expectRenameHash(o.Target, o.After); err != nil {
-				return err
-			}
+		if err := expectRenameHash(o.Target, o.After); err != nil {
+			return err
 		}
 	}
 	for _, o := range b.Outputs {
@@ -1484,6 +1512,11 @@ func (e *Engine) stageRenameUndo(b *renameBatch, originals map[string]FileJourna
 			return nil
 		}
 		f := originals[o.Source]
+		if b.Mode == Copy && o.Prior == o.Target && !f.Companion && len(f.Metadata) == 0 {
+			// Plain mirrors and excluded tracks have no tag changes to undo.
+			o.After = o.Before
+			return nil
+		}
 		if f.Companion {
 			o.After = hashBytes(f.Metadata)
 			if o.After != f.BeforeHash {

@@ -300,7 +300,7 @@ func TestUnchangedOutputEditBeforeCompletionRejected(t *testing.T) {
 		return ev, err
 	}
 	jobs, err := e.Apply(p)
-	if err == nil || len(jobs) != 1 || reads < 2 {
+	if err == nil || len(jobs) != 0 || reads < 2 {
 		t.Fatalf("intervening edit accepted: jobs=%v reads=%d err=%v", jobs, reads, err)
 	}
 	known, err := e.store.known(audio)
@@ -377,7 +377,9 @@ func TestCompletionAndUnchangedHashesCommitTogether(t *testing.T) {
 	if _, err := e.store.db.Exec("CREATE TRIGGER reject_completion BEFORE INSERT ON completions BEGIN SELECT RAISE(ABORT, 'test failure'); END"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.finishCompletion("test", "evidence", map[string]string{audio: "hash"}); err == nil {
+	track := fixturePlan(t, e).Recordings[0].Tracks[0]
+	alreadyTagged(t, audio, track.Tags, "")
+	if _, err := e.Apply(fixturePlan(t, e)); err == nil || !strings.Contains(err.Error(), "test failure") {
 		t.Fatal("completion insert unexpectedly succeeded")
 	}
 	known, err := e.store.known(audio)

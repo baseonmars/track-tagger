@@ -288,7 +288,7 @@ func (w WebBackend) History(ctx context.Context) ([]webui.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	pending, err := w.E.store.pendingRenameJobs("", "")
+	pending, err := w.E.store.pendingRenameJobs("")
 	if err != nil {
 		return nil, err
 	}
@@ -493,7 +493,6 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 			decisions = append(decisions, manifestDecision{Path: path})
 		}
 	}
-	renaming := renameWouldChange(item)
 	var outputs []renameOutput
 	if e.Mode == Copy && e.store != nil {
 		outputs, err = e.renameMoves(item)
@@ -501,7 +500,6 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 			return preview, err
 		}
 	}
-	batch := renaming || len(outputs) > 0
 	managed := make(map[string]bool)
 	if e.store != nil && (e.Mode == Write || len(outputs) > 0) {
 		for _, ev := range item.Evidence {
@@ -513,7 +511,6 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 			if err != nil {
 				return preview, err
 			}
-			batch = batch || managed[ev.Path]
 		}
 	}
 	var lines, blockers, checked, notesLines []string
@@ -531,7 +528,6 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 		if err != nil {
 			blockers = append(blockers, err.Error())
 		}
-		batch = batch || len(tagMD5) > 0
 	}
 	for _, d := range decisions {
 		name := checksumPreviewName(item.Path, d.Path)
@@ -543,7 +539,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 		case d.Remove && !managed[d.Path]:
 			lines = append(lines, "Remove "+name+". "+d.Reason)
 			checked = append(checked, d.Path)
-			notesLines = append(notesLines, d.cleanupLine(item.Path, batch))
+			notesLines = append(notesLines, d.cleanupLine(item.Path, namesMoving))
 		case namesMoving || managed[d.Path]:
 			checked = append(checked, d.Path)
 			manifest, err := planRenameMD5(item, d.Path)
@@ -678,7 +674,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 		}
 		lines = append(lines, manifestLines...)
 	}
-	if item.RenameFiles && (renaming || len(outputs) > 0) {
+	if item.RenameFiles && (renameWouldChange(item) || len(outputs) > 0) {
 		if err := checkRenameManifests(item, checked...); err != nil {
 			blockers = append(blockers, err.Error())
 		}

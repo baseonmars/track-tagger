@@ -282,7 +282,7 @@ func md5RemovalPaths(removals []manifestDecision) []string {
 	return paths
 }
 
-func (d manifestDecision) cleanupLine(root string, renameBatch bool) string {
+func (d manifestDecision) cleanupLine(root string, namesMoving bool) string {
 	name, err := filepath.Rel(root, d.Path)
 	if err != nil {
 		name = filepath.Base(d.Path)
@@ -290,49 +290,8 @@ func (d manifestDecision) cleanupLine(root string, renameBatch bool) string {
 	reason := "after tagging changed the file checksums."
 	if d.Stale {
 		reason = "because it already contained a mismatched file checksum."
-	} else if renameBatch {
+	} else if namesMoving {
 		reason = "after tagging or renaming invalidated its entries."
 	}
 	return "Removed " + filepath.ToSlash(name) + " " + reason
-}
-
-func (e *Engine) removeMD5(job string, item *Item, removals []manifestDecision, skipped map[string]string) error {
-	undoInputs := make(map[string]string)
-	for _, removal := range removals {
-		for _, ref := range removal.References {
-			target, err := e.destination(ref.path)
-			if err != nil {
-				return err
-			}
-			if hash := skipped[target]; hash != "" {
-				undoInputs[target] = hash
-			}
-		}
-	}
-	if err := saveManifestUndoInputs(e.store.db, job, undoInputs); err != nil {
-		return err
-	}
-	for _, removal := range removals {
-		src := removal.Path
-		dest, err := e.destination(src)
-		if err != nil {
-			return err
-		}
-		var expected string
-		for _, ev := range item.Evidence {
-			if ev.Path == src {
-				expected = ev.SHA256
-				break
-			}
-		}
-		if err = e.commitCompanion(job, item, src, dest, expected, nil, true); err != nil {
-			return err
-		}
-		delete(skipped, dest)
-		// Make partial work visible in History even if a later note or file fails.
-		if _, err = e.store.db.Exec("UPDATE jobs SET summary=summary || ' ' || ? WHERE id=?", removal.cleanupLine(item.Path, false), job); err != nil {
-			return err
-		}
-	}
-	return nil
 }
