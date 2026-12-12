@@ -49,6 +49,7 @@ type Recording struct {
 	Fingerprint            string
 	Metadata               map[string]string
 	Tracks                 []Track
+	DiscoveredTrackCount   int
 	Artwork                []string
 	SelectedArtwork        string
 	Reasons, Evidence      []string
@@ -63,6 +64,15 @@ type Recording struct {
 	NotesPreview           NotesPreview
 	NotesChoices           []NotesPreview
 }
+
+// TrackCount reports the discovered count while the validated track list is unavailable.
+func (r Recording) TrackCount() int {
+	if len(r.Tracks) > 0 {
+		return len(r.Tracks)
+	}
+	return r.DiscoveredTrackCount
+}
+
 type Note struct{ Path, Text string }
 type ChecksumPreview struct {
 	Changes string `json:"changes"`
@@ -446,7 +456,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 func libraryCards(recordings []Recording) []statusCard {
 	out := make([]statusCard, 0, len(recordings))
 	for _, recording := range recordings {
-		out = append(out, statusCard{ID: recording.ID, Title: recordingTitle(recording), Artist: recording.Metadata["ARTIST"], RelativePath: relativeDisplayPath(recording.RelativePath), PlaybackOnly: recording.PlaybackOnly, Status: statusLabel(recording.Status), StatusCode: recording.Status, LastModified: recording.LastModified, Ready: recording.Fingerprint != "" && recording.Status != "loading" && recording.Status != "validating", Action: recordingAction(recording), Date: recording.Metadata["DATE"], Tracks: len(recording.Tracks), Issues: issueSummary(recording)})
+		out = append(out, statusCard{ID: recording.ID, Title: recordingTitle(recording), Artist: recording.Metadata["ARTIST"], RelativePath: relativeDisplayPath(recording.RelativePath), PlaybackOnly: recording.PlaybackOnly, Status: statusLabel(recording.Status), StatusCode: recording.Status, LastModified: recording.LastModified, Ready: recording.Fingerprint != "" && recording.Status != "loading" && recording.Status != "validating", Action: recordingAction(recording), Date: recording.Metadata["DATE"], Tracks: recording.TrackCount(), Issues: issueSummary(recording)})
 	}
 	return out
 }

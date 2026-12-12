@@ -93,6 +93,32 @@ test('validated recording can still need review', async () => {
   assert.equal(timers[0].delay,1000);
 });
 
+test('progress distinguishes discovery, validation and an empty finished scan', async () => {
+  const timers = [];
+  const progress = {};
+  const main = {dataset: {phase:'validating', validated:'false', generation:'1'}};
+  const renders = [];
+  const library = {updateCards: cards => renders.push({validated: main.dataset.validated, cards})};
+  const document = {querySelector: () => main, getElementById: id => ({
+    'scan-progress': progress, 'recording-library': library,
+  })[id]};
+  const statuses = [
+    {phase:'validating', validated:false, generation:1, scanned:0, total:0},
+    {phase:'validating', validated:false, generation:2, scanned:0, total:3, recordings:[{id:'one', tracks:2}]},
+    {phase:'ready', validated:true, generation:2, scanned:0, total:0},
+  ];
+  const fetch = async () => ({ok:true, json:async () => statuses.shift()});
+  runInNewContext(code, {document, window:{setTimeout: fn => timers.push(fn)}, fetch});
+  await timers.shift()();
+  assert.equal(progress.textContent, 'Discovering recordings…');
+  await timers.shift()();
+  assert.match(progress.textContent, /0 of 3/);
+  assert.equal(renders[0].cards[0].tracks, 2);
+  await timers.shift()();
+  assert.deepEqual(renders.map(render => render.validated), ['false', 'true']);
+  assert.equal(progress.hidden, true);
+});
+
 test('history page does not poll or ask to refresh a recording',()=>{
   let timers=0;
   const document={querySelector:()=>({dataset:{phase:'validating',validated:'false'}}),getElementById:()=>null};

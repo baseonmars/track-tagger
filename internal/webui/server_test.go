@@ -76,6 +76,16 @@ func TestStatusIncludesRawCodeAndExactCachedTimestamp(t *testing.T) {
 	}
 }
 
+func TestLibraryCardsCountDiscoveredAndValidatedTracks(t *testing.T) {
+	cards := libraryCards([]Recording{
+		{Status: "loading", DiscoveredTrackCount: 3},
+		{Status: "ready", Fingerprint: "validated", DiscoveredTrackCount: 3, Tracks: []Track{{}, {}}},
+	})
+	if cards[0].Tracks != 3 || cards[0].Ready || cards[1].Tracks != 2 || !cards[1].Ready {
+		t.Fatalf("unexpected library cards: %+v", cards)
+	}
+}
+
 func TestCompletedRecordingShowsHistoricalReasonsOnlyInDiagnostics(t *testing.T) {
 	const reason = "possible other performer in track 1:1: opening set"
 	const check = "Track 1 (disc 1): check the performer"
@@ -114,8 +124,8 @@ func TestCompletedRecordingShowsHistoricalReasonsOnlyInDiagnostics(t *testing.T)
 	}
 }
 
-func TestPendingReviewActionsRenderDisabled(t *testing.T) {
-	b := &progressBackend{fakeBackend: fakeBackend{recording: &Recording{ID: "one", Status: "loading"}}, status: Status{Phase: "validating", Total: 2}}
+func TestPendingRecordingShowsProgressBeforeReviewControls(t *testing.T) {
+	b := &progressBackend{fakeBackend: fakeBackend{recording: &Recording{ID: "one", Status: "loading", DiscoveredTrackCount: 3}}, status: Status{Phase: "validating", Total: 2}}
 	h, err := New(Config{Writable: true}, b)
 	if err != nil {
 		t.Fatal(err)
@@ -125,16 +135,41 @@ func TestPendingReviewActionsRenderDisabled(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("detail: %d %s", w.Code, w.Body.String())
 	}
-	for _, fragment := range []string{`data-validated="false"`, `id="save-review" type="submit" disabled`, `id="apply-review" type="submit" formaction="/apply" disabled`, `id="scan-progress"`} {
+	for _, fragment := range []string{`data-validated="false"`, `id="scan-progress"`, "Checking recordings: 0 of 2", "3 audio files"} {
 		if !strings.Contains(w.Body.String(), fragment) {
 			t.Fatalf("pending page missing %s", fragment)
+		}
+	}
+	for _, fragment := range []string{`id="review-form"`, `id="track-list"`, "Concert date needs attention"} {
+		if strings.Contains(w.Body.String(), fragment) {
+			t.Errorf("pending page contains %s", fragment)
 		}
 	}
 	b.recording = &Recording{ID: "one", Status: "ready", Fingerprint: "validated-source"}
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/recording?id=one", nil))
-	if !strings.Contains(w.Body.String(), `data-validated="true"`) {
+	if !strings.Contains(w.Body.String(), `data-validated="true"`) || !strings.Contains(w.Body.String(), `id="review-form"`) {
 		t.Fatal("ready recording remained blocked while other recordings validate")
+	}
+}
+
+func TestLibraryShowsEmptyStateOnlyAfterValidation(t *testing.T) {
+	b := &progressBackend{status: Status{Phase: "validating"}}
+	h, err := New(Config{}, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Discovering recordings") || strings.Contains(w.Body.String(), "No recordings found yet") {
+		t.Fatal("library should show discovery progress while the initial scan is running")
+	}
+
+	b.status = Status{Phase: "ready", Validated: true}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "No recordings found yet") {
+		t.Fatal("an empty validated library should show the empty state with JavaScript disabled")
 	}
 }
 

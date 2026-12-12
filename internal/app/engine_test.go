@@ -141,7 +141,9 @@ func TestAlreadyTaggedWriteCompletesWithoutReplacement(t *testing.T) {
 		return 0
 	}
 	generation := waitLibraryCompleted(0)
-	other.reconcileLibrary()
+	if !other.refreshIdleLibrary() {
+		t.Fatal("idle library did not accept a refresh")
+	}
 	waitLibraryCompleted(generation)
 	jobsAgain, err := other.Apply(fresh)
 	if err != nil || len(jobsAgain) != 0 {

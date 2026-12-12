@@ -17,7 +17,8 @@ test('5000 recordings create at most 100 compact data rows and paging preserves 
  class Node{constructor(tag){this.tag=tag;this.dataset={};this.children=[];this.events={};this.parentElement={};this.scrollLeft=0;}append(...n){this.children.push(...n);}replaceChildren(...n){this.children=n;}setAttribute(){}addEventListener(k,f){this.events[k]=f;}querySelectorAll(){return this.children.flatMap(n=>[...(n.dataset.focus?[n]:[]),...n.querySelectorAll()]);}get lastElementChild(){return this.children.at(-1);}focus(){document.activeElement=this;}}
  const nodes=Object.fromEntries(['library-data','recording-library','library-pagination',...['filter','sort','pin','group','search','direction'].map(k=>'recording-'+k)].map(id=>[id,new Node('div')]));
  nodes['library-data'].textContent=JSON.stringify(Array.from({length:5000},(_,i)=>({id:String(i),title:'Title '+i,status:'Ready',statusCode:'ready',tracks:1,lastModified:'0',issues:[]})));
- let ready;const document={documentElement:{dataset:{layout:'compact'}},getElementById:id=>nodes[id],createElement:t=>new Node(t),addEventListener:(_,f)=>ready=f};
+ const main = {dataset: {validated: 'true', phase: 'ready'}};
+ let ready;const document={documentElement:{dataset:{layout:'compact'}},querySelector:()=>main,getElementById:id=>nodes[id],createElement:t=>new Node(t),addEventListener:(_,f)=>ready=f};
  const window={TrackTaggerLibrary:require('../assets/status.js'),addEventListener(){},scrollTo(){},scrollY:0};
  runInNewContext(readFileSync(require.resolve('../assets/library.js'),'utf8'),{document,window,URLSearchParams});ready();
  const lib=nodes['recording-library'];assert.equal(lib.children[0].children[1].children.length,100);
@@ -37,6 +38,30 @@ test('5000 recordings create at most 100 compact data rows and paging preserves 
  const [reviewCard, completedCard] = lib.children;
  assert.equal(reviewCard.children[0].lastElementChild.className,'issue-summary');
  assert.equal(completedCard.children[0].lastElementChild.className,'count');
+
+ main.dataset.validated = 'false';
+ main.dataset.phase = 'validating';
+ lib.updateCards([]);
+ assert.equal(lib.children.length, 0);
+ assert.equal(nodes['library-pagination'].children.length, 0);
+
+ const checking = {id:'pending', title:'Pending', status:'Checking files', statusCode:'loading', tracks:3, issues:['Old check']};
+ lib.updateCards([checking]);
+ assert.equal(lib.children[0].children[0].lastElementChild.textContent, '3 audio files');
+ document.documentElement.dataset.layout = 'compact';
+ lib.updateCards([checking, {...checking, id:'unknown', tracks:0}]);
+ const pendingRows = lib.children[0].children[1].children;
+ assert.equal(pendingRows[0].children[4].textContent, '3');
+ assert.equal(pendingRows[1].children[4].textContent, 'Pending');
+ for (const row of pendingRows) {
+   assert.equal(row.lastElementChild.textContent, 'Pending');
+   assert.equal(row.lastElementChild.children.length, 0);
+ }
+
+ main.dataset.validated = 'true';
+ main.dataset.phase = 'ready';
+ lib.updateCards([]);
+ assert.equal(lib.lastElementChild.textContent, 'No recordings found yet');
 });
 
 test('layout preference is applied synchronously and storage failures stay usable',()=>{

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"track-tagger/internal/webui"
 )
 
 type watchEntry struct {
@@ -130,25 +132,21 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 	lastScan := time.Time{}
 	lastRecovery := time.Now()
 	lastEvent := time.Time{}
-	dirty := true
+	dirty := false
 	lastLibraryError := ""
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	process := func(now time.Time) {
-		if ctx.Err() != nil {
-			return
+	snapshot := func() (webui.Status, []Item) {
+		status, items := e.librarySnapshot()
+		if status.Error != "" && status.Error != lastLibraryError {
+			log("scan failed: " + status.Error)
 		}
-		plan, complete := e.libraryPlan()
-		e.libraryMu.Lock()
-		libraryError := e.library.status.Error
-		e.libraryMu.Unlock()
-		if libraryError != "" && libraryError != lastLibraryError {
-			log("scan failed: " + libraryError)
-		}
-		lastLibraryError = libraryError
-
+		lastLibraryError = status.Error
+		return status, items
+	}
+	process := func(now time.Time, items []Item, complete bool) {
 		present := map[string]bool{}
-		for _, item := range plan.Recordings {
+		for _, item := range items {
 			if ctx.Err() != nil {
 				return
 			}
@@ -158,6 +156,11 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 			}
 			entry := schedule.observe(item, now)
 			if item.Status != "ready" {
+				continue
+			}
+			// Applying invalidates the snapshot. Let the current scan publish
+			// all its results before starting a write.
+			if !complete && e.Mode != DryRun {
 				continue
 			}
 			if item.Reviewed && !item.FFPOnly && renameWouldChange(item) && e.Mode != DryRun {
@@ -211,8 +214,8 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 	}
 	e.startBrowsing()
 	lastScan = time.Now()
-	dirty = false
-	process(lastScan)
+	status, items := snapshot()
+	process(lastScan, items, status.Phase == "ready")
 	for {
 		select {
 		case <-ctx.Done():
@@ -241,15 +244,18 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 			fallback(err)
 			dirty = true
 		case now := <-tick.C:
+			status, items := snapshot()
 			recoveryInterval := reconcile
 			if poll {
 				recoveryInterval = 15 * time.Second
 			}
-			if ctx.Err() == nil && now.Sub(lastRecovery) >= recoveryInterval {
+			if status.Phase != "validating" && ctx.Err() == nil && now.Sub(lastRecovery) >= recoveryInterval {
 				lastRecovery = now
 				if err := e.RecoverRenames(); err != nil {
 					log("rename recovery: " + err.Error())
 				}
+				// Recovery can invalidate the library after resuming a rename.
+				status, items = snapshot()
 			}
 			due := now.Sub(lastScan) >= reconcile
 			if poll && now.Sub(lastScan) >= 15*time.Second {
@@ -258,18 +264,16 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 			if dirty && now.Sub(lastEvent) >= time.Second {
 				due = true
 			}
-			if due && dirty {
-				e.invalidateLibrary()
-			}
-			process(now)
-			if due {
-				// Let the watcher use published results before a periodic refresh
-				// marks them loading. Known filesystem changes invalidate first.
-				if !dirty && ctx.Err() == nil {
-					e.reconcileLibrary()
+			if dirty {
+				if due && ctx.Err() == nil && e.refreshIdleLibrary() {
+					lastScan = now
+					dirty = false
 				}
+				continue
+			}
+			process(now, items, status.Phase == "ready")
+			if due && status.Phase != "validating" && ctx.Err() == nil && e.refreshIdleLibrary() {
 				lastScan = now
-				dirty = false
 			}
 		}
 	}
