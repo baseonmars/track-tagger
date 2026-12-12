@@ -166,12 +166,22 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		if !local {
 			return nil, fmt.Errorf("unsafe filename on line %d", i)
 		}
-		key := renamePathKey(path)
 		literal := filepath.Join(filepath.Dir(manifestPath), filepath.FromSlash(reference))
 		if _, alternative := tracks[literal]; literal != path && alternative {
 			return nil, fmt.Errorf("ambiguous path separator on line %d: %s", i, reference)
 		}
-		if !exists || seen[key] || trackPaths[key] != 1 {
+		if embedded && !exists {
+			// A previous rename may have left the old identifier in the
+			// notes. Require a unique match and verify its checksum below.
+			track, err = matchReportTrack(item, outputs, manifestPath, reference)
+			if err != nil || filepath.Dir(track.Path) != filepath.Dir(path) {
+				return nil, fmt.Errorf("unmatched or ambiguous FLAC filename on line %d: %s", i, reference)
+			}
+		} else if !exists || trackPaths[renamePathKey(path)] != 1 {
+			return nil, fmt.Errorf("unmatched or duplicate FLAC filename on line %d: %s", i, reference)
+		}
+		key := renamePathKey(track.Path)
+		if seen[key] {
 			return nil, fmt.Errorf("unmatched or duplicate FLAC filename on line %d: %s", i, reference)
 		}
 		if parts[2] > 0 {
@@ -213,10 +223,9 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		if err != nil {
 			return nil, fmt.Errorf("invalid PCM checksum for %s: %w", reference, err)
 		}
-		if managed && absent && strict {
-			// A populated header lets preview classify ordinary manifests
-			// without decoding. With no header checksum, compare the decoded
-			// PCM with the independent manifest before calling it current.
+		if strict && (managed && absent || embedded && !exists) {
+			// An old filename in show notes needs independent audio proof,
+			// as does a managed file with a missing header checksum.
 			proof := pcmProof{fileSHA256: sourceHashes[path], pcmMD5: [16]byte(digest)}
 			if err := item.pcmProofs.verify(path, proof); err != nil {
 				return nil, fmt.Errorf("verify PCM checksum for %s: %w", reference, err)
@@ -231,6 +240,9 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 				return nil, fmt.Errorf("missing rename output for %s", reference)
 			}
 			basename = item.ProposedFilename(track)
+			if basename == "" && embedded {
+				basename = filepath.Base(track.Path)
+			}
 		}
 		if basename == "" || basename == priorBase {
 			continue
@@ -265,59 +277,6 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		prev = change.end
 	}
 	return append(result, data[prev:]...), nil
-}
-
-// embeddedFFPOutput uses the owned copy when it still derives from this
-// source, so changing filenames preserves additions already made to the notes.
-func (e *Engine) embeddedFFPOutput(item Item, ev catalog.Evidence, outputs []renameOutput, strict bool) (replacement []byte, beforeHash string, err error) {
-	if e.Mode != Copy || e.store == nil || outputs == nil {
-		replacement, err = renderRenameEmbeddedFFP(item, ev, outputs, strict)
-		return replacement, ev.SHA256, err
-	}
-	target, err := e.destination(ev.Path)
-	if err != nil {
-		return nil, "", err
-	}
-	hash, err := e.targetAllowed(target)
-	if err != nil {
-		return nil, "", err
-	}
-	if hash == "" || hash == ev.SHA256 {
-		replacement, err = renderRenameEmbeddedFFP(item, ev, outputs, strict)
-		return replacement, ev.SHA256, err
-	}
-	original, err := readEmbeddedFFP(item, ev)
-	if err != nil {
-		return nil, "", err
-	}
-	prior, _, err := readCompanion(target)
-	if err != nil {
-		return nil, "", err
-	}
-	if hashBytes(prior) != hash {
-		return nil, "", fmt.Errorf("destination notes changed during validation")
-	}
-	current, err := e.store.companionOutput(target, ev.SHA256, hash)
-	if err != nil {
-		return nil, "", err
-	}
-	if current {
-		aliases := make(map[string]string, len(outputs))
-		for _, output := range outputs {
-			if output.Prior != "" {
-				aliases[output.Source] = filepath.Join(filepath.Dir(output.Source), filepath.Base(output.Prior))
-			}
-		}
-		replacement, err = rewriteFFPLines(item, ev.Path, prior, outputs, aliases, strict, true, nil)
-		return replacement, hash, err
-	}
-	replacement, err = rewriteFFPLines(item, ev.Path, original, outputs, nil, strict, true, nil)
-	if err == nil && replacement == nil && hasEmbeddedFingerprint(prior) {
-		// A new source revision removed the fingerprints. Updating the owned
-		// copy still requires approval to retire its previous references.
-		replacement = original
-	}
-	return replacement, hash, err
 }
 
 func ffpLines(text string, embedded bool) iter.Seq2[int, string] {

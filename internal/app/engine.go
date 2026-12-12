@@ -413,6 +413,17 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			item.ReviewReasons = append(item.ReviewReasons, err.Error())
 		}
 	}
+	if item.Status == "ready" && item.RenameFiles && !item.FFPOnly {
+		updates, err := e.planReportUpdates(item, nil, false)
+		if err == nil && len(updates) > 0 && !item.AutomaticChecksums && !item.Reviewed {
+			err = errors.New("updating technical reports requires approval. Save a review to update their filename references")
+		}
+		if err != nil {
+			item.Status = "needs-review"
+			item.renameBlocked = err
+			item.ReviewReasons = append(item.ReviewReasons, err.Error())
+		}
+	}
 	renaming := renameWouldChange(item)
 	if item.Status == "ready" && (renaming || (item.AutomaticChecksums && len(md5ManifestPaths(item)) > 0)) {
 		var removals []string

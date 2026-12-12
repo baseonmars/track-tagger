@@ -64,6 +64,12 @@ func (e *Engine) tagMD5InputsChange(item Item) (bool, error) {
 			return changed, err
 		}
 	}
+	if item.RenameFiles && !renameWouldChange(item) {
+		updates, err := e.planReportUpdates(item, nil, false)
+		if err != nil || len(updates) > 0 {
+			return len(updates) > 0, err
+		}
+	}
 	if e.Mode == Copy {
 		return e.copyHasPriorChecksumInputs(item)
 	}

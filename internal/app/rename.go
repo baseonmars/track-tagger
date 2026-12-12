@@ -510,24 +510,41 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 			}
 		}
 	}
-	fingerprints := make(map[string][]byte)
+	fingerprints, err := e.planReportUpdates(item, outputs, true)
+	if err != nil {
+		return "", err
+	}
 	checksums := make(map[string]*renameMD5)
 	reviewedRename := item.Reviewed && renameWouldChange(item)
 	namesMoving := renameMovesAudio(item, outputs)
 	automaticRename := namesMoving && item.AutomaticChecksums
-	for _, ev := range metadataEvidence {
-		if namesMoving && embeddedFFPCompanion(ev.Path) {
-			replacement, before, err := e.embeddedFFPOutput(item, ev, outputs, true)
-			if err != nil {
-				return "", fmt.Errorf("cannot update fingerprints in %s: %w", filepath.Base(ev.Path), err)
-			}
-			if replacement == nil || hashBytes(replacement) == before {
+	// An earlier rename can leave report references stale even when this
+	// apply keeps all the FLAC names. Include any affected whole-file MD5s.
+	if len(fingerprints) > 0 && !namesMoving {
+		for _, path := range md5ManifestPaths(item) {
+			if slices.Contains(removedPaths, path) || verifiedMD5[path] != nil {
 				continue
 			}
-			if !item.Reviewed && !automaticRename {
-				return "", fmt.Errorf("updating FLAC fingerprints in %s requires approval; save and apply a review for the requested filenames", filepath.Base(ev.Path))
+			manifest, err := planRenameMD5(item, path)
+			if err != nil {
+				return "", err
 			}
-			fingerprints[ev.Path] = replacement
+			if slices.ContainsFunc(manifest.entries, func(entry renameMD5Entry) bool { return fingerprints[entry.source] != nil }) {
+				if !item.AutomaticChecksums && !(item.Reviewed && item.CleanupMD5) {
+					return "", fmt.Errorf("updating report filenames requires approval to refresh %s", filepath.Base(path))
+				}
+				if verifiedMD5 == nil {
+					verifiedMD5 = make(map[string]*renameMD5)
+				}
+				verifiedMD5[path] = manifest
+			}
+		}
+	}
+	for _, ev := range metadataEvidence {
+		if _, changed := fingerprints[ev.Path]; changed {
+			if !item.Reviewed && !item.AutomaticChecksums {
+				return "", fmt.Errorf("updating report filenames in %s requires approval; save and apply a review for the requested filenames", filepath.Base(ev.Path))
+			}
 			if e.Mode == Write {
 				b.Outputs = append(b.Outputs, renameOutput{Source: ev.Path, Prior: ev.Path, Target: ev.Path})
 			}
@@ -654,7 +671,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 		}
 		return stageRenameManifest(o, replacement, sourceHash)
 	}
-	err := b.stage(func(o *renameOutput) error {
+	err = b.stage(func(o *renameOutput) error {
 		t, audio := tracks[o.Source]
 		if !audio {
 			sourceHash := sourceHashes[o.Source]
@@ -666,7 +683,8 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 				return err
 			}
 			if replacement, ok := fingerprints[o.Source]; ok {
-				if !item.Reviewed && !automaticRename && hashBytes(replacement) != o.Before {
+				authorized := automaticRename || item.AutomaticChecksums && embeddedFFPCompanion(o.Source)
+				if !item.Reviewed && !authorized && hashBytes(replacement) != o.Before {
 					return fmt.Errorf("updating FLAC fingerprints in %s requires approval; save and apply a review for the requested filenames", filepath.Base(o.Source))
 				}
 				return stageManifest(o, replacement, sourceHash)
@@ -815,6 +833,18 @@ func (e *Engine) rememberManifestUndoInputs(b *renameBatch, checksums map[string
 			recording, err = e.destination(recording)
 			if err != nil {
 				return err
+			}
+		}
+		// Technical tables can refer to a previous filename. Guard every
+		// unchanged track covered by the report even when a path is stale.
+		if fingerprint && embeddedFFPCompanion(manifest.Source) {
+			for _, o := range priors {
+				if catalog.CanTag(o.Source) && o.Stage == "" && !o.Remove {
+					if b.ManifestUndoInputs == nil {
+						b.ManifestUndoInputs = make(map[string]string)
+					}
+					b.ManifestUndoInputs[o.Prior] = o.Before
+				}
 			}
 		}
 		legacyEncoding := fingerprint && !utf8.Valid(manifest.Metadata)
