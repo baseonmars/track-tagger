@@ -52,7 +52,7 @@ If a revision stalls in review, preview a disposable copy of the entire recordin
 
 Under **When window closes**, choose **Keep running in the system tray** (the default) or **Quit Track Tagger**. The choice takes effect immediately and is remembered across launches. In tray mode, choose **Show Track Tagger** from the tray menu to reopen the window. In quit mode, closing the window stops the watcher and web service and exits the launcher. Use the tray menu's **Stop** to stop the watcher and web service while leaving the desktop app open. Use **Quit** to stop and exit. Stop or quit before disconnecting a drive or moving a collection.
 
-If Windows, Track Tagger, or the computer stops during a write, relaunch the app and press Start using the same folders and mode. The app uses `%APPDATA%\track-tagger` as its state directory, so the write journal is available for recovery. Recovery takes place when a write resumes and is per file, not per album. Inspect the review queue and rerun the operation if some tracks were still pending. Do not delete state files to clear an interrupted job; original metadata and the write journal are kept there for recovery and undo.
+If Windows, Track Tagger, or the computer stops during a write, relaunch the app and press Start using the same folders and mode. The app uses `%APPDATA%\track-tagger` as its state directory, so the write journal is available for recovery. Track Tagger stages the recording and its companion changes together, then moves files one at a time. Leave temporary files in place until recovery finishes. Check **History & undo** for the settings needed to resume a pending job. Keep the state directory for recovery and undo.
 
 ## Uninstall
 
