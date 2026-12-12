@@ -261,6 +261,42 @@ func TestStopBrowsingCancelsAndWaitsForWorker(t *testing.T) {
 	}
 }
 
+func TestLibraryStatusAfterFailedJob(t *testing.T) {
+	for _, tc := range []struct {
+		mode Mode
+		want string
+	}{
+		{DryRun, "ready"},
+		{Write, "failed"},
+		{Copy, "failed"},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			e, _ := engineFixture(t, tc.mode)
+			if err := e.OpenStorage(); err != nil {
+				t.Fatal(err)
+			}
+			id := fixturePlan(t, e).Recordings[0].ID
+			job, err := e.store.newJob(id, "previous tagging attempt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.store.jobStatus(job, "failed"); err != nil {
+				t.Fatal(err)
+			}
+
+			w := WebBackend{E: e}
+			s := awaitLibraryStatus(t, w, func(s webui.Status) bool { return s.Validated })
+			if len(s.Recordings) != 1 || s.Recordings[0].Status != tc.want {
+				t.Fatalf("library = %+v, want status %q", s.Recordings, tc.want)
+			}
+			history, err := w.History(context.Background())
+			if err != nil || len(history) != 1 || history[0].ID != job || history[0].Status != "failed" {
+				t.Fatalf("failed job missing from history: %+v, %v", history, err)
+			}
+		})
+	}
+}
+
 func TestLibraryValidationFailureIsolatedToOneRecording(t *testing.T) {
 	e, ds := libraryFixture(t, 2)
 	notes := filepath.Join(ds[1].Path, "notes.txt")
