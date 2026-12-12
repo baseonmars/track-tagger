@@ -49,13 +49,33 @@
   if (!library && !recordingId) return;
   const initialGeneration = Number(main.dataset.generation || 0);
   let generation = initialGeneration;
+  const interrupted = document.getElementById("validation-error") || document.getElementById("waiting-for-scan");
+  function reloadRecoveredPreview() {
+    if (!interrupted || document.getElementById("review-form")) return false;
+    try {
+      // Another scan can interrupt the reload. Try once per history entry.
+      const history = window.history;
+      if (history.state?.previewReloaded) return false;
+      history.replaceState({...history.state, previewReloaded: true}, "");
+      window.location.reload();
+      return true;
+    } catch (_) {
+      // Keep the manual refresh prompt if navigation is unavailable.
+      return false;
+    }
+  }
   function update(status) {
     const selected = recordingId && (status.recordings || []).find(item => item.id === recordingId);
     const refreshReady = !!(selected && selected.ready && (main.dataset.recordingReady !== "true" || status.generation !== initialGeneration));
-    const failed = selected && selected.statusCode === "failed" && !selected.ready;
-    const message = failed && !document.getElementById("validation-error")
-      ? "Track Tagger could not check this recording. Refresh to see the error."
-      : progressText(status, refreshReady);
+    if (refreshReady && reloadRecoveredPreview()) return;
+    let message = progressText(status, refreshReady);
+    if (selected && !selected.ready) {
+      if (selected.statusCode === "failed" && !document.getElementById("validation-error")) {
+        message = "Track Tagger could not check this recording. Refresh to see the error.";
+      } else if (selected.statusCode === "waiting" && !document.getElementById("waiting-for-scan")) {
+        message = "A file changed during the scan. Refresh to see which file.";
+      }
+    }
     if (progress.textContent !== message) progress.textContent = message;
     progress.hidden = !message;
     const changed = status.generation !== generation || main.dataset.validated !== String(status.validated) || main.dataset.phase !== status.phase;

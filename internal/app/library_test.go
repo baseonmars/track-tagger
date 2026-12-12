@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"track-tagger/internal/catalog"
+	"track-tagger/internal/media"
 	"track-tagger/internal/webui"
 )
 
@@ -258,6 +259,85 @@ func TestStopBrowsingCancelsAndWaitsForWorker(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("StopBrowsing did not wait for worker")
+	}
+}
+
+func TestLibraryRetriesChangingRecording(t *testing.T) {
+	for _, tc := range []struct {
+		name                            string
+		warm, changedTime, keepChanging bool
+	}{
+		{name: "settles"},
+		{name: "settles after cache hit", warm: true},
+		{name: "only change time differs", changedTime: true},
+		{name: "keeps changing", keepChanging: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, first := engineFixture(t, DryRun)
+			second := filepath.Join(e.Source, "t02.flac")
+			data, err := os.ReadFile(first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(second, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			notes := filepath.Join(e.Source, "notes.txt")
+			if tc.warm {
+				if _, err := e.browseCache.FingerprintStamped(second); err != nil {
+					t.Fatal(err)
+				}
+			}
+			attempts := 0
+			e.library.validate = func(ctx context.Context, d catalog.Discovery) (catalog.Recording, error) {
+				attempts++
+				if attempts == 2 {
+					// A retry must also reparse files read before the changed track.
+					if err := os.WriteFile(notes, []byte("Artist: New Band\nDate: 1970-01-20\nVenue: Hall\n01. First Song\n02. Second Song\n"), 0600); err != nil {
+						return catalog.Recording{}, err
+					}
+				}
+				var editErr error
+				r, _, err := e.readPreview(ctx, d, func(paths []string, symlinks bool) map[string]media.FileStamp {
+					stamps := completedInputStamps(paths, symlinks)
+					if stamps == nil {
+						editErr = fmt.Errorf("preview stamps unavailable")
+						return nil
+					}
+					if attempts == 1 && tc.changedTime {
+						stamp := stamps[second]
+						stamp.ChangeTime--
+						stamps[second] = stamp
+					} else if attempts == 1 || tc.keepChanging {
+						mtime := time.Unix(1500000000+int64(attempts), 0)
+						editErr = os.Chtimes(second, mtime, mtime)
+					}
+					return stamps
+				})
+				if editErr != nil {
+					return catalog.Recording{}, editErr
+				}
+				return r, err
+			}
+			w := WebBackend{E: e}
+			s := awaitLibraryStatus(t, w, func(s webui.Status) bool { return s.Validated })
+			if len(s.Recordings) != 1 || attempts != 2 {
+				t.Fatalf("got %d rows after %d attempts", len(s.Recordings), attempts)
+			}
+			row, err := w.Get(context.Background(), s.Recordings[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.keepChanging {
+				if row.Status != "waiting" || row.Fingerprint != "" || len(row.Tracks) != 0 || len(row.Reasons) != 1 || row.Reasons[0] != "file changed while reading: "+second {
+					t.Fatalf("unstable preview: %+v", row)
+				}
+				return
+			}
+			if row.Status != "ready" || row.Metadata["ARTIST"] != "New Band" || row.Fingerprint != fixturePlan(t, e).Recordings[0].Fingerprint {
+				t.Fatalf("retry did not match fresh scan: %+v", row)
+			}
+		})
 	}
 }
 

@@ -6,6 +6,10 @@
 {{if .Recording}}{{$r := .Recording}}{{$checking := or (eq $r.Status "loading") (eq $r.Status "validating")}}
 <a class="back" href="/">← All recordings</a><div class="heading"><div><p class="eyebrow">RECORDING REVIEW</p><h1>{{title $r}}</h1></div><span class="status">{{if $r.PendingRecovery}}Recovery pending{{else}}{{status $r.Status}}{{end}}</span></div>
 {{if $checking}}{{if $r.TrackCount}}<p class="count">{{$r.TrackCount}} audio files</p>{{end}}
+{{else if $r.WaitingForScan}}
+<section class="attention" id="waiting-for-scan"><h2>A file changed during the scan</h2>
+{{range $r.Reasons}}<pre>{{.}}</pre>{{end}}
+<p>Wait for copying or syncing to finish. Track Tagger checks again automatically and opens the preview when it’s ready.</p></section>
 {{else if $r.ValidationFailed}}
 <section class="attention" id="validation-error"><h2>Track Tagger could not check this recording</h2>
 {{range $r.Reasons}}<pre>{{.}}</pre>{{end}}
@@ -88,7 +92,7 @@
 {{if not .Writable}}<aside class="next"><h2>When you’re ready to test tagging</h2><p>Stop this server, then restart it in <code>--copy DEST</code> mode with a separate output folder. Approved recordings can then be tagged into copies, leaving the originals unchanged.</p></aside>{{end}}
 {{end}}
 {{end}}
-<section class="technical"><details><summary>Source details &amp; diagnostics</summary><h3>Recording folder</h3><pre>{{$r.Path}}</pre>{{if and $r.Reasons (not $r.ValidationFailed)}}<h3>All diagnostics</h3><ul>{{range $r.Reasons}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if $r.Evidence}}<h3>Source files and fingerprints</h3>{{range $r.Evidence}}<pre>{{.}}</pre>{{end}}{{end}}</details></section>
+<section class="technical"><details><summary>Source details &amp; diagnostics</summary><h3>Recording folder</h3><pre>{{$r.Path}}</pre>{{if and $r.Reasons (not $r.ValidationFailed) (not $r.WaitingForScan)}}<h3>All diagnostics</h3><ul>{{range $r.Reasons}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if $r.Evidence}}<h3>Source files and fingerprints</h3>{{range $r.Evidence}}<pre>{{.}}</pre>{{end}}{{end}}</details></section>
 {{else if .Settings}}
 <h1>Settings</h1><section><h2>Layout</h2><p>Choose the presentation for recordings and reviews in this browser.</p><label for="layout-choice">Presentation<select id="layout-choice"><option value="compact">Compact</option><option value="classic">Classic</option></select></label><p id="layout-feedback" role="status"></p></section>
 {{if .FilenameFormat}}<section><h2>Track filenames</h2><form id="filename-settings" action="/settings/filename-format" method="post">

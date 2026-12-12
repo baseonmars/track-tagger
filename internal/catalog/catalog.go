@@ -29,6 +29,9 @@ import (
 // stages left by an interrupted process. It does not reserve directory names.
 const ReservedFilePrefix = ".track-tagger-"
 
+// ErrFileChanged means a fingerprint could not be tied to a stable input.
+var ErrFileChanged = errors.New("file changed while reading")
+
 type Evidence struct {
 	Path    string `json:"path"`
 	SHA256  string `json:"sha256"`
@@ -1130,7 +1133,7 @@ func FingerprintContext(ctx context.Context, path string) (Evidence, error) {
 		return Evidence{}, err
 	}
 	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-		return Evidence{}, fmt.Errorf("file changed while reading: %s", path)
+		return Evidence{}, fmt.Errorf("%w: %s", ErrFileChanged, path)
 	}
 	return Evidence{Path: path, SHA256: hex.EncodeToString(h.Sum(nil)), Size: after.Size(), ModTime: after.ModTime().UnixNano()}, nil
 }
