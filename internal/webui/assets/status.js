@@ -52,10 +52,14 @@
   function update(status) {
     const selected = recordingId && (status.recordings || []).find(item => item.id === recordingId);
     const refreshReady = !!(selected && selected.ready && (main.dataset.recordingReady !== "true" || status.generation !== initialGeneration));
-    const failed = selected && selected.statusCode === "failed" && !selected.ready;
-    const message = failed && !document.getElementById("validation-error")
-      ? "Track Tagger could not check this recording. Refresh to see the error."
-      : progressText(status, refreshReady);
+    let message = progressText(status, refreshReady);
+    if (selected && !selected.ready) {
+      if (selected.statusCode === "failed" && !document.getElementById("validation-error")) {
+        message = "Track Tagger could not check this recording. Refresh to see the error.";
+      } else if (selected.statusCode === "waiting" && !document.getElementById("waiting-for-scan")) {
+        message = "A file changed during the scan. Refresh to see which file.";
+      }
+    }
     if (progress.textContent !== message) progress.textContent = message;
     progress.hidden = !message;
     const changed = status.generation !== generation || main.dataset.validated !== String(status.validated) || main.dataset.phase !== status.phase;

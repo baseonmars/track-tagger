@@ -37,7 +37,8 @@ test('5000 recordings create at most 100 compact data rows and paging preserves 
  assert.equal(details.children[0].textContent, '1 check');
 
  const failed = {id:'scan & 1', title:'Concert', statusCode:'failed', status:'Could not finish', ready:false, action:'View error', issues:['Open the recording to see why the check failed.']};
- lib.updateCards([failed, {...failed, id:'write', ready:true, action:'Review recording', issues:['First', 'Second']}]);
+ const waiting = {...failed, id:'sync', statusCode:'waiting', action:'View details'};
+ lib.updateCards([failed, waiting, {...failed, id:'write', ready:true, action:'Review recording', issues:['First', 'Second']}]);
  const failedRows = lib.children[0].children[1].children;
  const scan = failedRows.find(row=>row.dataset.id===failed.id);
  const title = scan.children[2].children[0];
@@ -48,6 +49,8 @@ test('5000 recordings create at most 100 compact data rows and paging preserves 
  assert.equal(action.href, '/recording?id=scan+%26+1');
  assert.equal(action.href, title.href);
  assert.notEqual(action.dataset.focus, title.dataset.focus);
+ const sync = failedRows.find(row=>row.dataset.id==='sync');
+ assert.equal(sync.lastElementChild.children[0].textContent, 'View details');
  const write = failedRows.find(row=>row.dataset.id==='write');
  assert.equal(write.lastElementChild.children[0].children[0].textContent, '2 checks');
 

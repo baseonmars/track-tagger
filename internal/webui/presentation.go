@@ -87,7 +87,15 @@ func (r Recording) ValidationFailed() bool {
 	return r.Status == "failed" && r.Fingerprint == ""
 }
 
+// A normal settling recording still has a preview that can be reviewed.
+func (r Recording) WaitingForScan() bool {
+	return r.Status == "waiting" && r.Fingerprint == "" && r.PendingRecovery == ""
+}
+
 func recordingAction(r Recording) string {
+	if r.WaitingForScan() {
+		return "View details"
+	}
 	if r.ValidationFailed() {
 		return "View error"
 	}
@@ -103,6 +111,9 @@ func recordingAction(r Recording) string {
 // Summarize known actionable categories, deduplicating overlapping diagnostics
 // for the same file. Raw evidence remains available on the recording page.
 func issueSummary(r Recording) []string {
+	if r.WaitingForScan() {
+		return []string{"A file changed during the scan. Wait for copying or syncing to finish."}
+	}
 	if r.ValidationFailed() {
 		return []string{"Open the recording to see why the check failed."}
 	}

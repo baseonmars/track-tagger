@@ -60,7 +60,7 @@
           const count = checking && item.tracks === 0 ? "Pending" : String(item.tracks);
           const issues = checking ? "Pending" : (item.issues || []).join(" | ");
           for (const value of [item.status,item.artist || "Unknown",null,item.date || "Unknown",count,modified(item),issues]) { const td=el("td"); if(value === null) {td.append(link(item)); td.title=item.relativePath || "";} else {td.textContent=value;td.title=value;} row.append(td); }
-          if (item.statusCode === "failed" && !item.ready) {
+          if (!item.ready && (item.statusCode === "failed" || item.statusCode === "waiting")) {
             const action = link(item);
             action.textContent = item.action;
             action.dataset.focus = "error-" + item.id;

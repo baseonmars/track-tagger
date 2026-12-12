@@ -95,6 +95,16 @@ test('a pending recording that fails offers a refresh until the error is visible
   elements['validation-error'] = {};
   await timers.shift()();
   assert.equal(progress.hidden, true);
+
+  status.recordings[0].statusCode = 'waiting';
+  await timers.shift()();
+  assert.match(progress.textContent, /Refresh to see which file/);
+  elements['waiting-for-scan'] = {};
+  await timers.shift()();
+  assert.equal(progress.hidden, true);
+  status.recordings[0].ready = true;
+  await timers.shift()();
+  assert.match(progress.textContent, /Recording details are available/);
 });
 
 test('validated recording can still need review', async () => {
