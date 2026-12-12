@@ -9,7 +9,7 @@
 {{else if $r.WaitingForScan}}
 <section class="attention" id="waiting-for-scan"><h2>A file changed during the scan</h2>
 {{range $r.Reasons}}<pre>{{.}}</pre>{{end}}
-<p>Wait for copying or syncing to finish. Track Tagger checks again automatically. Refresh this page when the new preview is ready.</p></section>
+<p>Wait for copying or syncing to finish. Track Tagger checks again automatically and opens the preview when it’s ready.</p></section>
 {{else if $r.ValidationFailed}}
 <section class="attention" id="validation-error"><h2>Track Tagger could not check this recording</h2>
 {{range $r.Reasons}}<pre>{{.}}</pre>{{end}}

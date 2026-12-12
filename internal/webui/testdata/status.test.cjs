@@ -107,6 +107,42 @@ test('a pending recording that fails offers a refresh until the error is visible
   assert.match(progress.textContent, /Recording details are available/);
 });
 
+test('only interrupted, form-free previews reload once when the recording becomes available', async () => {
+  for (const page of ['validation-error', 'waiting-for-scan', 'loading', 'review-form']) {
+    const timers = [];
+    const progress = {};
+    const main = {dataset: {phase:'ready', validated:'true', recordingId:'one', recordingReady:'false'}};
+    const elements = {'scan-progress': progress, [page]: {}};
+    if (page === 'review-form') elements['validation-error'] = {};
+    const document = {querySelector: () => main, getElementById: id => elements[id]};
+    const selected = {id:'one', ready:false, statusCode:'waiting'};
+    const fetch = async () => ({ok:true, json:async () => ({phase:'ready', validated:true, recordings:[selected]})});
+    let reloads = 0;
+    const window = {
+      history: {state: {keep:1}, replaceState(state) { this.state = state; }},
+      location: {reload: () => reloads++},
+      setTimeout: fn => timers.push(fn),
+    };
+    runInNewContext(code, {document, window, fetch});
+    await timers.shift()();
+    assert.equal(reloads, 0);
+    selected.ready = true;
+    await timers.shift()();
+    if (page === 'loading' || page === 'review-form') {
+      assert.equal(reloads, 0);
+    } else {
+      assert.equal(reloads, 1);
+      assert.equal(window.history.state.keep, 1);
+      assert.equal(timers.length, 0);
+      // Another scan could interrupt the preview before the reload finishes.
+      runInNewContext(code, {document, window, fetch});
+      await timers.shift()();
+      assert.equal(reloads, 1);
+    }
+    assert.match(progress.textContent, /Recording details are available/);
+  }
+});
+
 test('validated recording can still need review', async () => {
   const timers=[];
   const progress={textContent:'',hidden:false};
