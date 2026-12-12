@@ -520,6 +520,13 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	var lines, blockers, checked, notesLines []string
 	var retained []*renameMD5
 	namesMoving := renameMovesAudio(item, outputs)
+	var reports map[string][]byte
+	if item.RenameFiles || namesMoving {
+		reports, err = e.planReportUpdates(item, outputs, false)
+		if err != nil {
+			blockers = append(blockers, err.Error())
+		}
+	}
 	var tagMD5 map[string]*renameMD5
 	if !namesMoving && item.AutomaticChecksums {
 		var removals []string
@@ -535,9 +542,17 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	}
 	for _, d := range decisions {
 		name := checksumPreviewName(item.Path, d.Path)
+		manifest := tagMD5[d.Path]
+		if manifest == nil && !namesMoving && len(reports) > 0 && (!d.Remove || managed[d.Path]) {
+			manifest, err = planReportMD5(item, d.Path, reports)
+			if err != nil {
+				blockers = append(blockers, err.Error())
+				continue
+			}
+		}
 		switch {
-		case tagMD5[d.Path] != nil:
-			retained = append(retained, tagMD5[d.Path])
+		case manifest != nil:
+			retained = append(retained, manifest)
 		case !item.CleanupMD5 && !managed[d.Path] && !(item.AutomaticChecksums && namesMoving):
 			lines = append(lines, "Keep "+name+". MD5 cleanup is off.")
 		case d.Remove && !managed[d.Path]:
@@ -631,10 +646,6 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 		}
 	}
 	if item.RenameFiles || namesMoving {
-		reports, err := e.planReportUpdates(item, outputs, false)
-		if err != nil {
-			blockers = append(blockers, err.Error())
-		}
 		var reportRows []string
 		for _, ev := range item.Evidence {
 			if !embeddedFFPCompanion(ev.Path) {

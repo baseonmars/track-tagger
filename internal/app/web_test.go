@@ -497,6 +497,47 @@ func TestReviewUpdatesAutomaticallyCompletedRecording(t *testing.T) {
 	}
 }
 
+func TestWebPreviewStaleReportRequiresCoveredMD5Update(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, audio, _ := fingerprintRecording(t, mode)
+			e.KeepFilenames = false
+			e.DisableAutomaticChecksums = true
+			const current = "01 First Song.flac"
+			if err := os.Rename(audio, filepath.Join(e.Source, current)); err != nil {
+				t.Fatal(err)
+			}
+			manifest := fmt.Sprintf("%x *shntool_len.txt\n", md5.Sum([]byte(shntoolReport)))
+			for name, data := range map[string]string{"shntool_len.txt": shntoolReport, "show.md5": manifest, "show.ffp": current + ":" + toneFingerprint + "\n"} {
+				if err := os.WriteFile(filepath.Join(e.Source, name), []byte(data), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := realWeb(t, e, true)
+			_, page := s.recordingPage()
+			form := renderedForm(t, page, "/review")
+			form.Set("rename_files", "yes")
+			form.Del("cleanup_md5")
+			check := func() webui.ChecksumPreview {
+				t.Helper()
+				var preview webui.ChecksumPreview
+				body := s.request(http.MethodPost, "/preview-checksums", form, http.StatusOK)
+				if err := json.Unmarshal([]byte(body), &preview); err != nil {
+					t.Fatal(err)
+				}
+				return preview
+			}
+			if preview := check(); !strings.Contains(preview.Blocker, "show.md5") {
+				t.Errorf("unapproved MD5 update was not blocked: %+v", preview)
+			}
+			form.Set("cleanup_md5", "yes")
+			if preview := check(); preview.Blocker != "" || !strings.Contains(preview.Changes, "shntool_len.txt → update its whole-file MD5") {
+				t.Errorf("missing report checksum update: %+v", preview)
+			}
+		})
+	}
+}
+
 func TestWebPreviewShowsReportRowsWithAutomaticFingerprintsOff(t *testing.T) {
 	e, _ := engineFixture(t, DryRun)
 	report := filepath.Join(e.Source, "shntool_len.txt")

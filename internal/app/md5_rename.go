@@ -97,6 +97,24 @@ func (e *Engine) copyHasPriorChecksumInputs(item Item) (bool, error) {
 	return false, nil
 }
 
+// A report repair can change a retained MD5 even when every audio name is current.
+func planReportMD5(item Item, path string, reports map[string][]byte) (*renameMD5, error) {
+	manifest, err := planRenameMD5(item, path)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range manifest.entries {
+		if reports[entry.source] == nil {
+			continue
+		}
+		if !item.AutomaticChecksums && !(item.Reviewed && item.CleanupMD5) {
+			return nil, fmt.Errorf("select Clean up whole-file MD5 manifests to update %s with the report changes", filepath.Base(path))
+		}
+		return manifest, nil
+	}
+	return nil, nil
+}
+
 type renameMD5 struct {
 	path    string
 	data    string

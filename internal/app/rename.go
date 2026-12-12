@@ -525,14 +525,11 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 			if slices.Contains(removedPaths, path) || verifiedMD5[path] != nil {
 				continue
 			}
-			manifest, err := planRenameMD5(item, path)
+			manifest, err := planReportMD5(item, path, fingerprints)
 			if err != nil {
 				return "", err
 			}
-			if slices.ContainsFunc(manifest.entries, func(entry renameMD5Entry) bool { return fingerprints[entry.source] != nil }) {
-				if !item.AutomaticChecksums && !(item.Reviewed && item.CleanupMD5) {
-					return "", fmt.Errorf("updating report filenames requires approval to refresh %s", filepath.Base(path))
-				}
+			if manifest != nil {
 				if verifiedMD5 == nil {
 					verifiedMD5 = make(map[string]*renameMD5)
 				}
