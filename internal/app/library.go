@@ -13,19 +13,17 @@ import (
 // writers never hold up browser reads. previewMu serializes the evidence cache
 // shared with synchronous observations used by tests and benchmarks.
 type libraryState struct {
-	started, stopped   bool
-	generation         uint64
-	revision           uint64
-	status             webui.Status
-	items              []Item
-	wake               chan struct{}
-	done               chan struct{}
-	cancel             context.CancelFunc
-	stop               context.CancelFunc
-	priority           string
-	refreshAll         bool
-	dirty              map[string]bool
-	reconcileRequested bool
+	started, stopped bool
+	generation       uint64
+	revision         uint64
+	status           webui.Status
+	items            []Item
+	wake             chan struct{}
+	done             chan struct{}
+	cancel           context.CancelFunc
+	stop             context.CancelFunc
+	priority         string
+	refreshAll       bool
 	// Test hooks run only on the worker, outside libraryMu.
 	validate func(context.Context, catalog.Discovery) (catalog.Recording, error)
 }
@@ -51,17 +49,17 @@ func (e *Engine) startBrowsing() {
 
 func (e *Engine) invalidateLibrary() { e.invalidateRecordings() }
 
-// A slow observation must finish even when the polling interval is shorter
-// than a payload read. Remember one follow-up instead of cancelling it.
-func (e *Engine) reconcileLibrary() {
+// The watcher keeps a refresh pending until it can observe the completed
+// pass. Check and schedule under one lock so a concurrent review refresh
+// cannot be cancelled between the two operations.
+func (e *Engine) refreshIdleLibrary() bool {
 	e.libraryMu.Lock()
-	if e.library.started && !e.library.stopped && e.library.status.Phase == "validating" {
-		e.library.reconcileRequested = true
-		e.libraryMu.Unlock()
-		return
+	defer e.libraryMu.Unlock()
+	if !e.library.started || e.library.stopped || e.library.status.Phase == "validating" {
+		return false
 	}
-	e.libraryMu.Unlock()
-	e.invalidateLibrary()
+	e.invalidateRecordingsLocked()
+	return true
 }
 
 // RefreshBrowsing is called for a page navigation; status polling remains a
@@ -78,18 +76,20 @@ func (w WebBackend) RefreshBrowsing() {
 func (e *Engine) invalidateRecordings(ids ...string) {
 	e.libraryMu.Lock()
 	defer e.libraryMu.Unlock()
+	e.invalidateRecordingsLocked(ids...)
+}
+
+func (e *Engine) invalidateRecordingsLocked(ids ...string) {
 	l := &e.library
 	if !l.started || l.stopped {
 		return
 	}
+	dirty := make(map[string]bool, len(ids))
 	if len(ids) == 0 {
 		l.refreshAll = true
 	} else {
-		if l.dirty == nil {
-			l.dirty = map[string]bool{}
-		}
 		for _, id := range ids {
-			l.dirty[id] = true
+			dirty[id] = true
 			l.priority = id
 		}
 	}
@@ -103,14 +103,14 @@ func (e *Engine) invalidateRecordings(ids ...string) {
 	rows := append([]webui.Recording(nil), l.status.Recordings...)
 	items := append([]Item(nil), l.items...)
 	for i := range rows {
-		if l.refreshAll || l.dirty[rows[i].ID] {
+		if l.refreshAll || dirty[rows[i].ID] {
 			rows[i].Status, rows[i].Fingerprint = "loading", ""
-		} else {
+		} else if rows[i].Status != "loading" {
 			l.status.Scanned++
 		}
 	}
 	for i := range items {
-		if l.refreshAll || l.dirty[items[i].ID] {
+		if l.refreshAll || dirty[items[i].ID] {
 			items[i].Status, items[i].Fingerprint = "loading", ""
 		}
 	}
@@ -180,6 +180,7 @@ func (e *Engine) libraryWorker(ctx context.Context, wake <-chan struct{}, done c
 			return
 		case <-wake:
 		}
+		e.libraryMu.Lock()
 		// Drain coalesced requests before taking the current generation.
 		for {
 			select {
@@ -189,19 +190,14 @@ func (e *Engine) libraryWorker(ctx context.Context, wake <-chan struct{}, done c
 			}
 			break
 		}
-		e.libraryMu.Lock()
 		generation := e.library.generation
 		work, cancel := context.WithCancel(ctx)
 		e.library.cancel = cancel
 		hook := e.library.validate
 		full := e.library.refreshAll
-		dirty := make(map[string]bool, len(e.library.dirty))
-		for id, v := range e.library.dirty {
-			dirty[id] = v
-		}
 		previous, oldItems := e.library.status, e.library.items
 		e.libraryMu.Unlock()
-		e.validateLibrary(work, generation, hook, full, dirty, previous, oldItems)
+		e.validateLibrary(work, generation, hook, full, previous, oldItems)
 		cancel()
 	}
 }
@@ -216,23 +212,13 @@ func (e *Engine) publishLibrary(generation uint64, s webui.Status, items []Item)
 	s.Generation = e.library.revision
 	e.library.status = s
 	e.library.items = items
-	if s.Phase == "ready" {
-		e.library.refreshAll = false
-		e.library.dirty = nil
-		if e.library.reconcileRequested {
-			e.library.reconcileRequested = false
-			e.library.generation++
-			e.library.refreshAll = true
-			select {
-			case e.library.wake <- struct{}{}:
-			default:
-			}
-		}
-	}
+	// Once discovery has published the inventory, a scoped change can
+	// resume the remaining loading rows and keep unrelated results.
+	e.library.refreshAll = s.Phase == "error"
 	return true
 }
 
-func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook func(context.Context, catalog.Discovery) (catalog.Recording, error), full bool, dirty map[string]bool, previous webui.Status, oldItems []Item) {
+func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook func(context.Context, catalog.Discovery) (catalog.Recording, error), full bool, previous webui.Status, oldItems []Item) {
 	var ds []catalog.Discovery
 	var err error
 	if full {
@@ -255,8 +241,12 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 	completed := 0
 	for i, d := range ds {
 		items[i] = Item{Recording: catalog.Recording{ID: d.ID, Path: d.Path, RelativePath: d.RelativePath, Status: "loading"}}
-		rows[i] = webui.Recording{ID: d.ID, Path: d.Path, RelativePath: d.RelativePath, Status: "loading"}
-		if !full && !dirty[d.ID] {
+		count := len(d.Files)
+		if !full {
+			count = previous.Recordings[i].TrackCount()
+		}
+		rows[i] = webui.Recording{ID: d.ID, Path: d.Path, RelativePath: d.RelativePath, Status: "loading", DiscoveredTrackCount: count}
+		if !full && previous.Recordings[i].Status != "loading" {
 			items[i], rows[i] = oldItems[i], previous.Recordings[i]
 			finished[i] = true
 			completed++
@@ -361,6 +351,7 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 				e.mu.Unlock()
 			}
 		}
+		row.DiscoveredTrackCount = rows[i].DiscoveredTrackCount
 		if failedJob {
 			row.Status = "failed"
 		}
@@ -395,12 +386,6 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 		s.Phase, s.Validated = "ready", true
 		e.publishLibrary(generation, s, items)
 	}
-}
-
-// waitLibrary is used by the watcher only; browser requests always take a snapshot.
-func (e *Engine) libraryPlan() (Plan, bool) {
-	s, items := e.librarySnapshot()
-	return Plan{Version: 1, Source: e.Source, Recordings: items}, s.Phase == "ready"
 }
 
 func (e *Engine) prioritize(id string) {

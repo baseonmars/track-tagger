@@ -6,6 +6,7 @@
     if (status.phase === "error") return "Could not validate the library. " + (status.error || "Refresh to retry.");
     if (refreshReady) return "Recording details are available. Refresh it to review the latest details.";
     if (status.validated) return "";
+    if (status.total === 0) return "Discovering recordings…";
     return `Checking recordings: ${status.scanned} of ${status.total}. Review actions become available after validation.`;
   }
   function preferences(storage) {
@@ -51,9 +52,14 @@
   function update(status) {
     const selected = recordingId && (status.recordings || []).find(item => item.id === recordingId);
     const refreshReady = !!(selected && selected.ready && (main.dataset.recordingReady !== "true" || status.generation !== initialGeneration));
-    progress.textContent = progressText(status, refreshReady);
-    progress.hidden = status.validated && !refreshReady;
-    if (library && library.updateCards && status.generation !== generation) { generation = status.generation; library.updateCards(status.recordings || []); }
+    const message = progressText(status, refreshReady);
+    if (progress.textContent !== message) progress.textContent = message;
+    progress.hidden = !message;
+    const changed = status.generation !== generation || main.dataset.validated !== String(status.validated) || main.dataset.phase !== status.phase;
+    main.dataset.validated = String(status.validated);
+    main.dataset.phase = status.phase;
+    generation = status.generation;
+    if (library && library.updateCards && changed) library.updateCards(status.recordings || []);
     window.setTimeout(poll, status.validated || status.phase === "error" ? 5000 : 1000);
   }
   async function poll() {
@@ -63,6 +69,7 @@
       update(await response.json());
     } catch (_) {
       progress.textContent = "Checking recordings is temporarily unavailable. Retrying…";
+      progress.hidden = false;
       window.setTimeout(poll, 5000);
     }
   }

@@ -6,6 +6,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     const data = document.getElementById("library-data"), library = document.getElementById("recording-library");
     if (!data || !library) return;
+    const main = document.querySelector("main[data-phase]");
     const api = window.TrackTaggerLibrary;
     let items = JSON.parse(data.textContent) || [];
     let storage; try { storage = window.localStorage; } catch (_) {}
@@ -24,8 +25,10 @@
     function persist() { try { sessionStorage.setItem("track-tagger.library-view", JSON.stringify({...state,search:p.search,scroll:window.scrollY,gridScroll:library.scrollLeft,gridTop:library.scrollTop})); } catch (_) {} }
     function card(item) {
       const n = el("article","recording-card"), body = el("div","recording-main");
-      body.append(el("span","status",item.status)); const h = el("h2"); h.append(link(item)); body.append(h,el("p","count",`${item.tracks} audio files${item.date ? " | " + item.date : ""}`));
-      if (item.issues?.length) {
+      const checking = api.groupCode(item.statusCode) === "checking";
+      const count = checking && item.tracks === 0 ? "Track count pending" : `${item.tracks} audio files`;
+      body.append(el("span","status",item.status)); const h = el("h2"); h.append(link(item)); body.append(h,el("p","count",count + (item.date ? " | " + item.date : "")));
+      if (!checking && item.issues?.length) {
         const issues = el("ul","issue-summary");
         for (const issue of item.issues) issues.append(el("li","",issue));
         body.append(issues);
@@ -53,8 +56,11 @@
           const code = api.groupCode(item.statusCode);
           if (p.group && p.filter === "all" && code !== previous) { const tr=el("tr","library-group"), td=el("th","",code === "other" ? "Other recordings" : item.status); td.colSpan=7; tr.append(td); body.append(tr); previous=code; }
           const row=el("tr"); row.dataset.id=item.id;
-          for (const value of [item.status,item.artist || "Unknown",null,item.date || "Unknown",String(item.tracks),modified(item),(item.issues || []).join(" | ")]) { const td=el("td"); if(value === null) {td.append(link(item)); td.title=item.relativePath || "";} else {td.textContent=value;td.title=value;} row.append(td); }
-          if (item.statusCode !== "completed") {
+          const checking = code === "checking";
+          const count = checking && item.tracks === 0 ? "Pending" : String(item.tracks);
+          const issues = checking ? "Pending" : (item.issues || []).join(" | ");
+          for (const value of [item.status,item.artist || "Unknown",null,item.date || "Unknown",count,modified(item),issues]) { const td=el("td"); if(value === null) {td.append(link(item)); td.title=item.relativePath || "";} else {td.textContent=value;td.title=value;} row.append(td); }
+          if (!checking && item.statusCode !== "completed") {
             const cell = row.lastElementChild, details = el("details","row-details"), summary = el("summary","",`${(item.issues || []).length} checks`);
             details.dataset.focus="details-"+item.id; summary.dataset.focus="summary-"+item.id;
             details.append(summary,el("p","",item.title),el("p","",item.artist || "Artist unknown"),el("p","",item.relativePath || "Folder unavailable"));
@@ -65,11 +71,14 @@
         }
         table.append(head,body); output.push(table);
       } else { let previous=""; for(const item of visible) { if(p.group && p.filter === "all" && api.groupCode(item.statusCode) !== previous) { output.push(el("h2","library-group-heading",api.groupCode(item.statusCode) === "other" ? "Other recordings" : item.status)); previous=api.groupCode(item.statusCode); } output.push(card(item)); } }
-      if (!visible.length) output.push(el("p","library-empty",items.length ? "No recordings match this filter" : "No recordings found yet"));
+      const validated = main.dataset.validated === "true";
+      if (!visible.length && validated) output.push(el("p","library-empty",items.length ? "No recordings match this filter" : "No recordings found yet"));
+      else if (!visible.length && items.length && main.dataset.phase !== "error") output.push(el("p","library-empty","Waiting for recordings that match this filter…"));
       library.replaceChildren(...output);
       const prev=el("button","","Previous"), next=el("button","","Next"); prev.dataset.focus="previous";next.dataset.focus="next";prev.disabled=state.page<=1;next.disabled=state.page>=pages;
       prev.addEventListener("click",()=>{state.page--;render();persist();});next.addEventListener("click",()=>{state.page++;render();persist();});
-      pagination.replaceChildren(prev,el("span","",`Page ${state.page} of ${pages} | ${ordered.length} recordings`),next);
+      if (visible.length || validated) pagination.replaceChildren(prev,el("span","",`Page ${state.page} of ${pages} | ${ordered.length} recordings`),next);
+      else pagination.replaceChildren();
       library.scrollLeft=left;library.scrollTop=top;
       if(focus) { const node = [...library.querySelectorAll("[data-focus]"),...pagination.querySelectorAll("[data-focus]")].find(n=>n.dataset.focus===focus); if(node) node.focus({preventScroll:true}); }
     }

@@ -2,8 +2,12 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
 	"track-tagger/internal/catalog"
 )
 
@@ -92,5 +96,102 @@ func TestWatchFailureRetriesAfterObservationInterval(t *testing.T) {
 	entry.done = true
 	if entry.ready(now.Add(time.Minute), 0) {
 		t.Fatal("successful operation was retried")
+	}
+}
+
+func TestWatchLetsSlowValidationFinishBeforeApplyingOrRefreshing(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		poll      bool
+		reconcile time.Duration
+	}{
+		{name: "periodic reconciliation", poll: true, reconcile: 100 * time.Millisecond},
+		{name: "filesystem change", reconcile: time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, audio := engineFixture(t, Copy)
+			for _, dir := range []string{"first", "second"} {
+				if err := os.Mkdir(filepath.Join(e.Source, dir), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, original := range []string{audio, filepath.Join(e.Source, "notes.txt")} {
+				data, err := os.ReadFile(original)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(e.Source, "second", filepath.Base(original)), data, 0644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(original, filepath.Join(e.Source, "first", filepath.Base(original))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.Settle = 0
+			blocked, release, interrupted := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			held := false
+			e.library.validate = func(ctx context.Context, d catalog.Discovery) (catalog.Recording, error) {
+				if d.RelativePath == "second" && !held {
+					held = true
+					close(blocked)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						close(interrupted)
+						return catalog.Recording{}, ctx.Err()
+					}
+				}
+				return e.DatePolicy().Validate(e.Source, d, catalog.Fingerprint)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			watchDone := make(chan error, 1)
+			completed := make(chan string, 2)
+			go func() {
+				watchDone <- e.Watch(ctx, tc.poll, tc.reconcile, func(line string) {
+					if strings.HasPrefix(line, "completed: ") || strings.HasPrefix(line, "failed: ") {
+						completed <- line
+					}
+				})
+			}()
+			defer func() {
+				cancel()
+				if err := <-watchDone; err != nil {
+					t.Error(err)
+				}
+			}()
+			select {
+			case <-blocked:
+			case <-ctx.Done():
+				t.Fatal("the worker did not start validating the second recording")
+			}
+			status, _ := e.librarySnapshot()
+			if status.Phase != "validating" || status.Scanned != 1 || status.Total != 2 {
+				t.Fatalf("expected one published recording: %+v", status)
+			}
+			if !tc.poll {
+				notes := filepath.Join(e.Source, "first", "notes.txt")
+				if err := os.WriteFile(notes, []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. Updated Song\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-interrupted:
+				t.Fatal("the watcher interrupted an incomplete validation")
+			case line := <-completed:
+				t.Fatalf("the watcher acted before validation finished: %s", line)
+			case <-time.After(2200 * time.Millisecond):
+			}
+			close(release)
+			for range 2 {
+				select {
+				case line := <-completed:
+					if !strings.HasPrefix(line, "completed: ") {
+						t.Fatalf("auto-apply did not use current evidence: %s", line)
+					}
+				case <-ctx.Done():
+					t.Fatal("the watcher did not apply both recordings after validation")
+				}
+			}
+		})
 	}
 }

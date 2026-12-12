@@ -114,6 +114,14 @@ func TestLibraryProgressiveSnapshotsResponsiveToWriterAndPriority(t *testing.T) 
 			err = fmt.Errorf("incomplete snapshot = %+v", s)
 		}
 		if err == nil {
+			for _, row := range s.Recordings {
+				if row.TrackCount() != 1 || len(row.Tracks) != 0 || row.Fingerprint != "" {
+					err = fmt.Errorf("unexpected discovery placeholder: %+v", row)
+					break
+				}
+			}
+		}
+		if err == nil {
 			rows, x := w.List(context.Background())
 			err = x
 			if err == nil && len(rows) != 3 {
@@ -211,6 +219,9 @@ func TestLibraryScopedInvalidationRetainsOtherValidatedRow(t *testing.T) {
 	}
 	if s.Phase != "validating" || s.Scanned != 1 || s.Recordings[0].Status != "loading" || s.Recordings[0].Fingerprint != "" || s.Recordings[1].Fingerprint != "second" {
 		t.Fatalf("unaffected validated row was lost: %+v", s)
+	}
+	if count := s.Recordings[0].TrackCount(); count != 1 {
+		t.Fatalf("invalidated row has %d files, want 1", count)
 	}
 	close(releaseRefresh)
 	awaitLibraryStatus(t, w, func(s webui.Status) bool { return s.Phase == "ready" })
@@ -341,7 +352,7 @@ func TestLibraryDetailAvailableBeforeInitialValidation(t *testing.T) {
 	awaitLibraryStatus(t, w, func(s webui.Status) bool { return s.Phase == "ready" })
 }
 
-func TestLibraryPeriodicReconcileCoalescesBehindCurrentValidation(t *testing.T) {
+func TestLibraryWatcherRefreshWaitsForCompletedPass(t *testing.T) {
 	e, _ := libraryFixture(t, 1)
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -368,16 +379,59 @@ func TestLibraryPeriodicReconcileCoalescesBehindCurrentValidation(t *testing.T) 
 		t.Fatal("initial validation did not start")
 	}
 	for i := 0; i < 20; i++ {
-		e.reconcileLibrary()
+		if e.refreshIdleLibrary() {
+			t.Fatal("watcher interrupted the initial scan")
+		}
 	}
 	if cancelled.Load() || calls.Load() != 1 {
 		t.Fatalf("periodic reconciliation interrupted validation: cancelled %v, calls %d", cancelled.Load(), calls.Load())
 	}
 	close(release)
+	awaitLibraryStatus(t, w, func(s webui.Status) bool {
+		return s.Phase == "ready" && len(s.Recordings) == 1 && s.Recordings[0].Fingerprint == "pass-1"
+	})
+	if !e.refreshIdleLibrary() {
+		t.Fatal("watcher could not start the pending refresh after validation")
+	}
 	s := awaitLibraryStatus(t, w, func(s webui.Status) bool {
 		return s.Phase == "ready" && len(s.Recordings) == 1 && s.Recordings[0].Fingerprint == "pass-2"
 	})
 	if cancelled.Load() || calls.Load() != 2 {
 		t.Fatalf("periodic refresh did not coalesce: %+v, cancelled %v, calls %d", s, cancelled.Load(), calls.Load())
+	}
+}
+
+func TestScopedChangeDuringDiscoveryValidationKeepsOtherResults(t *testing.T) {
+	e, ds := libraryFixture(t, 3)
+	started := make(chan string, 6)
+	var blocked bool
+	e.library.validate = func(ctx context.Context, d catalog.Discovery) (catalog.Recording, error) {
+		started <- d.ID
+		if d.ID == ds[2].ID && !blocked {
+			blocked = true
+			<-ctx.Done()
+			return catalog.Recording{}, ctx.Err()
+		}
+		return libraryRecording(d, d.ID), nil
+	}
+	w := WebBackend{E: e}
+	e.startBrowsing()
+	for _, d := range ds {
+		if got := receiveLibraryID(t, started); got != d.ID {
+			t.Fatalf("initial validation %s, want %s", got, d.ID)
+		}
+	}
+	e.invalidateRecordings(ds[0].ID)
+	s := awaitLibraryStatus(t, w, func(s webui.Status) bool { return s.Validated })
+	if len(s.Recordings) != 3 || s.Scanned != 3 || s.Recordings[1].Fingerprint != ds[1].ID {
+		t.Fatalf("lost validation results: %+v", s)
+	}
+	close(started)
+	var calls []string
+	for id := range started {
+		calls = append(calls, id)
+	}
+	if len(calls) != 2 || calls[0] != ds[0].ID || calls[1] != ds[2].ID {
+		t.Fatalf("expected only changed and unfinished recordings to run, got %v", calls)
 	}
 }
