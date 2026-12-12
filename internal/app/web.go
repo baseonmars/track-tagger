@@ -522,7 +522,7 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	namesMoving := renameMovesAudio(item, outputs)
 	var reports map[string][]byte
 	if item.RenameFiles || namesMoving {
-		reports, err = e.planReportUpdates(item, outputs, false)
+		reports, err = e.planReportUpdates(item, outputs, true)
 		if err != nil {
 			blockers = append(blockers, err.Error())
 		}

@@ -497,6 +497,40 @@ func TestReviewUpdatesAutomaticallyCompletedRecording(t *testing.T) {
 	}
 }
 
+func TestWebPreviewVerifiesStaleEmbeddedFingerprintAgainstAudio(t *testing.T) {
+	e, audio, tone := fingerprintRecording(t, DryRun)
+	e.DisableAutoFFP = true
+	e.KeepFilenames = false
+	// Damage the final frame without changing the STREAMINFO checksum.
+	tone[len(tone)-5] ^= 1
+	if err := os.WriteFile(audio, tone, 0644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(e.Source, "notes.txt")
+	notes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes = append(notes, "\nFLAC fingerprints:\n\nt01 Old.flac:"+toneFingerprint+"\n"...)
+	if err := os.WriteFile(path, notes, 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := realWeb(t, e, false)
+	_, page := s.recordingPage()
+	form := renderedForm(t, page, "/review")
+	form.Set("rename_files", "yes")
+	form.Del("approve")
+	body := s.request(http.MethodPost, "/preview-checksums", form, http.StatusOK)
+	var preview webui.ChecksumPreview
+	if err := json.Unmarshal([]byte(body), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(preview.Blocker, "verify PCM checksum for t01 Old.flac") || preview.ReportRows != "" {
+		t.Fatalf("unverified stale fingerprint: %+v", preview)
+	}
+	checkNotesBytes(t, path, notes)
+}
+
 func TestWebPreviewStaleReportRequiresCoveredMD5Update(t *testing.T) {
 	for _, mode := range []Mode{Write, Copy} {
 		t.Run(string(mode), func(t *testing.T) {
