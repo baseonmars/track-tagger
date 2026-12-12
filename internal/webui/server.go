@@ -34,6 +34,7 @@ type Config struct {
 type Recording struct {
 	FilenameFormat         string
 	HasMD5, HasChecksums   bool
+	HasReports             bool
 	CleanupMD5             bool
 	AutomaticChecksums     bool
 	AutoFFP                bool
@@ -75,8 +76,9 @@ func (r Recording) TrackCount() int {
 
 type Note struct{ Path, Text string }
 type ChecksumPreview struct {
-	Changes string `json:"changes"`
-	Blocker string `json:"blocker,omitempty"`
+	Changes    string `json:"changes"`
+	ReportRows string `json:"reportRows,omitempty"`
+	Blocker    string `json:"blocker,omitempty"`
 }
 
 type NotesPreview struct{ Source, Label, Target, Addition, Reason string }

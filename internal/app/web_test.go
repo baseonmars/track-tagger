@@ -497,6 +497,68 @@ func TestReviewUpdatesAutomaticallyCompletedRecording(t *testing.T) {
 	}
 }
 
+func TestWebPreviewShowsReportRowsWithAutomaticFingerprintsOff(t *testing.T) {
+	e, _ := engineFixture(t, DryRun)
+	report := filepath.Join(e.Source, "shntool_len.txt")
+	data := []byte("    length     expanded size    cdr  WAVE problems  fmt   ratio  filename\r\n     1:02.34       11016812 B   ---   --   ---xx   flac  0.5123  t01.flac\r\n")
+	if err := os.WriteFile(report, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := realWeb(t, e, false)
+	_, page := s.recordingPage()
+	if !strings.Contains(page, `data-has-reports="true"`) || !strings.Contains(page, `id="report-preview"`) {
+		t.Fatal("report preview unavailable")
+	}
+	form := renderedForm(t, page, "/review")
+	form.Set("rename_files", "yes")
+	form.Del("approve")
+	body := s.request(http.MethodPost, "/preview-checksums", form, http.StatusOK)
+	var preview webui.ChecksumPreview
+	if err := json.Unmarshal([]byte(body), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if preview.Blocker != "" || !strings.Contains(preview.Changes, "shntool_len.txt") || !strings.Contains(preview.ReportRows, "01 First Song.flac") {
+		t.Fatalf("unexpected report preview: %+v", preview)
+	}
+	checkNotesBytes(t, report, data)
+}
+
+func TestWebPreviewShowsEmbeddedReportEntriesAndRejectsConflicts(t *testing.T) {
+	for _, reference := range []string{"t01.flac", "unmatched.flac"} {
+		t.Run(reference, func(t *testing.T) {
+			e, audio := engineFixture(t, DryRun)
+			writeFFPFixture(t, audio, "t01.flac:"+fixtureFFPChecksum+"\n")
+			notes := filepath.Join(e.Source, "notes.txt")
+			before, err := os.ReadFile(notes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := append(before, []byte("\nshntool output:\nlength expanded size cdr WAVE problems fmt ratio filename\n 1:02.34 11016812 B --- -- ---xx flac 0.5123 "+reference+"\n\nFLAC fingerprints:\nt01.flac:"+fixtureFFPChecksum+"\n\nOther show notes.\n")...)
+			if err := os.WriteFile(notes, data, 0644); err != nil {
+				t.Fatal(err)
+			}
+			s := realWeb(t, e, false)
+			_, page := s.recordingPage()
+			form := renderedForm(t, page, "/review")
+			form.Set("rename_files", "yes")
+			form.Del("approve")
+			body := s.request(http.MethodPost, "/preview-checksums", form, http.StatusOK)
+			var preview webui.ChecksumPreview
+			if err := json.Unmarshal([]byte(body), &preview); err != nil {
+				t.Fatal(err)
+			}
+			if reference == "unmatched.flac" {
+				if !strings.Contains(preview.Blocker, "notes.txt") || preview.ReportRows != "" {
+					t.Fatalf("unsafe report preview: %+v", preview)
+				}
+			} else if preview.Blocker != "" || !strings.Contains(preview.Changes, "notes.txt") || strings.Count(preview.ReportRows, "01 First Song.flac") != 2 || strings.Contains(preview.ReportRows, "Other show notes") {
+				t.Fatalf("embedded report preview: %+v", preview)
+			}
+			checkNotesBytes(t, notes, data)
+		})
+	}
+}
+
 func TestWebChecksumPreviewShowsFFPAndMixedMD5Changes(t *testing.T) {
 	e, audio := engineFixture(t, DryRun)
 	e.DisableAutomaticChecksums = true

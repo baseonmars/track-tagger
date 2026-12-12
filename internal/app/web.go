@@ -167,6 +167,10 @@ func (w WebBackend) Get(ctx context.Context, id string) (webui.Recording, error)
 			r.AutoFFPOnApproval = !w.E.DisableAutoFFP && !r.PlaybackOnly &&
 				(r.AutoFFPOnApproval || r.NoShowNotes || (r.Reviewed && !r.AutoFFP))
 			r.AutoFFP = !w.E.DisableAutoFFP && !r.PlaybackOnly
+			r.HasReports = !r.PlaybackOnly && slices.ContainsFunc(r.Notes, func(note webui.Note) bool {
+				data := []byte(note.Text)
+				return strings.EqualFold(filepath.Base(note.Path), "shntool_len.txt") || hasShntoolReport(data) || hasEmbeddedFingerprint(data)
+			})
 			w.E.registerPlayback(&r)
 			return r, nil
 		}
@@ -626,29 +630,36 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 			}
 		}
 	}
-	if namesMoving {
+	if item.RenameFiles || namesMoving {
+		reports, err := e.planReportUpdates(item, outputs, false)
+		if err != nil {
+			blockers = append(blockers, err.Error())
+		}
+		var reportRows []string
 		for _, ev := range item.Evidence {
 			if !embeddedFFPCompanion(ev.Path) {
 				continue
 			}
 			checked = append(checked, ev.Path)
-			replacement, before, err := e.embeddedFFPOutput(item, ev, outputs, false)
-			name := checksumPreviewName(item.Path, ev.Path)
-			if err != nil {
-				blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
+			replacement, changed := reports[ev.Path]
+			if !changed {
 				continue
 			}
-			if replacement != nil && hashBytes(replacement) != before {
-				if ev.Path == notesTarget(item) && len(notesLines) > 0 {
-					if _, err := appendNotesLines(replacement, notesLines...); err != nil {
-						blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
-						continue
-					}
+			name := checksumPreviewName(item.Path, ev.Path)
+			if ev.Path == notesTarget(item) && len(notesLines) > 0 {
+				if _, err := appendNotesLines(replacement, notesLines...); err != nil {
+					blockers = append(blockers, "Cannot apply changes with "+name+". "+err.Error())
+					continue
 				}
-				changedCompanions[ev.Path] = true
-				lines = append(lines, "Update filenames in "+name+". Keep the FLAC fingerprints and other show notes.")
+			}
+			changedCompanions[ev.Path] = true
+			summary, rows := previewReport(name, replacement)
+			lines = append(lines, summary)
+			if len(rows) > 0 {
+				reportRows = append(reportRows, name+"\n"+strings.Join(rows, "\n"))
 			}
 		}
+		preview.ReportRows = strings.Join(reportRows, "\n\n")
 	}
 	for _, manifest := range retained {
 		name := checksumPreviewName(item.Path, manifest.path)
@@ -685,6 +696,37 @@ func (e *Engine) previewChecksumChanges(item Item) (webui.ChecksumPreview, error
 	preview.Changes = strings.Join(lines, "\n")
 	preview.Blocker = strings.Join(blockers, "\n")
 	return preview, nil
+}
+
+// Limit the companion preview to report rows. Show notes can also contain private prose.
+func previewReport(name string, replacement []byte) (string, []string) {
+	text := string(replacement)
+	if !utf8.Valid(replacement) {
+		text, _ = charmap.Windows1252.NewDecoder().String(text)
+	}
+	var rows []string
+	var shntool, fingerprints bool
+	for _, line := range ffpLines(text, true) {
+		switch {
+		case matchShntoolLine(line):
+			shntool = true
+		case embeddedFingerprint.MatchString(line):
+			fingerprints = true
+		default:
+			continue
+		}
+		rows = append(rows, line)
+	}
+	switch {
+	case shntool && fingerprints:
+		return "Update filenames in " + name + ". Check the shntool and FLAC fingerprint entries.", rows
+	case shntool:
+		return "Update shntool filenames in " + name + ".", rows
+	case fingerprints:
+		return "Update filenames in " + name + ". Check the FLAC fingerprint entries.", rows
+	default:
+		return "Restore report contents in " + name + " from the source.", nil
+	}
 }
 
 func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[string]bool) ([]string, bool, error) {
