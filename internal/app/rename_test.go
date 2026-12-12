@@ -526,6 +526,10 @@ func TestScopedApplyLeavesUnrelatedPendingRenameAlone(t *testing.T) {
 	}
 	requireAbsent(t, first)
 
+	if _, err := e.store.db.Exec("DROP TRIGGER stop_rename"); err != nil {
+		t.Fatal(err)
+	}
+
 	secondDir := filepath.Join(e.Source, "another-show")
 	if err = os.Mkdir(secondDir, 0755); err != nil {
 		t.Fatal(err)

@@ -142,6 +142,14 @@ func (s *Store) completeRename(b *renameBatch, completion string) error {
 	if b.Undo {
 		status = "undone"
 	} else if b.CompletionEvidence != "" {
+		// Record unchanged outputs with the completion, after their final check.
+		for _, o := range b.Outputs {
+			if o.Stage == "" && !o.Remove {
+				if err = upsertOutput(tx, o.Target, o.After); err != nil {
+					return err
+				}
+			}
+		}
 		if _, err = tx.Exec("INSERT INTO completions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET evidence=excluded.evidence", completion, b.CompletionEvidence); err != nil {
 			return err
 		}
@@ -167,20 +175,17 @@ type pendingRename struct {
 	mode                              Mode
 }
 
-// pendingRenameJobs lists all sources for History when both filters are empty.
-func (s *Store) pendingRenameJobs(source, recording string) ([]pendingRename, error) {
+// Recording IDs identify absolute recording folders, even when the user
+// opens a different parent folder. An empty ID lists all jobs for History.
+func (s *Store) pendingRenameJobs(recording string) ([]pendingRename, error) {
 	query := `SELECT jobs.id,
 		CASE WHEN rename_batches.id = 'undo-' || jobs.id THEN 'Undo changes' ELSE jobs.summary END,
 		rename_batches.source, rename_batches.mode, rename_batches.destination
 		FROM rename_batches JOIN jobs ON rename_batches.job = jobs.id`
 	var args []any
-	if source != "" || recording != "" {
-		query += " WHERE rename_batches.source = ?"
-		args = append(args, source)
-		if recording != "" {
-			query += " AND jobs.recording = ?"
-			args = append(args, recording)
-		}
+	if recording != "" {
+		query += " WHERE jobs.recording = ?"
+		args = append(args, recording)
 	}
 	rows, err := s.db.Query(query+" ORDER BY rename_batches.id", args...)
 	if err != nil {
@@ -247,6 +252,9 @@ func (s *Store) finishRename(b *renameBatch, fresh catalog.Recording) error {
 		}
 	}
 	for _, o := range b.Outputs {
+		if !b.Undo && o.Stage == "" && !o.Remove {
+			continue
+		}
 		if err = upsertOutput(tx, o.Target, o.After); err != nil {
 			return err
 		}
@@ -318,14 +326,23 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 	targets := make(map[string]string, len(b.Outputs))
 	var cleanup []string
 	priors := make(map[string]string)
+	namesMoving := renameMovesAudio(item, b.Outputs)
 	for _, o := range b.Outputs {
 		targets[o.Source] = o.Target
 		if o.Remove && !o.ManagedFFP {
-			cleanup = append(cleanup, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, true))
+			cleanup = append(cleanup, (manifestDecision{Path: o.Source, Stale: o.StaleManifest}).cleanupLine(item.Path, namesMoving))
 		}
 		if o.Stage != "" || o.Remove {
 			priors[o.Target] = o.Prior
 			before := o.Before
+			if b.CopyMetadataOnly && !(o.Remove && o.Prior == "" && len(o.Metadata) == 0) {
+				// Keep each copy at its current name. For newly copied tracks and
+				// companions Undo restores the original source content.
+				priors[o.Target] = o.Target
+				if before == "" && (o.Companion || len(o.Metadata) > 0) {
+					before = o.SourceHash
+				}
+			}
 			if o.Companion && !o.Remove && !o.ManagedFFP && before == "" {
 				// Undo restores the original source notes into a newly tagged copy.
 				before = hashBytes(o.Metadata)
@@ -341,7 +358,7 @@ func (s *Store) finishRenameApply(tx *sql.Tx, b *renameBatch, fresh catalog.Reco
 			}
 		}
 	}
-	if b.Mode == Copy && b.restoresCopyState() {
+	if b.Mode == Copy && (b.CopyMetadataOnly || b.restoresCopyState()) {
 		data, err := json.Marshal(priors)
 		if err != nil {
 			return err

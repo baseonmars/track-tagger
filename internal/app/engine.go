@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -461,7 +460,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		}
 	}
 	if e.store != nil {
-		pending, err := e.store.pendingRenameJobs(e.Source, item.ID)
+		pending, err := e.store.pendingRenameJobs(item.ID)
 		if err != nil {
 			return Item{}, err
 		}
@@ -631,7 +630,7 @@ func (e *Engine) lockReviewSave(id string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	pending, err := e.store.pendingRenameJobs(e.Source, id)
+	pending, err := e.store.pendingRenameJobs(id)
 	if err == nil {
 		if message := e.pendingReviewRecoveryMessage(pending); message != "" {
 			err = errors.New(message)
@@ -769,6 +768,13 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 				continue
 			}
 		}
+		pending, err := e.store.pendingRenameJobs(item.ID)
+		if err != nil {
+			return ids, err
+		}
+		if message := e.pendingRecoveryMessage(pending); message != "" {
+			return ids, errors.New(message)
+		}
 		if check != nil && item.Path == "" {
 			item.Path, err = e.recordingPath(item.ID)
 			if err != nil {
@@ -895,24 +901,18 @@ func (e *Engine) targetAllowed(target string) (string, error) {
 	}
 	return h, nil
 }
-func (e *Engine) applyItem(item Item) (id string, err error) {
-	var rename []renameOutput
-	if !item.FFPOnly {
-		rename, err = e.renameMoves(item)
-		if err != nil {
-			return "", err
-		}
+func (e *Engine) applyItem(item Item) (string, error) {
+	var outputs []renameOutput
+	var err error
+	if item.FFPOnly {
+		outputs, err = e.ffpOnlyOutputs(item)
+	} else {
+		outputs, _, err = e.renameOutputs(item, true)
+	}
+	if err != nil {
+		return "", err
 	}
 	if item.AutoFFP {
-		var outputs []renameOutput
-		if item.FFPOnly {
-			outputs, err = e.ffpOnlyOutputs(item)
-		} else {
-			outputs, _, err = e.renameOutputs(item, true)
-		}
-		if err != nil {
-			return "", err
-		}
 		actual, err := e.planFFP(item, outputs, item.Reviewed, ffpStrict)
 		if err != nil {
 			return "", err
@@ -921,14 +921,11 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 			return "", err
 		}
 		item.FFP = actual
-		if actual != nil {
-			rename = outputs
-		}
 	} else {
 		item.FFP = nil
 	}
 	if item.FFPOnly {
-		return e.applyFFPOnly(item, rename)
+		return e.applyFFPOnly(item, outputs)
 	}
 	removals, err := e.planMD5(item)
 	if err != nil {
@@ -936,7 +933,7 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 	}
 	var verifiedMD5 map[string]*renameMD5
 	removePaths := md5RemovalPaths(removals)
-	if len(rename) > 0 && item.RenameFiles && renameMovesAudio(item, rename) {
+	if item.RenameFiles && renameMovesAudio(item, outputs) {
 		verifiedMD5 = make(map[string]*renameMD5)
 		if err = validateRenameManifests(item, verifiedMD5, removePaths...); err != nil {
 			return "", err
@@ -944,322 +941,7 @@ func (e *Engine) applyItem(item Item) (id string, err error) {
 	} else if verifiedMD5, err = e.automaticTagMD5(item, removePaths); err != nil {
 		return "", err
 	}
-	if len(rename) > 0 {
-		return e.applyRename(item, rename, removals, verifiedMD5)
-	}
-	if len(verifiedMD5) > 0 {
-		outputs, _, err := e.renameOutputs(item, true)
-		if err != nil {
-			return "", err
-		}
-		return e.applyRename(item, outputs, removals, verifiedMD5)
-	}
-	if e.Mode == Write {
-		for _, ev := range item.Evidence {
-			if !strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
-				continue
-			}
-			managed, err := e.store.rewrittenManifest(ev.Path)
-			if err != nil {
-				return "", err
-			}
-			if managed {
-				// Stage the related files together even when the filenames will stay the same.
-				outputs, _, err := e.renameOutputs(item, false)
-				if err != nil {
-					return "", err
-				}
-				return e.applyRename(item, outputs, removals, nil)
-			}
-		}
-	}
-	type output struct {
-		src, target string
-		tags        map[string]string
-		art         string
-		audio       bool
-		skipTags    bool
-	}
-	var outputs []output
-	omitted := map[string]bool{}
-	if e.Mode == Copy && item.CleanupMD5 {
-		for _, ev := range item.Evidence {
-			if !strings.EqualFold(filepath.Ext(ev.Path), ".md5") {
-				continue
-			}
-			target, err := e.destination(ev.Path)
-			if err != nil {
-				return "", err
-			}
-			hash, err := e.targetAllowed(target)
-			if err != nil {
-				return "", err
-			}
-			if hash != "" {
-				continue
-			}
-			omitted[ev.Path], err = e.store.companionOutput(target, ev.SHA256, "")
-			if err != nil {
-				return "", err
-			}
-		}
-	}
-	removals = slices.DeleteFunc(removals, func(removal manifestDecision) bool { return omitted[removal.Path] })
-	var lines []string
-	for _, removal := range removals {
-		lines = append(lines, removal.cleanupLine(item.Path, false))
-	}
-	var note notesEdit
-	if item.NotesSignatureEnabled && item.AddNotesSignature {
-		lines = append(lines, notesSignature)
-	}
-	if len(lines) > 0 {
-		note = e.planNotesEdit(item, notesTarget(item), lines...)
-		if note.replacement == nil && !note.alreadyPresent {
-			return "", errors.New(note.Reason)
-		}
-	}
-	for _, t := range item.Tracks {
-		if t.Skip && e.Mode == Write {
-			continue
-		}
-		dest, x := e.destination(t.Path)
-		if x != nil {
-			return "", x
-		}
-		outputs = append(outputs, output{t.Path, dest, t.Tags, item.Artwork, true, t.Skip})
-	}
-	if e.Mode == Copy {
-		for _, ev := range item.Evidence {
-			if omitted[ev.Path] || strings.EqualFold(filepath.Ext(ev.Path), ".flac") {
-				continue
-			}
-			dest, x := e.destination(ev.Path)
-			if x != nil {
-				return "", x
-			}
-			// A newly copied notes file supplies the bytes Undo will restore.
-			// An existing copy is replaced once, preserving its actual prior bytes.
-			if note.replacement != nil && note.Source == ev.Path {
-				hash, x := e.targetAllowed(dest)
-				if x != nil {
-					return "", x
-				}
-				if hash != "" {
-					continue
-				}
-			}
-			outputs = append(outputs, output{src: ev.Path, target: dest})
-		}
-	}
-
-	sort.Slice(outputs, func(i, j int) bool { return outputs[i].src < outputs[j].src })
-	if e.Mode == Copy {
-		for _, o := range outputs {
-			if _, err = e.targetAllowed(o.target); err != nil {
-				return "", err
-			}
-		}
-	}
-	summary := "Metadata update."
-	if len(removals) > 0 {
-		names := make([]string, 0, len(removals))
-		for _, removal := range removals {
-			name, err := filepath.Rel(item.Path, removal.Path)
-			if err != nil {
-				return "", err
-			}
-			names = append(names, filepath.ToSlash(name))
-		}
-		summary += " Approved MD5 cleanup for " + strings.Join(names, ", ") + "."
-	}
-	id, err = e.store.newJob(item.ID, summary)
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		status := "completed"
-		if err != nil {
-			status = "failed"
-		}
-		if x := e.store.jobStatus(id, status); err == nil {
-			err = x
-		}
-	}()
-	sourceHashes := make(map[string]string, len(item.Evidence))
-	for _, ev := range item.Evidence {
-		sourceHashes[ev.Path] = ev.SHA256
-	}
-	skipped := make(map[string]string)
-	for _, o := range outputs {
-		var in media.Info
-		var before, sourceHash string
-		var original []byte
-		var x error
-		if o.audio {
-			in, x = media.Inspect(o.src)
-			if x != nil {
-				return id, x
-			}
-			sourceHash = in.FileHash
-			if sourceHash != sourceHashes[o.src] {
-				return id, fmt.Errorf("source changed while staging: %s", o.src)
-			}
-		} else {
-			sourceHash, x = media.Hash(o.src)
-			if x != nil {
-				return id, x
-			}
-		}
-		if e.Mode == Write {
-			before = sourceHash
-		} else {
-			before, x = e.targetAllowed(o.target)
-			if x != nil {
-				return id, x
-			}
-			if !o.audio && before != "" && before != sourceHash {
-				preserved, x := e.store.companionOutput(o.target, sourceHash, before)
-				if x != nil {
-					return id, x
-				}
-				if preserved {
-					skipped[o.target] = before
-					continue
-				}
-			}
-		}
-		if o.audio {
-			original = in.Metadata
-			if !item.Reviewed {
-				for k, v := range o.tags {
-					if old := in.Tags[k]; old != "" && old != v {
-						return id, fmt.Errorf("existing %s conflicts in %s", k, o.src)
-					}
-				}
-			}
-			if before != "" && e.Mode == Copy {
-				prior, x := media.Inspect(o.target)
-				if x != nil {
-					return id, x
-				}
-				if prior.FileHash != before {
-					return id, errors.New("destination changed before staging")
-				}
-				if prior.AudioHash != in.AudioHash {
-					return id, errors.New("source audio differs from the existing copy; use a new destination")
-				}
-				original = prior.Metadata
-			}
-			if o.skipTags && before != "" {
-				skipped[o.target] = before
-				continue
-			}
-		}
-		if err = os.MkdirAll(filepath.Dir(o.target), 0755); err != nil {
-			return id, err
-		}
-		temp, x := os.CreateTemp(filepath.Dir(o.target), ".track-tagger-*")
-		if x != nil {
-			return id, x
-		}
-		tempName := temp.Name()
-		temp.Close()
-		os.Remove(tempName)
-		var after string
-		x = func() error {
-			defer os.Remove(tempName)
-			if o.audio && !o.skipTags {
-				staged, x := media.StageInspected(o.src, tempName, in, o.tags, o.art, item.Reviewed)
-				if x != nil {
-					return x
-				}
-				after = staged.FileHash
-			} else {
-				original = nil
-				if x := copyFile(o.src, tempName); x != nil {
-					return x
-				}
-				after, x = media.Hash(tempName)
-				if x != nil {
-					return x
-				}
-			}
-			if before == after {
-				skipped[o.target] = after
-				return nil
-			}
-			if x = e.revalidate(item); x != nil {
-				return x
-			}
-			check, x := media.Hash(o.src)
-			if x != nil || check != sourceHash {
-				return errors.New("source changed while staging")
-			}
-			check, x = e.targetAllowed(o.target)
-			if x != nil || check != before {
-				return errors.New("destination changed while staging")
-			}
-			fid, x := e.store.journal(FileJournal{JobID: id, Source: o.src, Target: o.target, BeforeHash: before, AfterHash: after, Metadata: original})
-			if x != nil {
-				return x
-			}
-			if x = media.Replace(tempName, o.target); x != nil {
-				return x
-			}
-			return e.store.finishFile(fid, o.target, after, "committed")
-		}()
-		if x != nil {
-			return id, x
-		}
-		// Own writes change evidence. Rebase only the file just committed, never other inputs.
-		if e.Mode == Write {
-			for i := range item.Evidence {
-				if item.Evidence[i].Path == o.src {
-					st, x := os.Stat(o.src)
-					if x != nil {
-						return id, x
-					}
-					item.Evidence[i].SHA256 = after
-					item.Evidence[i].Size = st.Size()
-					item.Evidence[i].ModTime = st.ModTime().UnixNano()
-				}
-			}
-		}
-	}
-	if err = e.removeMD5(id, &item, removals, skipped); err != nil {
-		return id, err
-	}
-	if note.replacement != nil {
-		if err = e.commitCompanion(id, &item, note.Source, note.Target, note.beforeHash, note.replacement, false); err != nil {
-			return id, err
-		}
-	}
-	fresh, x := e.revalidateRecording(item)
-	if x != nil {
-		return id, x
-	}
-	for target, want := range skipped {
-		got, x := e.targetAllowed(target)
-		if x != nil {
-			return id, fmt.Errorf("revalidate unchanged output %s: %w", target, x)
-		}
-		if got != want {
-			return id, fmt.Errorf("unchanged output changed before completion: %s", target)
-		}
-	}
-	item.Fingerprint = fresh.Fingerprint
-	if err = e.store.finishCompletion(e.completionKey(item.ID), evidence(item.Recording), skipped); err != nil {
-		return id, err
-	}
-	if item.Reviewed {
-		item.Evidence = fresh.Evidence
-		item.NotesPreview = nil
-		if err = e.store.saveReview(item.ID, evidence(item.Recording), item); err != nil {
-			return id, err
-		}
-	}
-	return id, nil
+	return e.applyRename(item, outputs, removals, verifiedMD5)
 }
 func (e *Engine) completionKey(id string) string {
 	return string(e.Mode) + "|" + e.Destination + "|" + id
@@ -1372,6 +1054,21 @@ func (e *Engine) Undo(job string, write bool) ([]FileJournal, error) {
 	defer unlock()
 	if err = e.recover(); err != nil {
 		return nil, err
+	}
+	// Undo can run from History without an open source. An older job must
+	// not change files that a pending operation still needs for recovery.
+	var recording string
+	if err := e.store.db.QueryRow("SELECT recording FROM jobs WHERE id=?", job).Scan(&recording); err != nil {
+		return nil, err
+	}
+	pending, err := e.store.pendingRenameJobs(recording)
+	if err != nil {
+		return nil, err
+	}
+	for _, other := range pending {
+		if other.job != job {
+			return nil, errors.New(e.pendingRecoveryMessage(pending))
+		}
 	}
 	if _, err = e.resumeRenames(job); err != nil {
 		return nil, err
@@ -1488,21 +1185,6 @@ func sameTagProposal(a, b catalog.Recording) bool {
 }
 func sameItemProposal(a, b Item) bool {
 	return a.AutoFFP == b.AutoFFP && a.FFPOnly == b.FFPOnly && a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.AutomaticDiscNumbers == b.AutomaticDiscNumbers && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
-}
-
-func (e *Engine) revalidate(item Item) error {
-	_, err := e.revalidateRecording(item)
-	return err
-}
-func (e *Engine) revalidateRecording(item Item) (catalog.Recording, error) {
-	r, err := e.strictRecording(item.ID, item.Path)
-	if err != nil {
-		return r, err
-	}
-	if r.ID != item.ID || !SameInputs(item.Recording, r) {
-		return r, errors.New("recording inputs changed while staging")
-	}
-	return r, nil
 }
 
 // A parser upgrade may discover additional formats without changing file

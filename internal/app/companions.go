@@ -119,67 +119,6 @@ func hashOrMissing(path string) (string, error) {
 	return media.Hash(path)
 }
 
-func (e *Engine) commitCompanion(job string, item *Item, src, target, beforeHash string, replacement []byte, remove bool) error {
-	dest, err := e.destination(src)
-	if err != nil {
-		return err
-	}
-	if dest != target {
-		return errors.New("companion destination changed")
-	}
-	var sourceHash string
-	for _, ev := range item.Evidence {
-		if ev.Path == src {
-			sourceHash = ev.SHA256
-			break
-		}
-	}
-	if sourceHash == "" {
-		return errors.New("companion must be a discovered input")
-	}
-	if beforeHash == "" {
-		return errors.New("companion must exist before editing")
-	}
-	original, mode, err := readCompanion(target)
-	if err != nil {
-		return err
-	}
-	if hashBytes(original) != beforeHash {
-		return errors.New("companion changed before staging")
-	}
-	j := FileJournal{JobID: job, Source: src, Target: target, BeforeHash: beforeHash, Metadata: original, Companion: true, Mode: mode, SourceHash: sourceHash}
-	check := func() error {
-		if err := e.revalidate(*item); err != nil {
-			return err
-		}
-		current, err := e.targetAllowed(target)
-		if err != nil || current != beforeHash {
-			return fmt.Errorf("companion destination changed while staging: %s", target)
-		}
-		return nil
-	}
-	after, err := e.changeCompanion(j, replacement, remove, check)
-	if err != nil || e.Mode != Write || beforeHash == after {
-		return err
-	}
-	for i, ev := range item.Evidence {
-		if ev.Path != src {
-			continue
-		}
-		if remove {
-			item.Evidence = append(item.Evidence[:i:i], item.Evidence[i+1:]...)
-			break
-		}
-		st, err := os.Stat(src)
-		if err != nil {
-			return err
-		}
-		item.Evidence[i] = catalog.Evidence{Path: src, SHA256: after, Size: st.Size(), ModTime: st.ModTime().UnixNano()}
-		break
-	}
-	return nil
-}
-
 func (e *Engine) changeCompanion(j FileJournal, replacement []byte, remove bool, check func() error) (string, error) {
 	if !remove {
 		j.AfterHash = hashBytes(replacement)
