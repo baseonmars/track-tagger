@@ -100,7 +100,12 @@ func TestReviewedRenameBlocksUnverifiableEmbeddedFFP(t *testing.T) {
 			}
 			item := fixturePlan(t, e).Recordings[0]
 			item.RenameFiles = true
-			if err := e.SaveReview(item.ID, item); err != nil {
+			if err := e.SaveReview(item.ID, item); err == nil || !strings.Contains(err.Error(), "notes.txt") {
+				t.Fatalf("expected invalid embedded fingerprints to block saving: %v", err)
+			}
+			// An approval saved by an older version must still fail on scan.
+			item.Reviewed = true
+			if err := e.store.saveReview(item.ID, evidence(item.Recording), item); err != nil {
 				t.Fatal(err)
 			}
 			plan, err := e.Scan()

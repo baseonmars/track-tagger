@@ -327,6 +327,9 @@
   function snapshot() { return JSON.stringify(fields.map(el => el.type === "checkbox" ? el.checked : el.value)); }
   const refreshChecksumPreview = document.getElementById("refresh-checksum-preview");
   const checksumResult = document.getElementById("checksum-preview");
+  const reportPreview = document.getElementById("report-preview");
+  const reportRows = document.getElementById("report-rows");
+  const hasReports = form.dataset.hasReports === "true";
   const autoFFP = form.dataset.autoFfp === "true";
   const ffpOnApproval = form.dataset.autoFfpOnApproval === "true";
   let previewDraft, previewTimer;
@@ -348,6 +351,10 @@
     previewVerified = false;
     refreshChecksumPreview.hidden = draft === null || check;
     checksumResult.hidden = draft === null;
+    if (reportPreview) {
+      reportPreview.hidden = true;
+      reportRows.textContent = "";
+    }
     checksumResult.textContent = check ? "Checking companion files…" :
       draft === null ? "" : "Refresh to check companion files for this draft.";
     if (!check) return;
@@ -359,6 +366,10 @@
         const preview = await response.json();
         if (request !== previewRequest) return;
         checksumResult.textContent = [preview.changes, preview.blocker].filter(Boolean).join("\n");
+        if (reportPreview && preview.reportRows) {
+          reportRows.textContent = preview.reportRows;
+          reportPreview.hidden = false;
+        }
         manifestBlocker = preview.blocker;
         previewVerified = true;
       } catch (error) {
@@ -455,7 +466,8 @@
       state.apply = false;
       state.help = manifestBlocker;
     }
-    if ((autoFFP || ffpOnApproval) && state.save && (!previewVerified || manifestBlocker)) {
+    const checkSave = state.save && (autoFFP || ffpOnApproval || hasReports);
+    if ((checkSave || (hasReports && state.apply)) && (!previewVerified || manifestBlocker)) {
       state.save = state.apply = false;
       state.help = manifestBlocker || (previewPending ? "Checking companion files before saving…" : "Refresh the companion preview before saving.");
     }
@@ -470,7 +482,7 @@
   }
   function edited(event = {}) {
     if (event.target !== approve && fields.includes(event.target)) approve.checked = false;
-    const refreshForApproval = autoFFP && event.target === approve && approve.checked;
+    const refreshForApproval = (autoFFP || hasReports) && event.target === approve && approve.checked;
     update(refreshForApproval || ["cleanup_md5", "rename_files", "notes_signature", "notes_target"].includes(event.target?.name));
   }
   form.addEventListener("input", edited);

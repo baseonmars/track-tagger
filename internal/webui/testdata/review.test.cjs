@@ -54,7 +54,7 @@ function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
  }
  if (options.filenamePreview || checksumPreview) {
   if (options.filenamePreview) fields.push(input('filename_format','%d - %n %t.%e'));
-  if (checksumPreview) for (const id of ['refresh-checksum-preview','checksum-preview']) nodes[id]=node();
+  if (checksumPreview) for (const id of ['refresh-checksum-preview','checksum-preview','report-preview','report-rows']) nodes[id]=node();
   fields.push(
     Object.assign(input('rename_files','yes','checkbox'), {checked:true}),
     Object.assign(input('cleanup_md5','yes','checkbox'), {checked:true}),
@@ -300,6 +300,31 @@ test('AutoFFP approval waits for the companion preview of the final accepted tra
  assert.equal(save.disabled,false);
  assert.equal(apply.disabled,false);
 });
+test('report preview follows the draft and blocks unsafe changes with automatic fingerprints off', async () => {
+ const previews = [
+  {changes:'Update shntool filenames in report.txt.', reportRows:'report.txt\n 1:02.34 01 Song.flac'},
+  {blocker:'Cannot match the report to the recording.'},
+ ];
+ const fetch = async () => ({ok:true,json:async()=>previews.shift()});
+ const {form,fields,nodes,checkCompanions} = setup({hasReports:'true'}, fetch, true);
+ await checkCompanions();
+ assert.equal(nodes['report-preview'].hidden,false);
+ assert.match(nodes['report-rows'].textContent,/01 Song.flac/);
+ const title = fields.namedItem('track_title');
+ title.value = 'New title';
+ form.events.input({target:title});
+ assert.equal(nodes['report-preview'].hidden,true);
+ assert.equal(nodes['report-rows'].textContent,'');
+ const approve = fields.namedItem('approve');
+ approve.checked = true;
+ form.events.change({target:approve});
+ assert.equal(nodes['save-review'].disabled,true);
+ await checkCompanions();
+ assert.equal(nodes['save-review'].disabled,true);
+ assert.equal(nodes['apply-review'].disabled,true);
+ assert.match(nodes['review-help'].textContent,/Cannot match/);
+});
+
 test('a failed companion check can be retried for the same draft', async () => {
  let calls = 0;
  const fetch = async () => {

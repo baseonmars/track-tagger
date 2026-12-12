@@ -197,6 +197,8 @@ func (e *Engine) scan(browse bool) (Plan, error) {
 	return p, nil
 }
 
+const completedReportReview = "this completed recording has outdated report entries. Preview the report changes and save a review to update them"
+
 // decorate uses current saved decisions; callers hold the writer mutex.
 func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	r.RenameFiles = !e.KeepFilenames && !r.PlaybackOnly
@@ -406,6 +408,28 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			} else {
 				err = e.checkApprovedFFP(approvedFFP, item.FFP)
 			}
+		}
+		if err != nil {
+			item.Status = "needs-review"
+			item.renameBlocked = err
+			item.ReviewReasons = append(item.ReviewReasons, err.Error())
+		}
+	}
+	if (item.Status == "ready" || item.Status == "completed") && item.RenameFiles && !item.FFPOnly {
+		updates, err := e.planReportUpdates(item, nil, false)
+		// Matching audio and completion hashes do not prove older reports
+		// used the current filenames. Never reopen a completed job for an
+		// automatic write, even if it had a saved review before this check.
+		if item.Status == "completed" && (err != nil || len(updates) != 0) {
+			item.Reviewed = false
+			if settling {
+				item.Status = "waiting"
+				err = nil
+			} else if err == nil {
+				err = errors.New(completedReportReview)
+			}
+		} else if err == nil && len(updates) > 0 && !item.AutomaticChecksums && !item.Reviewed {
+			err = errors.New("updating technical reports requires approval. Save a review to update their filename references")
 		}
 		if err != nil {
 			item.Status = "needs-review"
@@ -672,6 +696,9 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.ID, item.Path, item.RelativePath = r.ID, r.Path, r.RelativePath
 	item.Evidence, item.Fingerprint = r.Evidence, r.Fingerprint
 	item.Reviewed, item.Status = true, "ready"
+	item.ReviewReasons = slices.DeleteFunc(item.ReviewReasons, func(reason string) bool {
+		return reason == completedReportReview
+	})
 	item.NoShowNotes = false
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.AutomaticDiscNumbers = previous.AutomaticDiscNumbers
@@ -690,7 +717,19 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	if err != nil {
 		return err
 	}
-	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), !sameItemProposal(previous, item) || e.checkApprovedFFP(previous.FFP, item.FFP) != nil)
+	changed := !sameItemProposal(previous, item) || e.checkApprovedFFP(previous.FFP, item.FFP) != nil
+	if item.RenameFiles {
+		// A stale embedded filename requires independent audio verification
+		// even when automatic standalone fingerprint generation is off.
+		item.pcmProofs = &e.pcmProofs
+		updates, err := e.planReportUpdates(item, nil, true)
+		if err != nil {
+			return err
+		}
+		// A report-only repair can leave the track proposal unchanged.
+		changed = changed || len(updates) > 0
+	}
+	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), changed)
 }
 
 func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
