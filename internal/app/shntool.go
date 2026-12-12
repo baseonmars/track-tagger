@@ -19,8 +19,8 @@ import (
 const shntoolHeader = "length expanded size cdr wave problems fmt ratio filename"
 
 // CD-quality reports count frames, while other formats can show milliseconds.
-// Only the final column is editable. Preserve the measured values verbatim.
-var shntoolRow = regexp.MustCompile(`(?i)^[ \t]*[0-9]+:[0-5][0-9]\.[0-9]{2,3}[ \t]+[0-9]+[ \t]+B[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+flac[ \t]+[0-9]+\.[0-9]+[ \t]+(.+\.flac)[ \t]*$`)
+// Keep each measurement with its own file when syncing an embedded report.
+var shntoolRow = regexp.MustCompile(`(?i)^[ \t]*[0-9]+:[0-5][0-9]\.[0-9]{2,3}[ \t]+[0-9]+[ \t]+B[ \t]+[!-~]+[ \t]+[!-~]+[ \t]+[!-~]+[ \t]+flac[ \t]+[0-9]+\.[0-9]+[ \t]+(.+\.flac)[ \t]*$`)
 var shntoolTotal = regexp.MustCompile(`(?i)^[ \t]*[0-9]+:[0-5][0-9]\.[0-9]{2,3}[ \t]+[0-9]+[ \t]+B[ \t]+[0-9]+\.[0-9]+[ \t]+\(([0-9]+) files?\)[ \t]*$`)
 
 func matchShntoolLine(line string) bool {
@@ -92,99 +92,132 @@ func reportTargetName(item Item, outputs []renameOutput, track catalog.Track) st
 	return ""
 }
 
+type shntoolMeasurements struct {
+	byTrack map[string]string
+	total   string
+}
+
 func rewriteShntoolReport(data []byte, path string, item Item, outputs []renameOutput) ([]byte, error) {
+	updated, _, err := renderShntoolReport(data, path, item, outputs, nil)
+	return updated, err
+}
+
+// A standalone report can supply measured columns for an embedded table.
+// Keys are source tracks, so row order and relative names may differ.
+func renderShntoolReport(data []byte, path string, item Item, outputs []renameOutput, source *shntoolMeasurements) ([]byte, *shntoolMeasurements, error) {
 	if !hasShntoolReport(data) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	legacy := !utf8.Valid(data)
-	seen := make(map[string]bool)
+	table := &shntoolMeasurements{byTrack: make(map[string]string)}
 	var result bytes.Buffer
 	cursor := 0
 	inTable, found := false, false
 	for offset, line := range ffpLines(string(data), true) {
 		if isShntoolHeader(line) {
 			if found {
-				return nil, fmt.Errorf("multiple shntool tables in %s", filepath.Base(path))
+				return nil, nil, fmt.Errorf("multiple shntool tables in %s", filepath.Base(path))
 			}
 			found, inTable = true, true
 			continue
 		}
 		if !inTable {
+			if matchShntoolLine(line) || shntoolTotal.MatchString(line) {
+				return nil, nil, fmt.Errorf("unexpected row outside the shntool table in %s", filepath.Base(path))
+			}
 			continue
 		}
 		if total := shntoolTotal.FindStringSubmatch(line); total != nil {
 			count, err := strconv.Atoi(total[1])
-			if err != nil || count != len(seen) {
-				return nil, fmt.Errorf("shntool total lists %s files but found %d rows", total[1], len(seen))
+			if err != nil || count != len(table.byTrack) {
+				return nil, nil, fmt.Errorf("shntool total lists %s files but found %d rows", total[1], len(table.byTrack))
+			}
+			table.total = line
+			if source != nil {
+				if source.total == "" {
+					return nil, nil, fmt.Errorf("standalone shntool report is missing the total shown in %s", filepath.Base(path))
+				}
+				result.Write(data[cursor:offset])
+				result.WriteString(source.total)
+				cursor = offset + len(line)
 			}
 			inTable = false
 			continue
 		}
 		if strings.TrimSpace(line) == "" {
-			inTable = len(seen) == 0
+			inTable = len(table.byTrack) == 0
 			continue
 		}
 		parts := shntoolRow.FindStringSubmatchIndex(line)
 		if parts == nil {
-			return nil, fmt.Errorf("unrecognized shntool row in %s after %d files", filepath.Base(path), len(seen))
+			return nil, nil, fmt.Errorf("unrecognized shntool row in %s after %d files", filepath.Base(path), len(table.byTrack))
 		}
 		raw := line[parts[2]:parts[3]]
 		reference, err := decodeFFPReference(raw, legacy)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		track, err := matchReportTrack(item, outputs, path, reference)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if seen[track.Path] {
-			return nil, fmt.Errorf("duplicate shntool row for %s", reference)
+		if _, exists := table.byTrack[track.Path]; exists {
+			return nil, nil, fmt.Errorf("duplicate shntool row for %s", reference)
 		}
-		seen[track.Path] = true
+		columns := line[:parts[2]]
+		table.byTrack[track.Path] = columns
+		if source != nil {
+			columns = source.byTrack[track.Path]
+			if columns == "" {
+				return nil, nil, fmt.Errorf("no standalone shntool measurements for %s", reference)
+			}
+		}
 		name := reportTargetName(item, outputs, track)
 		if name == "" || strings.ContainsAny(name, "\x00\r\n/\\") {
-			return nil, fmt.Errorf("missing or invalid output for %s", reference)
+			return nil, nil, fmt.Errorf("missing or invalid output for %s", reference)
 		}
 		if legacy {
 			name, err = charmap.Windows1252.NewEncoder().String(name)
 			if err != nil {
-				return nil, fmt.Errorf("shntool filename cannot be represented in Windows-1252")
+				return nil, nil, fmt.Errorf("shntool filename cannot be represented in Windows-1252")
 			}
 		}
-		start := offset + parts[2] + strings.LastIndexAny(raw, "/\\") + 1
-		result.Write(data[cursor:start])
+		result.Write(data[cursor:offset])
+		result.WriteString(columns)
+		result.WriteString(raw[:strings.LastIndexAny(raw, "/\\")+1])
 		result.WriteString(name)
 		cursor = offset + parts[3]
 		if result.Len() > maxCompanionBytes {
-			return nil, errManifestTooLarge
+			return nil, nil, errManifestTooLarge
 		}
 	}
-	if len(seen) == 0 || len(seen) != len(item.Tracks) {
-		return nil, fmt.Errorf("shntool report has %d files for %d tracks", len(seen), len(item.Tracks))
+	if len(table.byTrack) == 0 || len(table.byTrack) != len(item.Tracks) {
+		return nil, nil, fmt.Errorf("shntool report has %d files for %d tracks", len(table.byTrack), len(item.Tracks))
 	}
 	result.Write(data[cursor:])
 	if result.Len() > maxCompanionBytes {
-		return nil, errManifestTooLarge
+		return nil, nil, errManifestTooLarge
 	}
-	return result.Bytes(), nil
+	return result.Bytes(), table, nil
 }
 
 // syncEmbeddedReports receives notes whose embedded fingerprints have already
-// been verified and renamed. Cross-check standalone records by track, keeping
-// each document's original layout and measured values.
+// been verified and renamed. Retain the notes' row order, separators and prose.
 func syncEmbeddedReports(data []byte, path string, item Item, outputs []renameOutput, shntool, ffp []byte, ffpPath, shntoolPath string) ([]byte, error) {
-	updated, err := rewriteShntoolReport(data, path, item, outputs)
-	if err != nil {
-		return nil, err
-	}
-	if updated != nil && len(shntool) > 0 {
-		standalone, err := rewriteShntoolReport(shntool, shntoolPath, item, outputs)
+	var source *shntoolMeasurements
+	var err error
+	if len(shntool) > 0 && hasShntoolReport(data) {
+		_, source, err = renderShntoolReport(shntool, shntoolPath, item, outputs, nil)
 		if err != nil {
 			return nil, err
 		}
-		if standalone == nil {
+		if source == nil {
 			return nil, fmt.Errorf("unrecognized shntool report in %s", filepath.Base(shntoolPath))
 		}
+	}
+	updated, _, err := renderShntoolReport(data, path, item, outputs, source)
+	if err != nil {
+		return nil, err
 	}
 	if len(ffp) > 0 && hasEmbeddedFingerprint(data) {
 		embedded, err := reportFingerprints(data, path, item, outputs, true)

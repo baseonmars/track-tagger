@@ -80,6 +80,7 @@ func TestShntoolRejectsPartialOrAmbiguousReports(t *testing.T) {
 		strings.Replace(valid, "2 files", "3 files", 1),
 		testShntoolHeader + "\n" + testShntoolTrack1 + "set 101.flac",
 		valid + "\n" + valid,
+		valid + "\n" + testShntoolTrack1 + "set 103.flac",
 	} {
 		if got, err := rewriteShntoolReport([]byte(bad), path, item, outputs); err == nil || got != nil {
 			t.Errorf("accepted bad report: %s", bad)
@@ -93,5 +94,35 @@ func TestShntoolRejectsPartialOrAmbiguousReports(t *testing.T) {
 	outputs[1].Prior = outputs[0].Prior
 	if _, err := matchReportTrack(item, outputs, path, "Introduction.flac"); err == nil {
 		t.Error("accepted ambiguous prior filename")
+	}
+}
+
+func TestEmbeddedShntoolUsesStandaloneMeasurementsByTrack(t *testing.T) {
+	item, outputs, _ := reportFixture(t)
+	disc := filepath.Join(item.Path, "Disc 1")
+	for i := range item.Tracks {
+		item.Tracks[i].Path = filepath.Join(disc, filepath.Base(item.Tracks[i].Path))
+		outputs[i].Source = item.Tracks[i].Path
+	}
+	reportPath := filepath.Join(disc, "shntool_len.txt")
+	notesPath := filepath.Join(item.Path, "notes.txt")
+	standalone := strings.Join([]string{
+		testShntoolHeader,
+		testShntoolTrack1 + "01 First Song.flac",
+		testShntoolTrack2 + "02 Last Song.flac",
+		testShntoolTotal,
+	}, "\n")
+	header := "Caf\xe9\r\nshntool tool output:\r\n\r\n" + testShntoolHeader + "\r\n"
+	tail := "\r\n\r\nKeep this prose about set 102.flac exactly as written."
+	old := header + testShntoolTrack1 + `Disc 1\tl1985-05-04s1t02.flac` + "\r\n" +
+		testShntoolTrack2 + "Disc 1/set 101.flac\r\n" + strings.Replace(testShntoolTotal, "0:58.68", "1:12.53", 1) + tail
+	want := header + testShntoolTrack2 + `Disc 1\02 Last Song.flac` + "\r\n" +
+		testShntoolTrack1 + "Disc 1/01 First Song.flac\r\n" + testShntoolTotal + tail
+	got, err := syncEmbeddedReports([]byte(old), notesPath, item, outputs, []byte(standalone), nil, "", reportPath)
+	if err != nil || string(got) != want {
+		t.Fatalf("synced notes = %q, want %q: %v", got, want, err)
+	}
+	if got, err := syncEmbeddedReports([]byte(old), notesPath, item, outputs, []byte(strings.TrimSuffix(standalone, testShntoolTotal)), nil, "", reportPath); err == nil || got != nil {
+		t.Fatal("kept a stale total without a matching standalone total")
 	}
 }
