@@ -71,19 +71,23 @@ func (c *BrowseCache) FingerprintStampedContext(ctx context.Context, path string
 	if err := ctx.Err(); err != nil {
 		return Evidence{}, err
 	}
-	if old, ok := c.stamped[path]; ok && old.stamp == stamp {
-		return old.evidence, nil
-	}
-	ev, err := FingerprintContext(ctx, path)
-	if err != nil {
-		return Evidence{}, err
+	// The caller may have collected this stamp before hashing earlier tracks.
+	// Recheck it even when cached evidence matches the inventory.
+	old, ok := c.stamped[path]
+	ev := old.evidence
+	if !ok || old.stamp != stamp {
+		var err error
+		ev, err = FingerprintContext(ctx, path)
+		if err != nil {
+			return Evidence{}, err
+		}
 	}
 	after, err := media.PreviewFileStamp(path)
 	if err != nil {
 		return Evidence{}, err
 	}
 	if after != stamp || ev.Size != stamp.Size || ev.ModTime != stamp.ModTime {
-		return Evidence{}, fmt.Errorf("file changed while reading: %s", path)
+		return Evidence{}, fmt.Errorf("%w: %s", ErrFileChanged, path)
 	}
 	if c.stamped == nil {
 		c.stamped = make(map[string]stampedEvidence)

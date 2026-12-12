@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"track-tagger/internal/catalog"
@@ -218,6 +219,29 @@ func (e *Engine) publishLibrary(generation uint64, s webui.Status, items []Item)
 	return true
 }
 
+func (e *Engine) readPreview(ctx context.Context, d catalog.Discovery, stampInputs func([]string, bool) map[string]media.FileStamp) (catalog.Recording, map[string]media.FileStamp, error) {
+	if err := safePath(e.Source, d.Path); err != nil {
+		return catalog.Recording{}, nil, err
+	}
+	var inputs map[string]media.FileStamp
+	var observe func([]string, bool)
+	if stampInputs != nil {
+		observe = func(paths []string, symlinks bool) {
+			inputs = stampInputs(paths, symlinks)
+		}
+	}
+	fingerprint := func(path string) (catalog.Evidence, error) {
+		e.previewMu.Lock()
+		defer e.previewMu.Unlock()
+		if stamp, ok := inputs[path]; ok {
+			return e.browseCache.FingerprintStampedContext(ctx, path, stamp)
+		}
+		return e.browseCache.FingerprintContext(ctx, path)
+	}
+	r, err := e.DatePolicy().ValidateWithInventory(e.Source, d, fingerprint, observe)
+	return r, inputs, err
+}
+
 func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook func(context.Context, catalog.Discovery) (catalog.Recording, error), full bool, previous webui.Status, oldItems []Item) {
 	var ds []catalog.Discovery
 	var err error
@@ -293,25 +317,20 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 			}
 		}
 		var r catalog.Recording
-		if !cached && ctx.Err() == nil {
+		var stampInputs func([]string, bool) map[string]media.FileStamp
+		if canCache {
+			stampInputs = completedInputStamps
+		}
+		// Notes may already have been parsed before a later track changed.
+		// Retry the entire recording once with a fresh inventory.
+		for attempt := 0; !cached && attempt < 2 && ctx.Err() == nil; attempt++ {
 			if hook != nil {
 				r, err = hook(ctx, d)
-			} else if err = safePath(e.Source, d.Path); err == nil {
-				fingerprint := func(path string) (catalog.Evidence, error) {
-					e.previewMu.Lock()
-					defer e.previewMu.Unlock()
-					if stamp, ok := inputs[path]; ok {
-						return e.browseCache.FingerprintStampedContext(ctx, path, stamp)
-					}
-					return e.browseCache.FingerprintContext(ctx, path)
-				}
-				var observe func([]string, bool)
-				if canCache {
-					observe = func(paths []string, symlinks bool) {
-						inputs = completedInputStamps(paths, symlinks)
-					}
-				}
-				r, err = e.DatePolicy().ValidateWithInventory(e.Source, d, fingerprint, observe)
+			} else {
+				r, inputs, err = e.readPreview(ctx, d, stampInputs)
+			}
+			if !errors.Is(err, catalog.ErrFileChanged) {
+				break
 			}
 		}
 		failedJob := false
@@ -343,6 +362,9 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 			// Decoration can return an empty item. Keep the discovered identity for the error page.
 			item = items[i]
 			item.Status = "failed"
+			if errors.Is(err, catalog.ErrFileChanged) {
+				item.Status = "waiting"
+			}
 			item.ReviewReasons = []string{err.Error()}
 			item.Fingerprint = ""
 		}
