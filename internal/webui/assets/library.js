@@ -60,8 +60,15 @@
           const count = checking && item.tracks === 0 ? "Pending" : String(item.tracks);
           const issues = checking ? "Pending" : (item.issues || []).join(" | ");
           for (const value of [item.status,item.artist || "Unknown",null,item.date || "Unknown",count,modified(item),issues]) { const td=el("td"); if(value === null) {td.append(link(item)); td.title=item.relativePath || "";} else {td.textContent=value;td.title=value;} row.append(td); }
-          if (!checking && item.statusCode !== "completed") {
-            const cell = row.lastElementChild, details = el("details","row-details"), summary = el("summary","",`${(item.issues || []).length} checks`);
+          if (item.statusCode === "failed" && !item.ready) {
+            const action = link(item);
+            action.textContent = item.action;
+            action.dataset.focus = "error-" + item.id;
+            row.lastElementChild.replaceChildren(action);
+          } else if (!checking && item.statusCode !== "completed") {
+            const issueCount = item.issues?.length || 0;
+            const cell = row.lastElementChild, details = el("details","row-details");
+            const summary = el("summary", "", issueCount === 1 ? "1 check" : `${issueCount} checks`);
             details.dataset.focus="details-"+item.id; summary.dataset.focus="summary-"+item.id;
             details.append(summary,el("p","",item.title),el("p","",item.artist || "Artist unknown"),el("p","",item.relativePath || "Folder unavailable"));
             for(const issue of item.issues || []) details.append(el("p","",issue));
