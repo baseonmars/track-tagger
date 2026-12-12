@@ -320,7 +320,8 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 			if ctx.Err() == nil {
 				item, err = e.decorate(r, true)
 			}
-			if err == nil && item.Status == "ready" && e.store != nil {
+			// Preview reports current validation. Earlier write and copy failures remain in History.
+			if err == nil && e.Mode != DryRun && item.Status == "ready" && e.store != nil {
 				jobs, x := e.store.History()
 				if x == nil {
 					for _, j := range jobs {
@@ -339,6 +340,8 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 			return
 		}
 		if err != nil {
+			// Decoration can return an empty item. Keep the discovered identity for the error page.
+			item = items[i]
 			item.Status = "failed"
 			item.ReviewReasons = []string{err.Error()}
 			item.Fingerprint = ""

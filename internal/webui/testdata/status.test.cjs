@@ -80,6 +80,23 @@ test('progress poll leaves a detail form alone and slows after validation', asyn
   assert.equal(form.unchanged, 'user edits');
 });
 
+test('a pending recording that fails offers a refresh until the error is visible', async () => {
+  const timers = [];
+  const progress = {};
+  const main = {dataset: {phase:'validating', validated:'false', recordingId:'one', recordingReady:'false'}};
+  const elements = {'scan-progress': progress};
+  const document = {querySelector: () => main, getElementById: id => elements[id]};
+  const status = {phase:'ready', validated:true, recordings:[{id:'one', ready:false, statusCode:'failed'}]};
+  const fetch = async () => ({ok:true, json:async () => status});
+  runInNewContext(code, {document, window:{setTimeout: fn => timers.push(fn)}, fetch});
+  await timers.shift()();
+  assert.match(progress.textContent, /Refresh.*error/);
+  assert.equal(progress.hidden, false);
+  elements['validation-error'] = {};
+  await timers.shift()();
+  assert.equal(progress.hidden, true);
+});
+
 test('validated recording can still need review', async () => {
   const timers=[];
   const progress={textContent:'',hidden:false};
