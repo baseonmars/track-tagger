@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 8
+const completedPreviewVersion = 9
 
 type completedPreviewState struct {
 	CompletionEvidence string `json:"Evidence"`
@@ -139,6 +139,13 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 
 func (p completedPreview) currentVersion() bool {
 	if p.Version == completedPreviewVersion {
+		return true
+	}
+	// Earlier completed rows skipped the report check for existing FLAC names.
+	if p.Item.RenameFiles {
+		return false
+	}
+	if p.Version == 8 {
 		return true
 	}
 	// Older snapshots with checksum manifests lack grouped reference diagnostics.
