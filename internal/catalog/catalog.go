@@ -82,7 +82,7 @@ var compactSetFile = regexp.MustCompile(`(?i)^set[ _-]*([1-9])([0-9]{2})$`)
 var fileDT = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:d|disc|cd|s|set)[ _-]*(\d+)[ _.-]*t?(\d+)(?:[^0-9]|$)`)
 var fileNumericDT = regexp.MustCompile(`^(\d{1,2})[-_.](\d{2,3})(?:[^0-9]|$)`)
 var fileT = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])t(\d+)(?:[^0-9]|$)`)
-var datedFileIdentifier = regexp.MustCompile(`(?is)^((?:.*?[^0-9])?)(\d{4}-\d{2}-\d{2})(?:[sd](\d+))?t(\d+)(.*)$`)
+var datedFileIdentifier = regexp.MustCompile(`(?is)^((?:.*?[^0-9])?)(\d{4}-\d{2}-\d{2}|\d{3}[\dx]-(?:xx|0[1-9]|1[0-2])-xx)(?:[sd](\d+))?t(\d+)(.*)$`)
 var weekdayPrefix = regexp.MustCompile(`(?i)^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+`)
 var weekdaySuffix = regexp.MustCompile(`(?i)^(?:,?\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)|\s*\((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\))$`)
 var otherPerformer = regexp.MustCompile(`(?i)\b(?:opening|support)\s+set\b`)
@@ -803,11 +803,14 @@ func fileNumber(path string) (int, int) {
 	leading := leadingT.FindStringSubmatch(numberedPart)
 	if dated != nil {
 		date, disc, track, suffix := dated[2], dated[3], dated[4], dated[5]
+		// The pattern validates placeholder dates for track matching only.
+		// Fully numeric dates must also be valid calendar dates.
 		_, dateErr := time.Parse("2006-01-02", date)
+		validDatePrefix := dateErr == nil || strings.HasSuffix(strings.ToLower(date), "-xx")
 		// A terminal dated identifier keeps its established priority. With
 		// a description, an earlier explicit leading number still wins.
 		validSuffix := suffix == "" || (leading == nil && (suffix[0] == ' ' || suffix[0] == '\t'))
-		if dateErr == nil && len(disc) <= 2 && len(track) <= 3 && validSuffix {
+		if validDatePrefix && len(disc) <= 2 && len(track) <= 3 && validSuffix {
 			if disc != "" {
 				d, _ = strconv.Atoi(disc)
 			}
