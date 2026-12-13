@@ -278,6 +278,15 @@ func TestDateSuffixedTrackNumbers(t *testing.T) {
 		{"disc 2/SnarkyPuppy2023-04-22t03.flac", 2, 3},
 		{"Band2023-02-30t01.flac", 1, 0},
 		{"Band2023-04-22t01extra.flac", 1, 0},
+		{"Band198x-xx-xxt01.flac", 1, 1},
+		{"disc 2/Band198X-XX-XXT13.FLAC", 2, 13},
+		{"Band1987-xx-xxs2t03 Song t02.flac", 2, 3},
+		{"Band1987-09-xxd3t04.flac", 3, 4},
+		{"07 Band198x-xx-xxt01 Song.flac", 1, 7},
+		{"Band198x-xx-xxt01extra.flac", 1, 0},
+		{"Band198x-xx-xxt0001.flac", 1, 0},
+		{"Band1987-13-xxt01.flac", 1, 0},
+		{"Bandxx-xxt01.flac", 1, 0},
 		{"part01.flac", 1, 0},
 		{"concert01.flac", 1, 0},
 		{"s1t02.flac", 1, 2},
@@ -289,6 +298,35 @@ func TestDateSuffixedTrackNumbers(t *testing.T) {
 				t.Fatalf("got %d:%d, want %d:%d", d, n, tc.disc, tc.track)
 			}
 		})
+	}
+}
+
+func TestPlaceholderDateMatchesNumberedNotesWithoutInferringDate(t *testing.T) {
+	notes := "Artist: Example Band\n198x-xx-xx\nVenue: Hall\nTracklist:\n"
+	for n := 1; n <= 13; n++ {
+		notes += fmt.Sprintf("%02d   Song %d\n", n, n)
+	}
+	dir := fixture(t, "show", 0, notes)
+	for n := 1; n <= 13; n++ {
+		path := filepath.Join(dir, fmt.Sprintf("Band198x-xx-xxt%02d.flac", n))
+		if err := os.WriteFile(path, []byte("audio"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if !MatchesFileNumber(path, 1, n) || !MatchesContinuousSetFileNumber(path, n) || MatchesFileNumber(path, 1, n+1) {
+			t.Fatalf("report identifier mismatch for %s", path)
+		}
+	}
+	r := only(t, dir)
+	if r.Date != "" || r.Status != "needs-review" || len(r.ReviewReasons) != 1 || !hasReason(r, "concert date is missing or ambiguous") {
+		t.Fatalf("date %q, status %s, review reasons %v", r.Date, r.Status, r.ReviewReasons)
+	}
+	if len(r.Tracks) != 13 {
+		t.Fatalf("got %d tracks", len(r.Tracks))
+	}
+	for i, tr := range r.Tracks {
+		if tr.Number != i+1 || tr.Title != fmt.Sprintf("Song %d", i+1) {
+			t.Fatalf("mapping: %+v", tr)
+		}
 	}
 }
 
