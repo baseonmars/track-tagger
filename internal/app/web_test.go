@@ -788,3 +788,72 @@ func TestHTTPPlaceholderDatePreservesLiteralTagAndFilename(t *testing.T) {
 	}
 	checkNotesBytes(t, filepath.Join(e.Source, "notes.txt"), notes)
 }
+
+func TestSettlingReviewAvailableBeforeApply(t *testing.T) {
+	for _, mode := range []Mode{DryRun, Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, audio := engineFixture(t, mode)
+			e.Settle = 37 * time.Minute
+			before := checkedHash(t, audio)
+			s := realWeb(t, e, mode != DryRun)
+			path, page := s.recordingPage()
+			status := s.request(http.MethodGet, "/status", nil, http.StatusOK)
+			label := "Waiting to apply"
+			if mode == DryRun {
+				label = "Review available"
+			}
+			for _, body := range []string{page, status, s.request(http.MethodGet, "/", nil, http.StatusOK)} {
+				if !strings.Contains(body, label) || !strings.Contains(body, "save corrections now") || strings.Contains(body, "Waiting for files") {
+					t.Fatalf("missing settling guidance: %s", body)
+				}
+			}
+			if !strings.Contains(status, `"statusCode":"waiting"`) || !strings.Contains(status, `"action":"Review recording"`) || !strings.Contains(page, `data-status="waiting" data-validated="true"`) {
+				t.Fatal("settling must still block applying and allow review")
+			}
+			if mode != DryRun {
+				state, _ := e.librarySnapshot()
+				latest := time.Unix(0, state.Recordings[0].LastModified)
+				want := latest.Add(e.Settle + time.Second - time.Nanosecond).Format("15:04:05 MST on 2 Jan")
+				if !strings.Contains(page, want) {
+					t.Fatal("missing quiet period deadline", want)
+				}
+			}
+			v := renderedForm(t, page, "/review")
+			v.Set("track_title", "Updated title")
+			s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+			saved := s.request(http.MethodGet, path, nil, http.StatusOK)
+			if !strings.Contains(saved, `value="Updated title"`) || checkedHash(t, audio) != before {
+				t.Fatal("saving a settling review must preserve media and keep edits")
+			}
+			if mode != DryRun {
+				s.request(http.MethodPost, "/apply", renderedForm(t, saved, "/apply"), http.StatusConflict)
+				if checkedHash(t, audio) != before {
+					t.Fatal("applied before the quiet period ended")
+				}
+			}
+		})
+	}
+}
+
+func TestIncompleteFilesDoNotAdvertiseSettlingReview(t *testing.T) {
+	for _, name := range []string{"sync.part", "cloud.icloud", "empty.txt", "t02.flac"} {
+		t.Run(name, func(t *testing.T) {
+			e, _ := engineFixture(t, DryRun)
+			e.Settle = time.Hour
+			data := []byte("unfinished")
+			if name == "empty.txt" {
+				data = nil
+			}
+			if err := os.WriteFile(filepath.Join(e.Source, name), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			s := realWeb(t, e, false)
+			_, page := s.recordingPage()
+			for _, body := range []string{page, s.request(http.MethodGet, "/status", nil, http.StatusOK)} {
+				if !strings.Contains(body, "Waiting for files") || strings.Contains(body, "Review available") || strings.Contains(body, "save corrections now") {
+					t.Fatalf("unexpected guidance for %s: %s", name, body)
+				}
+			}
+		})
+	}
+}

@@ -35,6 +35,10 @@
       }
       const action = link(item); action.className="button"; action.textContent=item.action + ""; n.append(body,action); return n;
     }
+    function groupLabel(code, item) {
+      if (code === "waiting") return "Waiting or settling";
+      return code === "other" ? "Other recordings" : item.status;
+    }
     function render() {
       const focus = document.activeElement && document.activeElement.dataset.focus, left = library.scrollLeft, top = library.scrollTop;
       const ordered = api.ordered(items,p), pages = Math.max(1, Math.ceil(ordered.length/pageSize));
@@ -54,7 +58,7 @@
         head.append(header); const body=el("tbody"); let previous="";
         for (const item of visible) {
           const code = api.groupCode(item.statusCode);
-          if (p.group && p.filter === "all" && code !== previous) { const tr=el("tr","library-group"), td=el("th","",code === "other" ? "Other recordings" : item.status); td.colSpan=7; tr.append(td); body.append(tr); previous=code; }
+          if (p.group && p.filter === "all" && code !== previous) { const tr=el("tr","library-group"), td=el("th","",groupLabel(code,item)); td.colSpan=7; tr.append(td); body.append(tr); previous=code; }
           const row=el("tr"); row.dataset.id=item.id;
           const checking = code === "checking";
           const count = checking && item.tracks === 0 ? "Pending" : String(item.tracks);
@@ -77,7 +81,7 @@
           body.append(row);
         }
         table.append(head,body); output.push(table);
-      } else { let previous=""; for(const item of visible) { if(p.group && p.filter === "all" && api.groupCode(item.statusCode) !== previous) { output.push(el("h2","library-group-heading",api.groupCode(item.statusCode) === "other" ? "Other recordings" : item.status)); previous=api.groupCode(item.statusCode); } output.push(card(item)); } }
+      } else { let previous=""; for(const item of visible) { if(p.group && p.filter === "all" && api.groupCode(item.statusCode) !== previous) { output.push(el("h2","library-group-heading",groupLabel(api.groupCode(item.statusCode),item))); previous=api.groupCode(item.statusCode); } output.push(card(item)); } }
       const validated = main.dataset.validated === "true";
       if (!visible.length && validated) output.push(el("p","library-empty",items.length ? "No recordings match this filter" : "No recordings found yet"));
       else if (!visible.length && items.length && main.dataset.phase !== "error") output.push(el("p","library-empty","Waiting for recordings that match this filter…"));

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"track-tagger/internal/catalog"
 	"track-tagger/internal/media"
@@ -376,6 +377,10 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 		}
 		if !cached {
 			row = webRecord(item)
+			if item.settlingOnly && row.Status == "waiting" && row.PendingRecovery == "" && row.Fingerprint != "" {
+				row.SettlingUntil = time.Unix(0, row.LastModified).Add(e.Settle)
+				row.PreviewOnly = e.Mode == DryRun
+			}
 			if hook == nil && inputs != nil && item.Status == "completed" {
 				e.mu.Lock()
 				e.rememberCompleted(ctx, state, inputs, item, row)

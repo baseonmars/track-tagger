@@ -51,6 +51,8 @@ type Recording struct {
 	Metadata               map[string]string
 	Tracks                 []Track
 	DiscoveredTrackCount   int
+	SettlingUntil          time.Time `json:"-"`
+	PreviewOnly            bool      `json:"-"`
 	Artwork                []string
 	SelectedArtwork        string
 	Reasons, Evidence      []string
@@ -485,7 +487,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 func libraryCards(recordings []Recording) []statusCard {
 	out := make([]statusCard, 0, len(recordings))
 	for _, recording := range recordings {
-		out = append(out, statusCard{ID: recording.ID, Title: recordingTitle(recording), Artist: recording.Metadata["ARTIST"], RelativePath: relativeDisplayPath(recording.RelativePath), PlaybackOnly: recording.PlaybackOnly, Status: statusLabel(recording.Status), StatusCode: recording.Status, LastModified: recording.LastModified, Ready: recording.Fingerprint != "" && recording.Status != "loading" && recording.Status != "validating", Action: recordingAction(recording), Date: recording.Metadata["DATE"], Tracks: recording.TrackCount(), Issues: issueSummary(recording)})
+		out = append(out, statusCard{ID: recording.ID, Title: recordingTitle(recording), Artist: recording.Metadata["ARTIST"], RelativePath: relativeDisplayPath(recording.RelativePath), PlaybackOnly: recording.PlaybackOnly, Status: recording.StatusLabel(), StatusCode: recording.Status, LastModified: recording.LastModified, Ready: recording.Fingerprint != "" && recording.Status != "loading" && recording.Status != "validating", Action: recordingAction(recording), Date: recording.Metadata["DATE"], Tracks: recording.TrackCount(), Issues: issueSummary(recording)})
 	}
 	return out
 }
