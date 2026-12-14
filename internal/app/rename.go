@@ -47,6 +47,9 @@ func (item Item) renameDestination(path string, t catalog.Track) string {
 	return filepath.Join(filepath.Dir(path), name)
 }
 
+// Match the full arrow before the single character so the dash is removed.
+var segueMarkers = strings.NewReplacer("->", "}", ">", "}")
+
 var missingAudioMarker = regexp.MustCompile(`/{2,}`)
 
 // A double slash in a taper's notes marks missing audio. Only expand the
@@ -67,14 +70,17 @@ func filenameTitle(title string) string {
 	return title + " " + suffix
 }
 
-func (item Item) incompleteNamesChanged() bool {
-	if item.MarkIncompleteTitles || !item.RenameFiles {
+func (item Item) titleFilenamesChanged() bool {
+	if !item.RenameFiles || (item.MarkIncompleteTitles && item.MarkSegueTitles) {
 		return false
 	}
 	current := item
-	current.MarkIncompleteTitles = true
+	current.MarkIncompleteTitles, current.MarkSegueTitles = true, true
 	for _, track := range item.Tracks {
-		if strings.Contains(track.Title, "//") && current.ProposedFilename(track) != item.ProposedFilename(track) {
+		if !strings.Contains(track.Title, "//") && !strings.Contains(track.Title, ">") {
+			continue
+		}
+		if current.ProposedFilename(track) != item.ProposedFilename(track) {
 			return true
 		}
 	}
@@ -82,6 +88,9 @@ func (item Item) incompleteNamesChanged() bool {
 }
 
 func (item Item) renderFilename(path string, t catalog.Track) string {
+	if item.MarkSegueTitles && strings.Contains(t.Title, ">") {
+		t.Title = segueMarkers.Replace(t.Title)
+	}
 	if item.MarkIncompleteTitles {
 		t.Title = filenameTitle(t.Title)
 	}

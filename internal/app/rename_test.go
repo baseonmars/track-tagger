@@ -1355,12 +1355,14 @@ func TestIncompleteFilenamePreviewAndApply(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) {
 			e, audio, _ := fingerprintRecording(t, mode)
 			e.KeepFilenames = false
+			title := "Re//prise"
 			want := "01 Reprise (incomplete).flac"
 			if mode == Copy {
 				e.filenameFormat.Store("%s %t.%e")
-				want = "s1t01 Reprise (incomplete).flac"
+				title = "Re//prise -> Finale >"
+				want = "s1t01 Reprise } Finale } (incomplete).flac"
 			}
-			notes := []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. Re//prise\n")
+			notes := []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. " + title + "\n")
 			if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), notes, 0644); err != nil {
 				t.Fatal(err)
 			}
@@ -1388,7 +1390,7 @@ func TestIncompleteFilenamePreviewAndApply(t *testing.T) {
 			}
 			target := filepath.Join(dest, want)
 			info, err := media.Inspect(target)
-			if err != nil || info.Tags["TITLE"] != "Re//prise" {
+			if err != nil || info.Tags["TITLE"] != title {
 				t.Fatalf("metadata: %+v %v", info, err)
 			}
 			checkNotesBytes(t, filepath.Join(dest, "notes.txt"), notes)
@@ -1433,4 +1435,71 @@ func TestIncompleteFilenameLegacyApproval(t *testing.T) {
 	if !fixturePlan(t, e).Recordings[0].Reviewed {
 		t.Fatal("new review missing")
 	}
+}
+
+func TestSegueFilenameMarkers(t *testing.T) {
+	e, _ := engineFixture(t, DryRun)
+	e.KeepFilenames = false
+	item := fixturePlan(t, e).Recordings[0]
+	track := item.Tracks[0]
+	for title, want := range map[string]string{
+		"Opening >":            "Opening }",
+		"Opening->":            "Opening}",
+		"Opening>Reprise":      "Opening}Reprise",
+		"Opening -> Reprise >": "Opening } Reprise }",
+		"//Opening->Reprise >": "Opening}Reprise } (incomplete)",
+		"A-B / C < D?":         "A-B _ C _ D_",
+		"->":                   "}",
+		">":                    "}",
+	} {
+		track.Title = title
+		if got := item.ProposedFilename(track); got != "01 "+want+".flac" {
+			t.Errorf("title %q: got %q, want %q", title, got, want)
+		}
+	}
+	item.Album = "Album -> Other"
+	item.FilenameFormat = "%s %a - %t.%e"
+	track.Title = "One -> Two"
+	if got := item.ProposedFilename(track); got != "s1t01 Album -_ Other - One } Two.flac" {
+		t.Errorf("custom filename %q", got)
+	}
+}
+
+func TestSegueFilenameLegacyApproval(t *testing.T) {
+	e, _, _ := fingerprintRecording(t, Write)
+	e.KeepFilenames = false
+	item := fixturePlan(t, e).Recordings[0]
+	item.MarkSegueTitles = false
+	if item.titleFilenamesChanged() {
+		t.Fatal("unrelated old approval would reopen")
+	}
+	item.Tracks[0].Title = "//Opening -> Reprise >"
+	item.Reviewed = true
+	if got := item.ProposedFilename(item.Tracks[0]); got != "01 Opening -_ Reprise _ (incomplete).flac" {
+		t.Fatalf("old plan output changed: %q", got)
+	}
+	if err := e.store.saveReview(item.ID, evidence(item.Recording), item); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := p.Recordings[0]
+	const want = "01 Opening } Reprise } (incomplete).flac"
+	if draft.Status != "needs-review" || draft.Reviewed || draft.ProposedFilename(draft.Tracks[0]) != want {
+		t.Fatalf("prior approval was not reopened: %+v", draft)
+	}
+	if err := e.SaveReview(item.ID, draft); err != nil {
+		t.Fatal(err)
+	}
+	approved := fixturePlan(t, e)
+	if _, err := e.Apply(approved); err != nil {
+		t.Fatal(err)
+	}
+	info, err := media.Inspect(filepath.Join(e.Source, want))
+	if err != nil || info.Tags["TITLE"] != item.Tracks[0].Title {
+		t.Fatalf("wrong title: %+v %v", info, err)
+	}
+	checkNotesBytes(t, approved.Recordings[0].FFP.Target, []byte(want+":"+toneFingerprint+"\n"))
 }
