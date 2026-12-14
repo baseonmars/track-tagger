@@ -14,3 +14,19 @@ func TestValidateDate(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewPlaceholderDatesAreNotCalendarEvidence(t *testing.T) {
+	for _, date := range []string{"198x-xx-xx", "198X-XX-XX", "1985-xx-xx", "1985-01-xx", "1985-12-XX"} {
+		if err := ValidateReviewDate(date); err != nil {
+			t.Errorf("%q: %v", date, err)
+		}
+		if ValidateDate(date) == nil || FilenameContainsDate("Band"+date+"t01.flac", date) {
+			t.Errorf("placeholder became automatic evidence: %q", date)
+		}
+	}
+	for _, date := range []string{"0000-xx-xx", "1985-00-xx", "1985-13-xx", "198x-01-xx", "1985-xx-01", "19xx-xx-xx", "198x", "1985-xx", "1985-01-x"} {
+		if ValidateReviewDate(date) == nil {
+			t.Errorf("accepted %q", date)
+		}
+	}
+}

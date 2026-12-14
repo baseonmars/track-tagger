@@ -527,7 +527,7 @@ func validateReview(base catalog.Recording, item *Item) error {
 		if item.Date == "" {
 			return errors.New("enter a date or explicitly select Date unknown")
 		}
-		if err := catalog.ValidateDate(item.Date); err != nil {
+		if err := catalog.ValidateReviewDate(item.Date); err != nil {
 			return err
 		}
 	}

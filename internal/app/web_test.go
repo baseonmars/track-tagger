@@ -742,3 +742,49 @@ func TestWebChecksumPreviewOptOutAllowsChangesOutsideManagedMD5(t *testing.T) {
 		t.Fatalf("edit covered by manifest should require approval: %+v", preview)
 	}
 }
+
+func TestHTTPPlaceholderDatePreservesLiteralTagAndFilename(t *testing.T) {
+	e, audio := engineFixture(t, Write)
+	e.KeepFilenames = false
+	e.filenameFormat.Store("%d - %n %t.%e")
+	if err := e.OpenStorage(); err != nil {
+		t.Fatal(err)
+	}
+	notes := []byte("Artist: Band\n198x-xx-xx\nVenue: Hall\nCity: London\n01. First Song\n")
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), notes, 0644); err != nil {
+		t.Fatal(err)
+	}
+	before := checkedHash(t, audio)
+	s := realWeb(t, e, true)
+	path, page := s.recordingPage()
+	form := renderedForm(t, page, "/review")
+	if got := form.Get("date"); got != "" {
+		t.Fatalf("automatically inferred %q", got)
+	}
+	if !strings.Contains(page, `list="partial-date"`) || !strings.Contains(page, `<option value="198x-xx-xx">`) {
+		t.Fatal("missing optional placeholder from notes")
+	}
+	const date = "198x-xx-xx"
+	form.Set("date", date)
+	form.Set("album", "Live at Hall")
+	form.Set("rename_files", "yes")
+	form.Set("date_unknown", "yes")
+	s.request(http.MethodPost, "/review", form, http.StatusBadRequest)
+	form.Del("date_unknown")
+	const name = "198x-xx-xx - t01 First Song.flac"
+	if got := s.request(http.MethodPost, "/preview-filenames", form, http.StatusOK); !strings.Contains(got, name) {
+		t.Fatalf("preview %q, want %q", got, name)
+	}
+	s.request(http.MethodPost, "/review", form, http.StatusSeeOther)
+	saved := renderedForm(t, s.request(http.MethodGet, path, nil, http.StatusOK), "/apply")
+	if saved.Get("date") != date || checkedHash(t, audio) != before {
+		t.Fatal("review changed the date or source")
+	}
+	saved.Set("rename_files", "yes")
+	s.request(http.MethodPost, "/apply", saved, http.StatusSeeOther)
+	info, err := media.Inspect(filepath.Join(e.Source, name))
+	if err != nil || info.Tags["DATE"] != date {
+		t.Fatalf("applied date: %+v, %v", info, err)
+	}
+	checkNotesBytes(t, filepath.Join(e.Source, "notes.txt"), notes)
+}

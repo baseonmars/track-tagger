@@ -17,8 +17,8 @@ test('saved review and approval govern actions', () => {
   assert.equal(actionState({...base,validated:false}).apply,false);
 });
 test('calendar dates match server supported precisions', () => {
- for (const value of ['1970','1970-01','2000-02-29','2024-10-24']) assert.equal(validDate(value),true,value);
- for (const value of ['','0000','1970-00','1970-13','1900-02-29','1970-02-30','1970-1','1970-01-01-extra']) assert.equal(validDate(value),false,value);
+ for (const value of ['1970','1970-01','2000-02-29','2024-10-24','198x-xx-xx','198X-XX-XX','1985-xx-xx','1985-01-xx','1985-12-XX']) assert.equal(validDate(value),true,value);
+ for (const value of ['','0000','1970-00','1970-13','1900-02-29','1970-02-30','1970-1','1970-01-01-extra','0000-xx-xx','1985-00-xx','1985-13-xx','198x-01-xx','1985-xx-01','19xx-xx-xx','198x','1985-xx','1985-01-x']) assert.equal(validDate(value),false,value);
 });
 test('a completed recording without show notes offers optional manual tagging', () => {
   const passed = {...base, status:'completed', reviewed:false, noShowNotes:true};

@@ -431,6 +431,11 @@ func TestReviewAcceptsFlexibleDatesOrExplicitUnknown(t *testing.T) {
 		{name: "year", date: "1970", wantStatus: http.StatusSeeOther},
 		{name: "month", date: "1970-04", wantStatus: http.StatusSeeOther},
 		{name: "day", date: "1970-04-03", wantStatus: http.StatusSeeOther},
+		{name: "partial decade", date: "198x-xx-xx", wantStatus: http.StatusSeeOther},
+		{name: "partial year", date: "1985-XX-XX", wantStatus: http.StatusSeeOther},
+		{name: "partial month", date: "1985-04-xx", wantStatus: http.StatusSeeOther},
+		{name: "invalid partial month", date: "1985-13-xx", wantStatus: http.StatusBadRequest},
+		{name: "unknown with partial date", date: "198x-xx-xx", unknown: true, wantStatus: http.StatusBadRequest},
 		{name: "trim date", date: " 1970-04 ", wantStatus: http.StatusSeeOther},
 		{name: "unknown", unknown: true, wantStatus: http.StatusSeeOther},
 		{name: "blank", wantStatus: http.StatusBadRequest},
@@ -488,7 +493,7 @@ func TestDateAttentionAndGoogleSearchAreExplicitAndBounded(t *testing.T) {
 	if !strings.Contains(body, "Concert date needs attention") || !strings.Contains(body, "Enter a date or mark it unknown") {
 		t.Fatal("missing attention cue for blank date")
 	}
-	if !strings.Contains(body, `name="date_unknown"`) || !strings.Contains(body, `name="date" type="text" maxlength="10" aria-describedby="date-hint"`) || !strings.Contains(body, "Use YYYY, YYYY-MM, or YYYY-MM-DD") || strings.Contains(body, `name="date" type="date"`) {
+	if !strings.Contains(body, `name="date_unknown"`) || !strings.Contains(body, `name="date" type="text" maxlength="10" aria-describedby="date-hint"`) || !strings.Contains(body, "Use YYYY, YYYY-MM, or YYYY-MM-DD") || !strings.Contains(body, "198x-xx-xx") || strings.Contains(body, `name="date" type="date"`) {
 		t.Fatal("date form does not expose flexible date and unknown controls")
 	}
 	if !strings.Contains(body, `target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"`) || !strings.Contains(body, "Search Google for concert date (opens in new tab)") {
@@ -642,5 +647,22 @@ func TestFilenameSettingsPreviewAndSave(t *testing.T) {
 	form.Set("filename_format", "%x")
 	if w := post(h, "/settings/filename-format", form, "http://localhost"); w.Code != 400 || b.format == "%x" {
 		t.Fatalf("invalid format: %d", w.Code)
+	}
+}
+
+func TestPlaceholderDateFromNotes(t *testing.T) {
+	for _, tc := range []struct {
+		name, date, reason, text, want string
+	}{
+		{"duplicate", "", "concert date is missing or ambiguous", " 198X-XX-XX\r\n", "198X-XX-XX"},
+		{"other placeholder", "", "", "1985-01-xx", ""},
+		{"inline", "", "", "Transferred 1999-xx-xx", "198X-XX-XX"},
+		{"already entered", "1985", "", "", ""},
+		{"conflict", "", "conflicting concert dates or multi-date compilation", "", ""},
+	} {
+		r := Recording{Metadata: map[string]string{"DATE": tc.date}, Reasons: []string{tc.reason}, Notes: []Note{{Text: "Artist\n198X-XX-XX\n"}, {Text: tc.text}}}
+		if got := r.PlaceholderDate(); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

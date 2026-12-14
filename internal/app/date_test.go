@@ -81,7 +81,7 @@ func TestSaveReviewRejectsOldDatePolicy(t *testing.T) {
 
 func TestReviewedDateWriteAndCopy(t *testing.T) {
 	for _, mode := range []Mode{Write, Copy} {
-		for _, date := range []string{"", "1970", "1970-02", "1972-02-29"} {
+		for _, date := range []string{"", "1970", "1970-02", "1972-02-29", "198x-xx-xx", "1985-XX-XX", "1985-04-xx"} {
 			for _, existing := range []string{"", "1969-12-31"} {
 				t.Run(string(mode)+"/"+date+"/existing="+existing, func(t *testing.T) {
 					e, audio := engineFixture(t, mode)
@@ -183,7 +183,7 @@ func TestDateReviewRequiresExplicitUnknown(t *testing.T) {
 	for _, tt := range []struct {
 		date    string
 		unknown bool
-	}{{"", false}, {"1970", true}, {"1970-13", false}} {
+	}{{"", false}, {"1970", true}, {"198x-xx-xx", true}, {"1985-13-xx", false}, {"1970-13", false}} {
 		e, _ := engineFixture(t, Write)
 		p := fixturePlan(t, e)
 		item := p.Recordings[0]

@@ -44,8 +44,9 @@
 <input type="hidden" name="notes_signature_enabled" value="{{$r.NotesSignatureEnabled}}">
 <section><div class="review-section-heading"><h2><span class="step">1</span> {{if $r.NoShowNotes}}Manual album tags{{else}}Album information{{end}}</h2>{{template "concert-date-search" $r}}</div><p>Shared by every track unless you enter a different track artist below.</p><div class="album-fields">
 <label for="artist">Artist<input id="artist" name="artist" value="{{index $r.Metadata "ARTIST"}}" required></label>
-<div class="date-field"><label for="date">Concert date<input id="date" name="date" type="text" maxlength="10" aria-describedby="date-hint" value="{{if not $r.DateUnknown}}{{index $r.Metadata "DATE"}}{{end}}"></label>
-<p id="date-hint" class="count">Use YYYY, YYYY-MM, or YYYY-MM-DD. Mark Date unknown if the concert date is not known.</p>
+{{$partial := $r.PlaceholderDate}}<div class="date-field"><label for="date">Concert date<input id="date" name="date" type="text" maxlength="10" aria-describedby="date-hint" value="{{if not $r.DateUnknown}}{{index $r.Metadata "DATE"}}{{end}}"{{if $partial}} list="partial-date"{{end}}></label>
+{{with $partial}}<datalist id="partial-date"><option value="{{.}}"></option></datalist>{{end}}
+<p id="date-hint" class="count">Use YYYY, YYYY-MM, or YYYY-MM-DD. {{with $partial}}The notes include <strong>{{.}}</strong>. Select it if it describes this concert.{{else}}Partial dates can look like 198x-xx-xx, 1985-xx-xx or 1985-04-xx.{{end}} Uncheck Date unknown before entering a date. To keep existing date tags, leave this blank and tick Date unknown.</p>
 <label class="date-unknown"><input id="date-unknown" name="date_unknown" type="checkbox" value="yes" {{if $r.DateUnknown}}checked{{end}}> Date unknown</label></div>
 <label class="wide" for="album">Album<input id="album" name="album" value="{{index $r.Metadata "ALBUM"}}" required></label>
 </div>
