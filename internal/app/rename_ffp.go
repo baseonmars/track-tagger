@@ -83,18 +83,40 @@ func rewriteFFPLines(item Item, manifestPath string, data []byte, outputs []rena
 	return rewriteFFPLinesWithPolicy(item, manifestPath, data, outputs, aliases, strict, embedded, false, fingerprints)
 }
 
+// inspectFFP reads STREAMINFO for each reference. A checksum preview already
+// hashed the entire file in this request. Reuse that digest only when the
+// same file still spans the fresh hash and this header read.
+func (item Item) inspectFFP(path string, ev catalog.Evidence, strict bool) (media.Info, error) {
+	if !strict {
+		return media.InspectMetadata(path)
+	}
+	before, ok := item.checksumPreviewStamps[path]
+	if !ok || ev.Path != path || ev.SHA256 == "" || before.Size != ev.Size || before.ModTime != ev.ModTime {
+		return media.Inspect(path)
+	}
+	info, err := media.InspectMetadata(path)
+	if err != nil {
+		return media.Info{}, err
+	}
+	if after, err := media.PreviewFileStamp(path); err != nil || after != before {
+		return media.Inspect(path)
+	}
+	info.FileHash = ev.SHA256
+	return info, nil
+}
+
 func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outputs []renameOutput, aliases map[string]string, strict, embedded, managed bool, fingerprints map[string][16]byte) ([]byte, error) {
 	legacyEncoding := !utf8.Valid(data)
 	if legacyEncoding && !embedded {
 		return nil, fmt.Errorf("unsupported filename encoding")
 	}
 	targets := make(map[string]string, len(outputs))
-	sourceHashes := make(map[string]string, len(item.Evidence))
+	sources := make(map[string]catalog.Evidence, len(item.Evidence))
 	for _, output := range outputs {
 		targets[output.Source] = filepath.Base(output.Target)
 	}
 	for _, ev := range item.Evidence {
-		sourceHashes[ev.Path] = ev.SHA256
+		sources[ev.Path] = ev
 	}
 	tracks := make(map[string]catalog.Track, len(item.Tracks))
 	trackPaths := make(map[string]int, len(item.Tracks))
@@ -196,15 +218,11 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		if err := safePath(item.Path, path); err != nil {
 			return nil, err
 		}
-		inspect := media.InspectMetadata
-		if strict {
-			inspect = media.Inspect
-		}
-		info, err := inspect(path)
+		info, err := item.inspectFFP(path, sources[path], strict)
 		if err != nil {
 			return nil, fmt.Errorf("read PCM checksum for %s: %w", reference, err)
 		}
-		if strict && info.FileHash != sourceHashes[path] {
+		if strict && info.FileHash != sources[path].SHA256 {
 			return nil, fmt.Errorf("FLAC changed while checking fingerprint for %s", reference)
 		}
 		// InspectMetadata validates the FLAC header and first STREAMINFO block.
@@ -226,7 +244,7 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		if strict && (managed && absent || embedded && !exists) {
 			// An old filename in show notes needs independent audio proof,
 			// as does a managed file with a missing header checksum.
-			proof := pcmProof{fileSHA256: sourceHashes[path], pcmMD5: [16]byte(digest)}
+			proof := pcmProof{fileSHA256: sources[path].SHA256, pcmMD5: [16]byte(digest)}
 			if err := item.pcmProofs.verify(path, proof); err != nil {
 				return nil, fmt.Errorf("verify PCM checksum for %s: %w", reference, err)
 			}
