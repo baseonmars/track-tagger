@@ -79,6 +79,22 @@ test('5000 recordings create at most 100 compact data rows and paging preserves 
    assert.equal(row.lastElementChild.children.length, 0);
  }
 
+ const settling = {...waiting, id:'available', title:'Alpha', ready:true, action:'Review recording', status:'Review available'};
+ const mixed = [settling, {...waiting,status:'Waiting for files'}];
+ nodes['recording-group'].checked=true;
+ nodes['recording-group'].events.change();
+ lib.updateCards(mixed);
+ const groupedRows = lib.children[0].children[1].children;
+ assert.equal(groupedRows[0].children[0].textContent, 'Waiting or settling');
+ assert.equal(groupedRows[1].children[0].textContent, 'Review available');
+ assert.equal(groupedRows[2].children[0].textContent, 'Waiting for files');
+ document.documentElement.dataset.layout='classic';
+ lib.updateCards(mixed);
+ assert.equal(lib.children[0].textContent, 'Waiting or settling');
+ nodes['recording-filter'].value='waiting';
+ nodes['recording-filter'].events.change();
+ assert.equal(lib.children.length, 2);
+
  main.dataset.validated = 'true';
  main.dataset.phase = 'ready';
  lib.updateCards([]);

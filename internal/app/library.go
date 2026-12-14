@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"track-tagger/internal/catalog"
 	"track-tagger/internal/media"
@@ -53,13 +54,13 @@ func (e *Engine) invalidateLibrary() { e.invalidateRecordings() }
 // The watcher keeps a refresh pending until it can observe the completed
 // pass. Check and schedule under one lock so a concurrent review refresh
 // cannot be cancelled between the two operations.
-func (e *Engine) refreshIdleLibrary() bool {
+func (e *Engine) refreshIdleLibrary(ids ...string) bool {
 	e.libraryMu.Lock()
 	defer e.libraryMu.Unlock()
 	if !e.library.started || e.library.stopped || e.library.status.Phase == "validating" {
 		return false
 	}
-	e.invalidateRecordingsLocked()
+	e.invalidateRecordingsLocked(ids...)
 	return true
 }
 
@@ -376,6 +377,10 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 		}
 		if !cached {
 			row = webRecord(item)
+			if item.settlingOnly && row.Status == "waiting" && row.PendingRecovery == "" && row.Fingerprint != "" {
+				row.SettlingUntil = time.Unix(0, row.LastModified).Add(e.Settle)
+				row.PreviewOnly = e.Mode == DryRun
+			}
 			if hook == nil && inputs != nil && item.Status == "completed" {
 				e.mu.Lock()
 				e.rememberCompleted(ctx, state, inputs, item, row)

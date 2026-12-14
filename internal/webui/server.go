@@ -51,6 +51,8 @@ type Recording struct {
 	Metadata               map[string]string
 	Tracks                 []Track
 	DiscoveredTrackCount   int
+	SettlingUntil          time.Time `json:"-"`
+	PreviewOnly            bool      `json:"-"`
 	Artwork                []string
 	SelectedArtwork        string
 	Reasons, Evidence      []string
@@ -72,6 +74,33 @@ func (r Recording) TrackCount() int {
 		return len(r.Tracks)
 	}
 	return r.DiscoveredTrackCount
+}
+
+// PlaceholderDate offers a single standalone value from the visible notes.
+// The form stays blank until the reviewer enters or selects a date.
+func (r Recording) PlaceholderDate() string {
+	if r.Metadata["DATE"] != "" {
+		return ""
+	}
+	for _, reason := range r.Reasons {
+		if strings.Contains(reason, "concert date") && reason != "concert date is missing or ambiguous" {
+			return ""
+		}
+	}
+	var found string
+	for _, note := range r.Notes {
+		for line := range strings.Lines(note.Text) {
+			date := strings.TrimSpace(line)
+			if !catalog.IsPlaceholderDate(date) {
+				continue
+			}
+			if found != "" && found != date {
+				return ""
+			}
+			found = date
+		}
+	}
+	return found
 }
 
 type Note struct{ Path, Text string }
@@ -458,7 +487,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 func libraryCards(recordings []Recording) []statusCard {
 	out := make([]statusCard, 0, len(recordings))
 	for _, recording := range recordings {
-		out = append(out, statusCard{ID: recording.ID, Title: recordingTitle(recording), Artist: recording.Metadata["ARTIST"], RelativePath: relativeDisplayPath(recording.RelativePath), PlaybackOnly: recording.PlaybackOnly, Status: statusLabel(recording.Status), StatusCode: recording.Status, LastModified: recording.LastModified, Ready: recording.Fingerprint != "" && recording.Status != "loading" && recording.Status != "validating", Action: recordingAction(recording), Date: recording.Metadata["DATE"], Tracks: recording.TrackCount(), Issues: issueSummary(recording)})
+		out = append(out, statusCard{ID: recording.ID, Title: recordingTitle(recording), Artist: recording.Metadata["ARTIST"], RelativePath: relativeDisplayPath(recording.RelativePath), PlaybackOnly: recording.PlaybackOnly, Status: recording.StatusLabel(), StatusCode: recording.Status, LastModified: recording.LastModified, Ready: recording.Fingerprint != "" && recording.Status != "loading" && recording.Status != "validating", Action: recordingAction(recording), Date: recording.Metadata["DATE"], Tracks: recording.TrackCount(), Issues: issueSummary(recording)})
 	}
 	return out
 }
@@ -652,8 +681,8 @@ func parseReview(form url.Values) (Review, error) {
 		return Review{}, fmt.Errorf("enter a concert date or mark Date unknown")
 	}
 	if !dateUnknown {
-		if err := catalog.ValidateDate(date); err != nil {
-			return Review{}, fmt.Errorf("concert date must be YYYY, YYYY-MM, or a valid YYYY-MM-DD date")
+		if err := catalog.ValidateReviewDate(date); err != nil {
+			return Review{}, err
 		}
 	}
 	review := Review{FilenameFormat: form.Get("filename_format"), DateUnknown: dateUnknown, RenameFiles: form.Get("rename_files") == "yes", Metadata: map[string]string{"ARTIST": strings.TrimSpace(form.Get("artist")), "ALBUM": strings.TrimSpace(form.Get("album")), "DATE": date}, Artwork: form.Get("artwork")}

@@ -6,6 +6,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -82,6 +83,38 @@ func statusLabel(s string) string {
 	return s
 }
 
+func (r Recording) settling() bool {
+	return r.Status == "waiting" && !r.SettlingUntil.IsZero()
+}
+
+// Keep the underlying waiting status so the review form never offers Apply
+// during the quiet interval.
+func (r Recording) StatusLabel() string {
+	if r.settling() {
+		if r.PreviewOnly {
+			return "Review available"
+		}
+		return "Waiting to apply"
+	}
+	return statusLabel(r.Status)
+}
+
+func (r Recording) SettlingMessage() string {
+	if !r.settling() {
+		return ""
+	}
+	const review = "Files changed recently. You can review the tracks and save corrections now."
+	if r.PreviewOnly {
+		return review + " Only writing needs to wait for files to settle."
+	}
+	if time.Until(r.SettlingUntil) <= 0 {
+		return review + " Refresh after the next file check to see whether you can apply."
+	}
+	// Round up for display so the indicated time never precedes the deadline.
+	end := r.SettlingUntil.Add(time.Second - time.Nanosecond).Truncate(time.Second)
+	return review + " If nothing changes, the quiet period ends at " + end.Format("15:04:05 MST on 2 Jan") + ". Refresh after the next file check before applying."
+}
+
 // A failed write can still have a valid preview and an editable review.
 func (r Recording) ValidationFailed() bool {
 	return r.Status == "failed" && r.Fingerprint == ""
@@ -102,7 +135,7 @@ func recordingAction(r Recording) string {
 	if r.PlaybackOnly {
 		return "Listen to recording"
 	}
-	if r.Status == "needs-review" || r.Status == "failed" {
+	if r.settling() || r.Status == "needs-review" || r.Status == "failed" {
 		return "Review recording"
 	}
 	return "View preview"
@@ -141,6 +174,8 @@ func issueSummary(r Recording) []string {
 		}
 		var label string
 		switch {
+		case strings.HasPrefix(reason, "file is not locally available: "), strings.HasPrefix(reason, "incomplete transfer or cloud placeholder: "), strings.HasPrefix(reason, "empty file: "):
+			label = "Wait for copying or syncing to finish and make sure all files are available offline."
 		case strings.HasPrefix(reason, "possible other performer in track "):
 			identifier, _, _ := strings.Cut(strings.TrimPrefix(reason, "possible other performer in track "), ": ")
 			disc, track, ok := strings.Cut(identifier, ":")
@@ -215,7 +250,11 @@ func issueSummary(r Recording) []string {
 		case "ready":
 			out = append(out, "Tags are ready to preview.")
 		case "waiting":
-			out = append(out, "Waiting for local files and two minutes without changes.")
+			if message := r.SettlingMessage(); message != "" {
+				out = append(out, message)
+			} else {
+				out = append(out, "Check that all files are complete and available locally.")
+			}
 		case "failed":
 			out = append(out, "Open the recording to check what went wrong.")
 		}

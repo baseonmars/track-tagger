@@ -1,6 +1,7 @@
 ﻿"use strict";
 (function () {
   function validDate(value) {
+    if (/^(?:\d{3}x-xx|\d{4}-(?:xx|0[1-9]|1[0-2]))-xx$/i.test(value)) return !value.startsWith("0000");
     if (!/^\d{4}(-\d{2})?(-\d{2})?$/.test(value)) return false;
     const parts = value.split("-").map(Number);
     if (parts[0] < 1) return false;

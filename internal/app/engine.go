@@ -58,6 +58,7 @@ type Item struct {
 	notesChoices          []NotesPreview
 	hasSavedReview        bool
 	pendingRecovery       string
+	settlingOnly          bool
 	renameBlocked         error
 	pcmProofs             *pcmVerificationCache
 	checksumPreviewStamps map[string]media.FileStamp
@@ -353,6 +354,8 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 		}
 	}
 	if settling && item.Status != "completed" {
+		// Only recent modification times delay this otherwise readable recording.
+		item.settlingOnly = !waiting && !r.PlaybackOnly && !slices.Contains(r.ReviewReasons, catalog.SymlinkReviewReason)
 		waiting = true
 		item.Status = "waiting"
 	}
@@ -527,7 +530,7 @@ func validateReview(base catalog.Recording, item *Item) error {
 		if item.Date == "" {
 			return errors.New("enter a date or explicitly select Date unknown")
 		}
-		if err := catalog.ValidateDate(item.Date); err != nil {
+		if err := catalog.ValidateReviewDate(item.Date); err != nil {
 			return err
 		}
 	}

@@ -11,6 +11,7 @@ import (
 )
 
 var concertDate = regexp.MustCompile(`^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?$`)
+var reviewedPlaceholder = regexp.MustCompile(`(?i)^(?:[0-9]{3}x-xx|[0-9]{4}-(?:xx|0[1-9]|1[0-2]))-xx$`)
 var unknownDayDate = regexp.MustCompile(`(?i)\b(\d{1,2})[/-]xx[/-](\d{4})\b`)
 var abbreviatedMonthPeriod = regexp.MustCompile(`(?i)\b(` + shortMonth + `)\.`)
 var tapeDateLabel = regexp.MustCompile(`(?i)(?:^|[.!?]\s+)\s*(the (?:first|second|third|fourth) (?:tape|cassette)(?:\s*\(?tracks?\s+\d+(?:\s*[-–]\s*\d+)?\)?)?(?:,\s*however,)?\s+(?:is|was)\s+(?:clearly\s+)?(?:marked|labeled|labelled)\s+)(\d{1,2}/\d{1,2}/(?:\d{4}|\d{2}))\b`)
@@ -224,6 +225,23 @@ func ValidateDate(date string) error {
 	layout := map[int]string{4: "2006", 7: "2006-01", 10: "2006-01-02"}[len(date)]
 	if _, err := time.Parse(layout, date); err != nil {
 		return errors.New("date must be a valid YYYY, YYYY-MM, or YYYY-MM-DD")
+	}
+	return nil
+}
+
+// IsPlaceholderDate identifies literal review dates with unknown components.
+func IsPlaceholderDate(date string) bool {
+	return reviewedPlaceholder.MatchString(date) && !strings.HasPrefix(date, "0000")
+}
+
+// ValidateReviewDate also accepts literal placeholders entered by a reviewer.
+// Discovery still requires calendar dates for automatic date evidence.
+func ValidateReviewDate(date string) error {
+	if IsPlaceholderDate(date) {
+		return nil
+	}
+	if err := ValidateDate(date); err != nil {
+		return errors.New("enter a valid concert date as YYYY, YYYY-MM, YYYY-MM-DD, or a partial date like 198x-xx-xx, 1985-xx-xx or 1985-04-xx")
 	}
 	return nil
 }
