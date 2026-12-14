@@ -45,6 +45,10 @@ func OpenStore(path string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS holds(id TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS completions(id TEXT PRIMARY KEY,evidence TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS completed_previews(id TEXT PRIMARY KEY, snapshot BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS audio_previews(id TEXT PRIMARY KEY, hashes BLOB NOT NULL, checksum BLOB NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS limit_audio_previews AFTER INSERT ON audio_previews BEGIN
+    DELETE FROM audio_previews WHERE rowid <= NEW.rowid - 8192;
+ END;
  CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY,value INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS companion_details(file_id INTEGER PRIMARY KEY,mode INTEGER NOT NULL,source_hash TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,evidence TEXT NOT NULL,plan BLOB NOT NULL);
