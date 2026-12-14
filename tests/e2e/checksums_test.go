@@ -324,7 +324,7 @@ func TestPreviewFingerprintPlanAppliesToNewCopy(t *testing.T) {
 	unchanged(t, f.source, before)
 	fp := checksumTestRead(t, filepath.Join(f.dest, "show", "show.ffp"))
 	const digest = ":4486c1ce3fcbea73ee2293a29fb9e716\n"
-	if want := "01 Opening [intro].flac" + digest + "02 Finale _ Encore.flac" + digest; string(fp) != want {
+	if want := "01 Opening [intro].flac" + digest + "02 Finale } Encore.flac" + digest; string(fp) != want {
 		t.Fatalf("generated Copy fingerprint = %q, want %q", fp, want)
 	}
 }

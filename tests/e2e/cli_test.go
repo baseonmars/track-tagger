@@ -474,7 +474,7 @@ func TestRenameCLIResumesWithoutVisibleAudio(t *testing.T) {
 			audio, err = filepath.Glob(filepath.Join(show, "*.flac"))
 			want := []string{
 				filepath.Join(show, "01 Opening [intro].flac"),
-				filepath.Join(show, "02 Finale _ Encore.flac"),
+				filepath.Join(show, "02 Finale } Encore.flac"),
 			}
 			if err != nil || !reflect.DeepEqual(audio, want) {
 				t.Fatalf("approval lost during retry: %v %v", audio, err)
