@@ -139,7 +139,7 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 
 func (p completedPreview) currentVersion() bool {
 	if p.Version == completedPreviewVersion {
-		return true
+		return !p.Item.incompleteNamesChanged()
 	}
 	// Earlier completed rows skipped the report check for existing FLAC names.
 	if p.Item.RenameFiles {

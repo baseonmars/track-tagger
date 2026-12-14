@@ -47,7 +47,44 @@ func (item Item) renameDestination(path string, t catalog.Track) string {
 	return filepath.Join(filepath.Dir(path), name)
 }
 
+var missingAudioMarker = regexp.MustCompile(`/{2,}`)
+
+// A double slash in a taper's notes marks missing audio. Only expand the
+// marker in the title used for filenames, preserving the original FLAC tag.
+func filenameTitle(title string) string {
+	if !strings.Contains(title, "//") {
+		return title
+	}
+	title = missingAudioMarker.ReplaceAllString(title, "")
+	title = strings.Join(strings.Fields(title), " ")
+	const suffix = "(incomplete)"
+	if title == "" {
+		return suffix
+	}
+	if strings.HasSuffix(strings.ToLower(title), suffix) {
+		return title
+	}
+	return title + " " + suffix
+}
+
+func (item Item) incompleteNamesChanged() bool {
+	if item.MarkIncompleteTitles || !item.RenameFiles {
+		return false
+	}
+	current := item
+	current.MarkIncompleteTitles = true
+	for _, track := range item.Tracks {
+		if strings.Contains(track.Title, "//") && current.ProposedFilename(track) != item.ProposedFilename(track) {
+			return true
+		}
+	}
+	return false
+}
+
 func (item Item) renderFilename(path string, t catalog.Track) string {
+	if item.MarkIncompleteTitles {
+		t.Title = filenameTitle(t.Title)
+	}
 	if item.ContinuousSetNumbering && filenameformat.UsesExplicitNumber(item.FilenameFormat) {
 		return ""
 	}

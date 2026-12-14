@@ -48,6 +48,7 @@ type Item struct {
 	Reviewed              bool          `json:"Reviewed"`
 	AutomaticDiscNumbers  bool          `json:"automatic_disc_numbers,omitempty"` // Freeze automatic numbering in saved plans and reviews.
 	IdentifierSafeNames   bool          `json:"identifier_safe_names,omitempty"`
+	MarkIncompleteTitles  bool          `json:"mark_incomplete_titles,omitempty"`
 	FilenameFormat        string        `json:"filename_format,omitempty"`
 	AddNotesSignature     bool          `json:"add_notes_signature,omitempty"`
 	NotesTarget           string        `json:"notes_target,omitempty"`
@@ -197,12 +198,13 @@ func (e *Engine) scan(browse bool) (Plan, error) {
 	return p, nil
 }
 
+const incompleteTitleReview = "filenames for incomplete tracks have changed. Check the proposed names and save a review before applying"
 const completedReportReview = "this completed recording has outdated report entries. Preview the report changes and save a review to update them"
 
 // decorate uses current saved decisions; callers hold the writer mutex.
 func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	r.RenameFiles = !e.KeepFilenames && !r.PlaybackOnly
-	item := Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, FilenameFormat: e.FilenameFormat()}
+	item := Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, MarkIncompleteTitles: true, FilenameFormat: e.FilenameFormat()}
 	staleReview := false
 	if e.store != nil {
 		var saved Item
@@ -236,6 +238,14 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				item.Status = "needs-review"
 			}
 		}
+	}
+	// Keep the saved track edits, but never apply a different rename under
+	// an earlier approval. Frozen plans retain their original policy.
+	if item.incompleteNamesChanged() {
+		staleReview = true
+		item.MarkIncompleteTitles = true
+		item.Reviewed = false
+		item.ReviewReasons = append(item.ReviewReasons, incompleteTitleReview)
 	}
 	approvedFFP := item.FFP
 	item.AutoFFP = !e.DisableAutoFFP && (!item.hasSavedReview || item.AutoFFP)
@@ -697,11 +707,12 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.Evidence, item.Fingerprint = r.Evidence, r.Fingerprint
 	item.Reviewed, item.Status = true, "ready"
 	item.ReviewReasons = slices.DeleteFunc(item.ReviewReasons, func(reason string) bool {
-		return reason == completedReportReview
+		return reason == completedReportReview || reason == incompleteTitleReview
 	})
 	item.NoShowNotes = false
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.AutomaticDiscNumbers = previous.AutomaticDiscNumbers
+	item.MarkIncompleteTitles = true
 	if item.FilenameFormat != "" && item.FilenameFormat != previous.FilenameFormat {
 		return errors.New("the filename format changed; refresh before reviewing")
 	}
@@ -716,6 +727,10 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.FFP, err = e.planFFP(item, nil, true, ffpStrict)
 	if err != nil {
 		return err
+	}
+	// An unchanged filename policy upgrade alone must not reopen a completed job.
+	if !previous.incompleteNamesChanged() {
+		previous.MarkIncompleteTitles = true
 	}
 	changed := !sameItemProposal(previous, item) || e.checkApprovedFFP(previous.FFP, item.FFP) != nil
 	if item.RenameFiles {
@@ -745,7 +760,7 @@ func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
 		}
 	}
 	r.RenameFiles = !e.KeepFilenames
-	return Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, FilenameFormat: e.FilenameFormat(), AutoFFP: !e.DisableAutoFFP}, nil
+	return Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, MarkIncompleteTitles: true, FilenameFormat: e.FilenameFormat(), AutoFFP: !e.DisableAutoFFP}, nil
 }
 
 func planIDs(p Plan) []string {
@@ -1223,7 +1238,7 @@ func sameTagProposal(a, b catalog.Recording) bool {
 	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
 }
 func sameItemProposal(a, b Item) bool {
-	return a.AutoFFP == b.AutoFFP && a.FFPOnly == b.FFPOnly && a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.AutomaticDiscNumbers == b.AutomaticDiscNumbers && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
+	return a.AutoFFP == b.AutoFFP && a.FFPOnly == b.FFPOnly && a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.AutomaticDiscNumbers == b.AutomaticDiscNumbers && a.MarkIncompleteTitles == b.MarkIncompleteTitles && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
 }
 
 // A parser upgrade may discover additional formats without changing file

@@ -1332,3 +1332,105 @@ func testRenameCompletionWaitsForCleanupAndWatcherRetries(t *testing.T, legacy b
 		requireAbsent(t, legacyBackup)
 	}
 }
+
+func TestIncompleteFilenameMarkers(t *testing.T) {
+	for title, want := range map[string]string{
+		"Opening///":             "Opening (incomplete)",
+		"//Opening":              "Opening (incomplete)",
+		"Re//prise":              "Reprise (incomplete)",
+		"Finale //":              "Finale (incomplete)",
+		"//One // Two//":         "One Two (incomplete)",
+		"//Reprise (Incomplete)": "Reprise (Incomplete)",
+		"//":                     "(incomplete)",
+		"One / Two":              "One / Two",
+	} {
+		if got := filenameTitle(title); got != want {
+			t.Errorf("filenameTitle(%q) = %q, want %q", title, got, want)
+		}
+	}
+}
+
+func TestIncompleteFilenamePreviewAndApply(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, audio, _ := fingerprintRecording(t, mode)
+			e.KeepFilenames = false
+			want := "01 Reprise (incomplete).flac"
+			if mode == Copy {
+				e.filenameFormat.Store("%s %t.%e")
+				want = "s1t01 Reprise (incomplete).flac"
+			}
+			notes := []byte("Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n01. Re//prise\n")
+			if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), notes, 0644); err != nil {
+				t.Fatal(err)
+			}
+			original := checkedHash(t, audio)
+			s := realWeb(t, e, true)
+			_, page := s.recordingPage()
+			form := renderedForm(t, page, "/review")
+			form.Set("rename_files", "yes")
+			if got := s.request(http.MethodPost, "/preview-filenames", form, http.StatusOK); strings.TrimSpace(got) != `["`+want+`"]` {
+				t.Fatalf("preview %q, want %q", got, want)
+			}
+			s.request(http.MethodPost, "/review", form, http.StatusSeeOther)
+			p := fixturePlan(t, e)
+			item := p.Recordings[0]
+			if got := item.ProposedFilename(item.Tracks[0]); got != want {
+				t.Fatalf("proposal %q, want %q", got, want)
+			}
+			jobs, err := e.Apply(p)
+			if err != nil || len(jobs) != 1 {
+				t.Fatalf("apply: %v %v", jobs, err)
+			}
+			dest := e.Source
+			if mode == Copy {
+				dest = e.Destination
+			}
+			target := filepath.Join(dest, want)
+			info, err := media.Inspect(target)
+			if err != nil || info.Tags["TITLE"] != "Re//prise" {
+				t.Fatalf("metadata: %+v %v", info, err)
+			}
+			checkNotesBytes(t, filepath.Join(dest, "notes.txt"), notes)
+			checkNotesBytes(t, item.FFP.Target, []byte(want+":"+toneFingerprint+"\n"))
+			if _, err = e.Undo(jobs[0], true); err != nil {
+				t.Fatal(err)
+			}
+			if checkedHash(t, audio) != original {
+				t.Fatal("original track changed after undo")
+			}
+		})
+	}
+}
+
+func TestIncompleteFilenameLegacyApproval(t *testing.T) {
+	e, _ := engineFixture(t, Write)
+	e.KeepFilenames = false
+	if err := e.OpenStorage(); err != nil {
+		t.Fatal(err)
+	}
+	item := fixturePlan(t, e).Recordings[0]
+	item.MarkIncompleteTitles = false
+	item.Tracks[0].Title = "//Opening"
+	item.Reviewed = true
+	if item.ProposedFilename(item.Tracks[0]) != "01 __Opening.flac" {
+		t.Fatal("legacy plan changed")
+	}
+	if err := e.store.saveReview(item.ID, evidence(item.Recording), item); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := p.Recordings[0]
+	if draft.Status != "needs-review" || draft.Reviewed || draft.ProposedFilename(draft.Tracks[0]) != "01 Opening (incomplete).flac" {
+		t.Fatalf("prior approval was not reopened: %+v", draft)
+	}
+	if err := e.SaveReview(item.ID, draft); err != nil {
+		t.Fatal(err)
+	}
+	if !fixturePlan(t, e).Recordings[0].Reviewed {
+		t.Fatal("new review missing")
+	}
+}
