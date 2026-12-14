@@ -1,12 +1,14 @@
 package app
 
 import (
+	"context"
 	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"track-tagger/internal/catalog"
 	"track-tagger/internal/media"
 )
 
@@ -203,5 +205,87 @@ func TestReviewedFFPRenameRecoversBeforePublishing(t *testing.T) {
 	checkNotesBytes(t, manifest, []byte(text))
 	if checkedHash(t, source) != before {
 		t.Fatal("Undo did not restore original audio")
+	}
+}
+
+func TestFFPInspectReusesOnlyStampedPreviewEvidence(t *testing.T) {
+	_, path := engineFixture(t, DryRun)
+	before, err := media.PreviewFileStamp(path)
+	if err != nil {
+		t.Skipf("file stamps unavailable: %v", err)
+	}
+	ev, err := catalog.Fingerprint(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := Item{checksumPreviewStamps: map[string]media.FileStamp{path: before}}
+	check := func(reused bool) {
+		t.Helper()
+		info, err := item.inspectFFP(path, ev, true)
+		// InspectMetadata does not compute a separate SHA256 over the audio payload.
+		if err != nil || info.FileHash != ev.SHA256 || (info.AudioHash == "") != reused {
+			t.Fatalf("want reuse %v, file hash %q, audio hash %q, error %v", reused, info.FileHash, info.AudioHash, err)
+		}
+	}
+	check(true)
+	before.ChangeTime++
+	item.checksumPreviewStamps[path] = before
+	check(false)
+	item.checksumPreviewStamps = nil
+	check(false)
+}
+
+func TestChecksumPreviewRejectsReplacementAfterFreshHash(t *testing.T) {
+	e, path := engineFixture(t, DryRun)
+	manifest := "t01.flac:" + fixtureFFPChecksum + "\n"
+	writeFFPFixture(t, path, manifest)
+	notes := filepath.Join(e.Source, "notes.txt")
+	original, err := os.ReadFile(notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(notes, append(original, []byte("\nFLAC fingerprints:\n"+manifest)...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	item := fixturePlan(t, e).Recordings[0]
+	v := scopedReview(item)
+	v.RenameFiles = true
+	w := WebBackend{E: e}
+	preview, err := w.PreviewChecksums(context.Background(), item.ID, v)
+	if err != nil || preview.Blocker != "" || !strings.Contains(preview.Changes, "checksums.ffp") || !strings.Contains(preview.Changes, "notes.txt") {
+		t.Fatalf("initial preview: %+v, %v", preview, err)
+	}
+	// Keep the same STREAMINFO, size and modification time but swap the
+	// payload between this request's full hash and its report checks.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-1] ^= 1
+	replacement := filepath.Join(filepath.Dir(e.Source), "replacement.flac")
+	if err = os.WriteFile(replacement, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chtimes(replacement, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	e.strictFingerprint = func(p string) (catalog.Evidence, error) {
+		ev, err := catalog.Fingerprint(p)
+		if err == nil && p == path {
+			err = media.Replace(replacement, path)
+		}
+		return ev, err
+	}
+	preview, err = w.PreviewChecksums(context.Background(), item.ID, v)
+	if err != nil || !strings.Contains(preview.Blocker, "FLAC changed while checking fingerprint") {
+		t.Fatalf("changed audio accepted after hashing: %+v, %v", preview, err)
+	}
+	e.strictFingerprint = nil
+	if _, err = w.PreviewChecksums(context.Background(), item.ID, v); err == nil || !strings.Contains(err.Error(), "inputs changed") {
+		t.Fatalf("subsequent preview did not freshly validate: %v", err)
 	}
 }

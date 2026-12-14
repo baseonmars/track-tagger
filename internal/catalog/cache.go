@@ -57,6 +57,17 @@ func (c *BrowseCache) FingerprintContext(ctx context.Context, path string) (Evid
 	return ev, nil
 }
 
+// SeedAudioHash restores a preview hint. FingerprintStampedContext rechecks
+// the current file identity before returning even an exact stamp match.
+func (c *BrowseCache) SeedAudioHash(path string, stamp media.FileStamp, digest string) {
+	if c.stamped == nil {
+		c.stamped = make(map[string]stampedEvidence)
+	}
+	if _, ok := c.stamped[path]; !ok {
+		c.stamped[path] = stampedEvidence{stamp, Evidence{Path: path, Size: stamp.Size, ModTime: stamp.ModTime, SHA256: digest}}
+	}
+}
+
 // FingerprintStamped uses the same filesystem identity as a persisted
 // completed preview, including change time when the filesystem exposes it.
 func (c *BrowseCache) FingerprintStamped(path string) (Evidence, error) {

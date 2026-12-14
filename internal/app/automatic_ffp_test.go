@@ -312,3 +312,62 @@ func TestCurrentFingerprintRefusesUnverifiableStreamInfo(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomaticFFPReusesOnlyFreshlyMatchedAudio(t *testing.T) {
+	e, item, audio := ffpFixture(t)
+	clear(audio[26:42]) // A missing STREAMINFO fingerprint is allowed for creation.
+	path := ffpFixtureFile(t, &item, "t01.flac", audio)
+	item.Tracks = []catalog.Track{{Path: path}}
+	sha := item.Evidence[0].SHA256
+	if _, err := e.planFFP(item, nil, true, ffpBrowse); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.pcmProofs.lookup(sha); ok {
+		t.Fatal("browse seeded a decoded checksum")
+	}
+	for _, mode := range []ffpValidation{ffpScan, ffpStrict} {
+		plan, err := e.planFFP(item, nil, true, mode)
+		if err != nil || plan == nil || string(plan.Replacement) != "t01.flac:"+toneFingerprint+"\n" {
+			t.Fatalf("plan %v, error %v", plan, err)
+		}
+		proof, ok := e.pcmProofs.lookup(sha)
+		if !ok || fmt.Sprintf("%x", proof.pcmMD5) != toneFingerprint {
+			t.Fatalf("missing decoded checksum for %s", sha)
+		}
+	}
+	proof, _ := e.pcmProofs.lookup(sha)
+	proof.requireHeaderChecksum = true
+	if err := e.pcmProofs.verify(path, proof); err == nil {
+		t.Fatal("creation proof satisfied a mandatory header check")
+	}
+	wrong := proof.pcmMD5
+	wrong[0] ^= 1
+	if _, err := e.pcmProofs.checksum(path, sha, &wrong); err == nil {
+		t.Fatal("ignored a conflicting independent fingerprint")
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio[len(audio)-1] ^= 1
+	if err := os.WriteFile(path, audio, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.planFFP(item, nil, true, ffpStrict); err == nil || !strings.Contains(err.Error(), "encoded FLAC changed") {
+		t.Fatalf("stale scan evidence after same-size, same-time edit: %v", err)
+	}
+	current, err := catalog.Fingerprint(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.Evidence[0] = current
+	if _, err := e.planFFP(item, nil, true, ffpStrict); err == nil || !strings.Contains(err.Error(), "CRC-16") {
+		t.Fatalf("corrupt frame on fresh scan: %v", err)
+	}
+	if _, ok := e.pcmProofs.lookup(current.SHA256); ok {
+		t.Fatal("cached failed verification")
+	}
+}

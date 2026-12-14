@@ -60,6 +60,7 @@ type Item struct {
 	pendingRecovery       string
 	renameBlocked         error
 	pcmProofs             *pcmVerificationCache
+	checksumPreviewStamps map[string]media.FileStamp
 }
 type Plan struct {
 	Version    int
@@ -637,6 +638,10 @@ func (e *Engine) recordingPath(id string) (string, error) {
 	return "", errors.New("recording not found")
 }
 func (e *Engine) strictRecording(id, path string) (catalog.Recording, error) {
+	return e.strictRecordingWithInventory(id, path, nil)
+}
+
+func (e *Engine) strictRecordingWithInventory(id, path string, observe func([]string, bool)) (catalog.Recording, error) {
 	if err := safePath(e.Source, path); err != nil {
 		return catalog.Recording{}, err
 	}
@@ -644,7 +649,7 @@ func (e *Engine) strictRecording(id, path string) (catalog.Recording, error) {
 	if fingerprint == nil {
 		fingerprint = catalog.Fingerprint
 	}
-	r, err := e.DatePolicy().Validate(e.Source, catalog.Discovery{ID: id, Path: path}, fingerprint)
+	r, err := e.DatePolicy().ValidateWithInventory(e.Source, catalog.Discovery{ID: id, Path: path}, fingerprint, observe)
 	if err != nil {
 		return r, err
 	}

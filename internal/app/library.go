@@ -318,8 +318,14 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 		}
 		var r catalog.Recording
 		var stampInputs func([]string, bool) map[string]media.FileStamp
-		if canCache {
-			stampInputs = completedInputStamps
+		var savedAudio map[string]audioPreviewHash
+		if canCache && !cached && hook == nil {
+			savedAudio = e.store.loadAudioPreview(ctx, d.ID)
+			stampInputs = func(paths []string, symlinks bool) map[string]media.FileStamp {
+				stamps := completedInputStamps(paths, symlinks)
+				e.restoreAudioPreview(stamps, savedAudio)
+				return stamps
+			}
 		}
 		// Notes may already have been parsed before a later track changed.
 		// Retry the entire recording once with a fresh inventory.
@@ -374,6 +380,8 @@ func (e *Engine) validateLibrary(ctx context.Context, generation uint64, hook fu
 				e.mu.Lock()
 				e.rememberCompleted(ctx, state, inputs, item, row)
 				e.mu.Unlock()
+			} else if hook == nil && inputs != nil && err == nil && (item.Status == "ready" || item.Status == "needs-review") {
+				e.store.rememberAudioPreview(ctx, inputs, r, savedAudio)
 			}
 		}
 		row.DiscoveredTrackCount = rows[i].DiscoveredTrackCount

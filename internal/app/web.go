@@ -433,7 +433,26 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 	if err := ctx.Err(); err != nil {
 		return preview, err
 	}
-	base, err := e.recording(id)
+	path, err := e.recordingPath(id)
+	if err != nil {
+		return preview, err
+	}
+	// Collect file identities before this request hashes the recording. Only
+	// the draft below gets these stamps, never a saved review or apply plan.
+	stamps := make(map[string]media.FileStamp)
+	base, err := e.strictRecordingWithInventory(id, path, func(paths []string, symlinks bool) {
+		if symlinks {
+			return
+		}
+		for _, p := range paths {
+			if !catalog.CanTag(p) {
+				continue
+			}
+			if stamp, err := media.PreviewFileStamp(p); err == nil {
+				stamps[p] = stamp
+			}
+		}
+	})
 	if err != nil {
 		return preview, err
 	}
@@ -466,6 +485,7 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 	item.FilenameDateEvidence = base.FilenameDateEvidence
 	item.AutomaticChecksums = !e.DisableAutomaticChecksums
 	item.pcmProofs = &e.pcmProofs
+	item.checksumPreviewStamps = stamps
 	item.Reviewed = true // Evaluate the draft as it would be applied after approval.
 	item.AutoFFP = !e.DisableAutoFFP && (v.Approve || !ffpNeedsNewApproval(previous))
 	item.FFP, err = e.planFFP(item, nil, true, ffpStrict)

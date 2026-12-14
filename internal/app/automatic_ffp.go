@@ -350,7 +350,7 @@ func buildFFP(item Item, outputs []renameOutput, references map[string]string, o
 			if prior, ok := old[output.Source]; ok {
 				expected = &prior
 			}
-			checksum, err = media.VerifiedPCMChecksum(output.Source, hashes[output.Source], expected)
+			checksum, err = item.pcmProofs.checksum(output.Source, hashes[output.Source], expected)
 		} else {
 			var info media.Info
 			info, err = media.InspectMetadata(output.Source)
