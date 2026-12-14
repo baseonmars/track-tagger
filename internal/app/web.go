@@ -219,7 +219,7 @@ func (w WebBackend) SaveReview(ctx context.Context, id string, v webui.Review) e
 }
 
 func submittedItem(base catalog.Recording, v webui.Review) (Item, error) {
-	r := Item{Recording: base, CleanupMD5: v.CleanupMD5, FilenameFormat: effectiveFilenameFormat(v.FilenameFormat)}
+	r := Item{Recording: base, MarkIncompleteTitles: true, CleanupMD5: v.CleanupMD5, FilenameFormat: effectiveFilenameFormat(v.FilenameFormat)}
 	// The discovery result remains the authority for allowed track paths.
 	r.Tracks = append([]catalog.Track(nil), base.Tracks...)
 
