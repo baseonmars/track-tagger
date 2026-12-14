@@ -54,13 +54,13 @@ func (e *Engine) invalidateLibrary() { e.invalidateRecordings() }
 // The watcher keeps a refresh pending until it can observe the completed
 // pass. Check and schedule under one lock so a concurrent review refresh
 // cannot be cancelled between the two operations.
-func (e *Engine) refreshIdleLibrary() bool {
+func (e *Engine) refreshIdleLibrary(ids ...string) bool {
 	e.libraryMu.Lock()
 	defer e.libraryMu.Unlock()
 	if !e.library.started || e.library.stopped || e.library.status.Phase == "validating" {
 		return false
 	}
-	e.invalidateRecordingsLocked()
+	e.invalidateRecordingsLocked(ids...)
 	return true
 }
 

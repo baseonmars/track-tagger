@@ -62,6 +62,20 @@ func (e *watchEntry) ready(now time.Time, settle time.Duration) bool {
 	return !e.done && !now.Before(e.since.Add(settle)) && !now.Before(e.retryAfter)
 }
 
+// A modification time can trigger validation, but only the watch schedule
+// determines when the observed inputs have been stable long enough to write.
+func (item *Item) dueForSettleCheck(now time.Time, settle time.Duration) bool {
+	if item.Status != "waiting" || !item.settlingOnly || len(item.Evidence) == 0 {
+		return false
+	}
+	for _, ev := range item.Evidence {
+		if now.Before(time.Unix(0, ev.ModTime).Add(settle)) {
+			return false
+		}
+	}
+	return true
+}
+
 // Watch recursively watches local directories, with periodic reconciliation for
 // missed events. Polling is an explicit backend and the fallback after watcher
 // failures. Every recording must be observed unchanged for the settle interval.
@@ -144,11 +158,12 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 		lastLibraryError = status.Error
 		return status, items
 	}
-	process := func(now time.Time, items []Item, complete bool) {
+	process := func(now time.Time, items []Item, complete bool) []string {
+		var settled []string
 		present := map[string]bool{}
 		for _, item := range items {
 			if ctx.Err() != nil {
-				return
+				return nil
 			}
 			present[item.ID] = true
 			if item.Status == "loading" || item.Status == "validating" {
@@ -156,6 +171,9 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 			}
 			entry := schedule.observe(item, now)
 			if item.Status != "ready" {
+				if complete && item.dueForSettleCheck(now, settle) {
+					settled = append(settled, item.ID)
+				}
 				continue
 			}
 			// Applying invalidates the snapshot. Let the current scan publish
@@ -176,7 +194,7 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 			}
 			select {
 			case <-ctx.Done():
-				return
+				return nil
 			default:
 			}
 			err := (WebBackend{E: e}).applySelection(ctx, item.ID, func(current Item) error {
@@ -211,6 +229,7 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 				}
 			}
 		}
+		return settled
 	}
 	e.startBrowsing()
 	lastScan = time.Now()
@@ -271,9 +290,17 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 				}
 				continue
 			}
-			process(now, items, status.Phase == "ready")
-			if due && status.Phase != "validating" && ctx.Err() == nil && e.refreshIdleLibrary() {
-				lastScan = now
+			settled := process(now, items, status.Phase == "ready")
+			if status.Phase == "validating" || ctx.Err() != nil {
+				continue
+			}
+			if due {
+				if e.refreshIdleLibrary() {
+					lastScan = now
+				}
+			} else if len(settled) > 0 {
+				// Recheck all due rows together without postponing reconciliation.
+				e.refreshIdleLibrary(settled...)
 			}
 		}
 	}

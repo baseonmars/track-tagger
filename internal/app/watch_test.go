@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"track-tagger/internal/catalog"
@@ -194,4 +195,60 @@ func TestWatchLetsSlowValidationFinishBeforeApplyingOrRefreshing(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWatchRechecksOnlySettledRecordings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, ds := libraryFixture(t, 4)
+		e.Settle = 3 * time.Second
+		start := time.Now()
+		e.library.validate = func(ctx context.Context, d catalog.Discovery) (catalog.Recording, error) {
+			r := libraryRecording(d, "initial")
+			if time.Now().After(start) {
+				r.Fingerprint = "refreshed"
+			}
+			latest := start
+			switch d.ID {
+			case ds[2].ID:
+				latest = start.Add(time.Minute)
+			case ds[3].ID:
+				r.Status = "waiting" // Requires more than elapsed time.
+			}
+			r.Evidence = []catalog.Evidence{{ModTime: start.Add(-time.Second).UnixNano()}, {ModTime: latest.UnixNano()}}
+			return r, nil
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() {
+			if err := e.Watch(ctx, true, time.Hour, nil); err != nil {
+				t.Error(err)
+			}
+		}()
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		status, items := e.librarySnapshot()
+		for _, item := range items {
+			if item.Fingerprint != "initial" || item.Status != "waiting" {
+				t.Fatalf("rechecked before the newest input settled: %+v", item)
+			}
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		after, items := e.librarySnapshot()
+		for i, item := range items {
+			if i < 2 && (item.Fingerprint != "refreshed" || item.Status == "waiting") ||
+				i >= 2 && (item.Fingerprint != "initial" || item.Status != "waiting") {
+				t.Fatalf("unexpected recheck for item %d (%s, %s)", i, item.Status, item.Fingerprint)
+			}
+		}
+		if after.Phase != "ready" || after.Generation == status.Generation {
+			t.Fatalf("no completed refresh: %+v", after)
+		}
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		if next, _ := e.librarySnapshot(); next.Generation != after.Generation {
+			t.Fatal("repeated refresh before another deadline")
+		}
+	})
 }
