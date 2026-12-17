@@ -204,7 +204,10 @@ func updateLauncherScrollRange() {
 	scrollTo(scrollPosition)
 }
 
-func launcherSessionRows() (consequenceY, messageY, detailsY int) {
+const previewWorkflowLabel = 61
+const previewWorkflowHeight = 48
+
+func launcherSessionRows() (consequenceY, workflowY, messageY, detailsY int) {
 	consequenceY = 176
 	if checked(5) {
 		consequenceY += 64
@@ -218,6 +221,10 @@ func launcherSessionRows() (consequenceY, messageY, detailsY int) {
 		if checked(5) {
 			messageY += 30
 		}
+	}
+	workflowY = messageY
+	if !checked(5) && !checked(6) {
+		messageY += previewWorkflowHeight + 6
 	}
 	detailsY = messageY + 8
 	if get(21) != "" {
@@ -233,7 +240,7 @@ func launcherBodyHeight() int {
 		}
 		return 439
 	}
-	_, _, detailsY := launcherSessionRows()
+	_, _, _, detailsY := launcherSessionRows()
 	if details {
 		return detailsY + 140
 	}
@@ -851,6 +858,8 @@ func refreshLauncherLayout() {
 		consequence = "Tag eligible originals after files settle. This changes files in the music folder."
 		title = "Update originals session"
 	}
+	set(previewWorkflowLabel, "Save review keeps Preview running. To apply changes, click Stop.\r\n"+
+		"Choose Copy to another folder or Update originals, then start again.")
 	set(10, label)
 	set(33, consequence)
 	formatEffect := func(id int, label string) string {
@@ -877,6 +886,7 @@ func refreshLauncherLayout() {
 	show(!settings && !running, 30, 1, 3, 31, 4, 5, 6, 33)
 	show(!settings && !running && copyMode, 32, 2, 8)
 	show(!settings && !running && (copyMode || writeMode), 53)
+	show(!settings && !copyMode && !writeMode, previewWorkflowLabel)
 	show(!settings && running, 54, 55)
 	show(!settings && running && copyMode, 56)
 	show(!settings, 15)
@@ -889,9 +899,10 @@ func refreshLauncherLayout() {
 	show(settings && checked(18), 34, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel, 35, filenameFormatStatusLabel)
 
 	// Keep the explanation next to its mode and the local URL next to the running paths.
-	consequenceY, messageY, detailsY := launcherSessionRows()
+	consequenceY, workflowY, messageY, detailsY := launcherSessionRows()
 	for _, line := range []struct{ id, x, y int }{
-		{33, 22, consequenceY}, {53, 22, consequenceY + 35}, {21, 22, messageY},
+		{33, 22, consequenceY}, {53, 22, consequenceY + 35},
+		{previewWorkflowLabel, 22, workflowY}, {21, 22, messageY},
 		{22, 22, detailsY}, {13, 580, detailsY + 99},
 	} {
 		call(user, "SetWindowPos", controls[line.id], 0, launcherPixels(line.x), launcherPixels(line.y)-scrollPosition, 0, 0, 0x15)
@@ -989,6 +1000,7 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	add(54, "STATIC", "", 0x80, 22, 18, 698, 24)
 	add(55, "STATIC", "", 0x4080, 22, 52, 698, 24)
 	add(56, "STATIC", "", 0x4080, 22, 82, 698, 24)
+	add(previewWorkflowLabel, "STATIC", "", 0x80, 22, 0, 698, previewWorkflowHeight)
 	add(21, "EDIT", "", 0xa10804, 22, 296, 698, 44)
 	add(22, "EDIT", "", 0xa10844, 22, 346, 698, 90)
 	add(13, "BUTTON", "Copy details", 0x10000, 580, 443, 140, 30)
