@@ -50,6 +50,7 @@ type Item struct {
 	IdentifierSafeNames   bool          `json:"identifier_safe_names,omitempty"`
 	MarkIncompleteTitles  bool          `json:"mark_incomplete_titles,omitempty"`
 	MarkSegueTitles       bool          `json:"mark_segue_titles,omitempty"`
+	CleanFilenameTitles   bool          `json:"clean_filename_titles,omitempty"`
 	FilenameFormat        string        `json:"filename_format,omitempty"`
 	AddNotesSignature     bool          `json:"add_notes_signature,omitempty"`
 	NotesTarget           string        `json:"notes_target,omitempty"`
@@ -201,13 +202,13 @@ func (e *Engine) scan(browse bool) (Plan, error) {
 	return p, nil
 }
 
-const titleFilenameReview = "filenames for tracks with //, > or -> markers have changed. Check the proposed names and save a review before applying"
+const titleFilenameReview = "filename rules for track titles have changed. Check the proposed names and save a review before applying"
 const completedReportReview = "this completed recording has outdated report entries. Preview the report changes and save a review to update them"
 
 // decorate uses current saved decisions; callers hold the writer mutex.
 func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	r.RenameFiles = !e.KeepFilenames && !r.PlaybackOnly
-	item := Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, MarkIncompleteTitles: true, MarkSegueTitles: true, FilenameFormat: e.FilenameFormat()}
+	item := Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, MarkIncompleteTitles: true, MarkSegueTitles: true, CleanFilenameTitles: true, FilenameFormat: e.FilenameFormat()}
 	staleReview := false
 	if e.store != nil {
 		var saved Item
@@ -246,7 +247,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 	// an earlier approval. Frozen plans retain their original policy.
 	if item.titleFilenamesChanged() {
 		staleReview = true
-		item.MarkIncompleteTitles, item.MarkSegueTitles = true, true
+		item.useCurrentFilenameTitles()
 		item.Reviewed = false
 		item.ReviewReasons = append(item.ReviewReasons, titleFilenameReview)
 	}
@@ -721,7 +722,7 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	item.NoShowNotes = false
 	item.IdentifierSafeNames = previous.IdentifierSafeNames
 	item.AutomaticDiscNumbers = previous.AutomaticDiscNumbers
-	item.MarkIncompleteTitles, item.MarkSegueTitles = true, true
+	item.useCurrentFilenameTitles()
 	if item.FilenameFormat != "" && item.FilenameFormat != previous.FilenameFormat {
 		return errors.New("the filename format changed; refresh before reviewing")
 	}
@@ -739,7 +740,7 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	}
 	// An unchanged filename policy upgrade alone must not reopen a completed job.
 	if !previous.titleFilenamesChanged() {
-		previous.MarkIncompleteTitles, previous.MarkSegueTitles = true, true
+		previous.useCurrentFilenameTitles()
 	}
 	changed := !sameItemProposal(previous, item) || e.checkApprovedFFP(previous.FFP, item.FFP) != nil
 	if item.RenameFiles {
@@ -769,7 +770,7 @@ func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
 		}
 	}
 	r.RenameFiles = !e.KeepFilenames
-	return Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, MarkIncompleteTitles: true, MarkSegueTitles: true, FilenameFormat: e.FilenameFormat(), AutoFFP: !e.DisableAutoFFP}, nil
+	return Item{Recording: r, AutomaticDiscNumbers: true, IdentifierSafeNames: true, MarkIncompleteTitles: true, MarkSegueTitles: true, CleanFilenameTitles: true, FilenameFormat: e.FilenameFormat(), AutoFFP: !e.DisableAutoFFP}, nil
 }
 
 func planIDs(p Plan) []string {
@@ -1247,7 +1248,7 @@ func sameTagProposal(a, b catalog.Recording) bool {
 	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
 }
 func sameItemProposal(a, b Item) bool {
-	return a.AutoFFP == b.AutoFFP && a.FFPOnly == b.FFPOnly && a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.AutomaticDiscNumbers == b.AutomaticDiscNumbers && a.MarkIncompleteTitles == b.MarkIncompleteTitles && a.MarkSegueTitles == b.MarkSegueTitles && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
+	return a.AutoFFP == b.AutoFFP && a.FFPOnly == b.FFPOnly && a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.AutomaticDiscNumbers == b.AutomaticDiscNumbers && a.MarkIncompleteTitles == b.MarkIncompleteTitles && a.MarkSegueTitles == b.MarkSegueTitles && a.CleanFilenameTitles == b.CleanFilenameTitles && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget
 }
 
 // A parser upgrade may discover additional formats without changing file

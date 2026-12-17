@@ -236,7 +236,7 @@ func New(cfg Config, backend Backend) (http.Handler, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	t, err := template.New("index.html").Funcs(template.FuncMap{"base": displayBase, "title": recordingTitle, "status": statusLabel, "issues": issueSummary, "action": recordingAction, "performerReview": performerReview, "googleSearchURL": googleSearchURL, "artworkURL": artworkURL}).ParseFS(assets, "assets/index.html")
+	t, err := template.New("index.html").Funcs(template.FuncMap{"base": displayBase, "title": recordingTitle, "folder": relativeDisplayPath, "status": statusLabel, "issues": issueSummary, "action": recordingAction, "performerReview": performerReview, "googleSearchURL": googleSearchURL, "artworkURL": artworkURL}).ParseFS(assets, "assets/index.html")
 	if err != nil {
 		return nil, err
 	}

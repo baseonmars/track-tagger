@@ -96,3 +96,6 @@ html[data-layout=compact] main:has(#recording-library)>.intro{margin:0 0 6px;fon
 .compact-review #artwork-preview img { max-height:9rem; }
 
 #pending-recovery{overflow-wrap:anywhere}
+
+.review-navigation{display:flex;flex-wrap:wrap;gap:.5rem 1.2rem}
+.recording-folder{color:var(--muted);font-size:.8rem;margin:.35rem 0;overflow-wrap:anywhere}

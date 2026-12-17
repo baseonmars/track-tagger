@@ -175,3 +175,41 @@ func TestRecordingOffersCompanionPreviewForMissingFFP(t *testing.T) {
 		}
 	}
 }
+
+func TestPairedRecordingReviewNavigation(t *testing.T) {
+	for _, tc := range []struct{ folder, title string }{
+		{"Artist/Show-16bit", "Artist/Show-16bit · Shared album · Track Tagger"},
+		{`Artist\Show-24bit`, "Artist/Show-24bit · Shared album · Track Tagger"},
+		{`C:\private\Show-24bit`, "Shared album · Track Tagger"},
+	} {
+		t.Run(tc.folder, func(t *testing.T) {
+			b := &fakeBackend{recording: &Recording{
+				ID: "show", RelativePath: tc.folder, Fingerprint: "source",
+				Metadata: map[string]string{"ALBUM": "Shared album"},
+			}}
+			h, err := New(Config{}, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/recording?id=show", nil))
+			body := w.Body.String()
+			for _, want := range []string{
+				"<title>" + tc.title + "</title>",
+				`href="/" target="_blank" rel="noopener">Open another recording (new tab)</a>`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("review missing %q", want)
+				}
+			}
+			folder, hasFolder := strings.CutSuffix(tc.title, " · Shared album · Track Tagger")
+			if hasFolder {
+				if !strings.Contains(body, `class="recording-folder">`+folder+"</p>") {
+					t.Errorf("review missing visible folder %q", folder)
+				}
+			} else if strings.Contains(body, tc.folder) || strings.Contains(body, `class="recording-folder"`) {
+				t.Error("review exposed an absolute display path")
+			}
+		})
+	}
+}
