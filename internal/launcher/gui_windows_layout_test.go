@@ -18,9 +18,12 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 	for _, dpi := range []int{96, 120} {
 		t.Run(fmt.Sprintf("%d_DPI", dpi), func(t *testing.T) {
 			createNativeLayoutFixture(t, dpi, 820)
+			check(18, true)
+			selectNativeSettings()
 			set(filenameFormatExampleLabel, filenameFormatExample(filenameformat.Default))
+			set(filenameFormatStatusLabel, "Filename format saved.")
 
-			ids := []int{1, 2, 3, 8, 7, 9, 17, 18, 19, autoFFPCheckbox, 33, 34, 35, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel}
+			ids := []int{7, 9, 17, 18, 19, autoFFPCheckbox, 34, 35, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel, filenameFormatStatusLabel}
 			bounds := make(map[int]rect, len(ids))
 			for _, id := range ids {
 				control := controls[id]
@@ -46,9 +49,8 @@ func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 				// Leave room for the native button border and text padding.
 				requireNativeControlTextFits(t, id, int32(12*dpi/96), false)
 			}
-			requireNativeControlTextFits(t, 33, 0, true)
-			requireNativeControlTextFits(t, 35, 0, true)
-			for _, id := range []int{34, filenameFormatExampleLabel} {
+			requireNativeControlTextFits(t, 35, int32(12*dpi/96), false)
+			for _, id := range []int{34, filenameFormatExampleLabel, filenameFormatStatusLabel} {
 				requireNativeControlTextFits(t, id, 0, false)
 			}
 			for _, format := range []string{"%d - %n %t.%e", "%s %t.%e"} {
@@ -108,6 +110,9 @@ func TestNativeLauncherFilenameDraft(t *testing.T) {
 	}
 	call(user, "SendMessageW", win, 0x111, filenameFormatReset, controls[filenameFormatReset]) // WM_COMMAND / BN_CLICKED
 	requireSample("Sample filename: 01 Morning Dew.flac")
+	if got := get(filenameFormatStatusLabel); got != "Filename format saved." {
+		t.Fatalf("restore feedback = %q", got)
+	}
 	if got := get(filenameFormatEdit); got != filenameformat.Default {
 		t.Fatalf("restored field = %q, want %q", got, filenameformat.Default)
 	}
@@ -116,33 +121,62 @@ func TestNativeLauncherFilenameDraft(t *testing.T) {
 	}
 }
 
-func TestNativeLauncherScrollReachesControlsAt125Percent(t *testing.T) {
-	createNativeLayoutFixture(t, 120, 420)
-	updateLauncherScrollRange()
-	if scrollMaximum <= 0 {
-		t.Fatal("short launcher viewport did not make its contents scrollable")
-	}
-	var client rect
-	var origin point
-	if call(user, "GetClientRect", win, unsafe.Pointer(&client)) == 0 ||
-		call(user, "ClientToScreen", win, unsafe.Pointer(&origin)) == 0 {
-		t.Fatal("failed to locate the launcher viewport")
-	}
-	before := nativeControlRect(t, controls[16])
-	if before.top < origin.y+client.bottom {
-		t.Fatal("test viewport needs to start with Help below the visible area")
-	}
+func selectNativeSettings() {
+	call(user, "SendMessageW", controls[50], 0x130c, 1, 0) // TCM_SETCURSEL
+	refreshLauncherLayout()
+}
 
+func TestNativeLauncherScrollKeepsFooterAt125Percent(t *testing.T) {
+	createNativeLayoutFixture(t, 120, 420)
+	set(1, t.TempDir())
+	check(18, true)
+	refreshLauncherLayout()
+	visible := func(id int) bool {
+		return call(user, "GetWindowLongW", controls[id], -16)&0x10000000 != 0
+	}
+	if !visible(10) || visible(2) {
+		t.Fatal("Preview should show Start and hide the copy destination")
+	}
+	call(user, "SendMessageW", win, 0x111, 5, controls[5])
+	if !visible(2) || call(user, "IsWindowEnabled", controls[10]) != 0 {
+		t.Fatal("Copy should show the destination and require it before enabling Start")
+	}
+	set(2, t.TempDir())
+	if call(user, "IsWindowEnabled", controls[10]) == 0 {
+		t.Fatal("Copy should enable Start once both paths are entered")
+	}
+	selectNativeSettings()
+	if visible(1) || visible(10) || !visible(closeActionCombo) || scrollMaximum <= 0 {
+		t.Fatal("short Settings viewport should be scrollable and hide session inputs")
+	}
+	oldBusy := busy
+	busy = true // Starting, with no service or file mutations.
+	t.Cleanup(func() { busy = oldBusy })
+	refresh()
+	if !visible(11) || call(user, "IsWindowEnabled", controls[11]) == 0 {
+		t.Fatal("Stop should stay visible and enabled in Settings while starting")
+	}
+	stopBefore := nativeControlRect(t, controls[11])
+	statusBefore := nativeControlRect(t, controls[20])
+	pane := nativeControlRect(t, launcherPane)
+	closeBefore := nativeControlRect(t, controls[closeActionCombo])
+	if closeBefore.top < pane.bottom {
+		t.Fatal("test viewport needs to start with the close setting below the visible area")
+	}
 	scrollTo(scrollMaximum)
-	for _, id := range []int{10, 11, 12, 14, 15, 16} {
-		bounds := nativeControlRect(t, controls[id])
-		if bounds.top < origin.y || bounds.bottom > origin.y+client.bottom {
-			t.Errorf("control %d (%q) is outside the viewport after scrolling to the bottom", id, get(id))
-		}
+	closeAfter := nativeControlRect(t, controls[closeActionCombo])
+	if closeAfter.top < pane.top || closeAfter.bottom > pane.bottom {
+		t.Fatal("settings were not reachable by scrolling")
+	}
+	if status := nativeControlRect(t, controls[20]); status != statusBefore || status.top < pane.bottom {
+		t.Fatal("status moved while scrolling Settings or overlapped the viewport")
+	}
+	if stop := nativeControlRect(t, controls[11]); stop != stopBefore || stop.top < pane.bottom {
+		t.Fatal("Stop moved while scrolling Settings or overlapped the viewport")
 	}
 	scrollTo(0)
-	if after := nativeControlRect(t, controls[16]); before != after {
-		t.Fatalf("scrolling back did not restore the original Help position: before=%+v after=%+v", before, after)
+	if got := nativeControlRect(t, controls[closeActionCombo]); got != closeBefore {
+		t.Fatalf("scrolling did not restore Settings position: got %+v, want %+v", got, closeBefore)
 	}
 }
 
@@ -151,6 +185,7 @@ func createNativeLayoutFixture(t *testing.T, dpi, height int) {
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
 	oldWindow, oldControls, oldScale := win, controls, scale
+	oldPane := launcherPane
 	oldPosition, oldMaximum := scrollPosition, scrollMaximum
 	oldDetails, oldConfig := details, config
 	// Keep the forced test scale independent of the runner's desktop scale.
@@ -161,18 +196,20 @@ func createNativeLayoutFixture(t *testing.T, dpi, height int) {
 	t.Cleanup(func() { call(user, "SetThreadDpiAwarenessContext", oldDPIContext) })
 	t.Cleanup(func() {
 		win, controls, scale = oldWindow, oldControls, oldScale
+		launcherPane = oldPane
 		scrollPosition, scrollMaximum = oldPosition, oldMaximum
 		details, config = oldDetails, oldConfig
 	})
 	scale = float64(dpi) / 96
 	controls = map[int]uintptr{}
 	scrollPosition, scrollMaximum = 0, 0
+	launcherPane = 0
 	details, config = false, defaultSettings()
 	instance := call(kernel, "GetModuleHandleW", 0)
 	className := wide("TrackTaggerLauncherLayoutTest")
 	class := wc{
 		proc: syscall.NewCallback(func(window uintptr, message uint32, w, l uintptr) uintptr {
-			if message == 0x111 && l != 0 && (l == controls[filenameFormatEdit] || l == controls[filenameFormatReset]) {
+			if message == 0x111 && l != 0 {
 				return proc(window, message, w, l)
 			}
 			return call(user, "DefWindowProcW", window, uintptr(message), w, l)

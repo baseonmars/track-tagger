@@ -15,23 +15,30 @@ An upgrade replaces program files while retaining your settings and application 
 
 ## Choose folders and mode
 
-Launch **Track Tagger** from the Start menu. On first launch, choose the music folder and select **Preview**, **Copy to another folder**, or **Update originals**; Preview is selected initially. Copy requires a destination. The app saves the current folders, mode, and polling setting when you press Start or Quit. On later ordinary launches, the last saved choices are restored and processing stays stopped until you press Start.
+Launch **Track Tagger** from the Start menu. In **Session**, choose a music folder and select **Preview**, **Copy to another folder**, or **Update originals**. Preview is selected initially. Choosing Copy shows the destination field. The app saves folders, mode, and polling when you start or quit. Ordinary launches restore those choices and wait for you to start processing.
+
+<details>
+<summary>Windows Copy mode screenshot</summary>
+
+![Track Tagger on Windows with Copy to another folder selected and the destination field visible](images/windows-copy.png)
+
+</details>
 
 Open **Help** in the desktop app for the illustrated offline manual, even when processing is stopped. The running browser interface has the same guide at **Help**, alongside Recordings and History & undo.
 
-The app checks GitHub for the latest stable release at startup when **Check automatically at startup** is enabled (the default). Click **Check for updates** to check at another time. These checks retrieve public release information only; Track Tagger does not send music paths, audio, settings, or review data. After an update is found, click **Release notes** to review it. Click **Install update** and confirm to download the matching x64 or ARM64 installer and verify it against `SHA256SUMS`. Track Tagger safely stops active work and reopens the native launcher visibly after installation. If processing was running when it stopped for the update, it resumes with the saved mode, folders, and polling setting. The resumed launch does not open a browser tab; click **Open browser** to return to the review page. If processing was stopped or installation failed, it reopens stopped. If resume fails, read the launcher error, correct the settings, and press **Start**. If installation cannot start, the current app stays available so you can retry. Portable copies open the release page for a manual download instead of replacing files in place. Development builds also require a manual stable release install. Disable **Check automatically at startup** for fully offline use. You can still download a stable installer from the links above.
+The app checks GitHub for the latest stable release at startup when **Check automatically at startup** is enabled (the default). In **Settings**, click **Check for updates** for an on-demand check. These checks retrieve public release information only; Track Tagger does not send music paths, audio, settings, or review data. After an update is found, click **Release notes** to review it. Click **Install update** and confirm to download the matching x64 or ARM64 installer and verify it against `SHA256SUMS`. Track Tagger safely stops active work and reopens the native launcher visibly after installation. If processing was running when it stopped for the update, it resumes with the saved mode, folders, and polling setting. The resumed launch does not open a browser tab; click **Open browser** to return to the review page. If processing was stopped or installation failed, it reopens stopped. If resume fails, read the launcher error, correct the settings, and start again from **Session**. If installation cannot start, the current app stays available so you can retry. Portable copies open the release page for a manual download instead of replacing files in place. Development builds also require a manual stable release install. Disable **Check automatically at startup** for fully offline use. You can still download a stable installer from the links above.
 
-**Rename FLAC files** defaults on for eligible recordings. Clear it before Start to keep original filenames across folders. The CLI uses this preference, and the track list lets you override it for an individual recording.
+In **Settings**, **Rename FLAC files** defaults on for eligible recordings. Clear it before starting to keep original filenames across folders. The CLI uses this preference, and the track list lets you override it for an individual recording.
 
-**Automatically update verified checksums** defaults on. Track Tagger updates supported whole-file MD5 manifests when tags or filenames change. It can refresh a stale MD5 when an independent FLAC fingerprint matches the decoded audio. Clear the checkbox before Start to review checksum changes manually. The CLI shares this preference.
+**Automatically update verified checksums** defaults on. Track Tagger updates supported whole-file MD5 manifests when tags or filenames change. It can refresh a stale MD5 when an independent FLAC fingerprint matches the decoded audio. Clear the checkbox in **Settings** before starting to review checksum changes manually. The CLI shares this preference.
 
 **Automatically create or rebuild .ffp files** also defaults on. Eligible recordings get a fingerprint for each accepted FLAC under its final filename. Copy writes the manifest in the destination. For a single CLI run, use `--auto-ffp=true` or `--auto-ffp=false`.
 
-**Use US format for ambiguous dates** defaults on. Clear it before Start to require review when the notes and filenames leave both readings possible. Select **Offer suggestions from show notes** for optional offline assistance in the browser review.
+**Use US format for ambiguous dates** defaults on. Clear it in **Settings** before starting to require review when the notes and filenames leave both readings possible. Select **Offer suggestions from show notes** for optional offline assistance in the browser review.
 
 Copy keeps source files unchanged and writes owned outputs to the destination. Update originals changes metadata in the source music folder. Both modes automatically process eligible recordings after they settle. Conflicting evidence and other review issues hold a recording for approval. The browser opens to the local review page when the service starts. Closing the browser leaves processing active.
 
-For a network share or mapped drive, Track Tagger selects polling automatically for UNC paths. You can also check **Use polling** for a mapped drive or other filesystem that does not report changes reliably. Polling observes changes every 15 seconds. Filesystem watches otherwise observe changes and reconcile periodically.
+For a network share or mapped drive, Track Tagger selects polling automatically for UNC paths. You can also select **Use polling for network shares and mapped drives** in **Settings** for a mapped drive or other filesystem that does not report changes reliably. Polling observes changes every 15 seconds. Filesystem watches otherwise observe changes and reconcile periodically.
 
 ## Troubleshoot a revised recording with an extra track
 
@@ -50,7 +57,7 @@ If a revision stalls in review, preview a disposable copy of the entire recordin
 
 ## Stop, quit, and recover
 
-Under **When window closes**, choose **Keep running in the system tray** (the default) or **Quit Track Tagger**. The choice takes effect immediately and is remembered across launches. In tray mode, choose **Show Track Tagger** from the tray menu to reopen the window. In quit mode, closing the window stops the watcher and web service and exits the launcher. Use the tray menu's **Stop** to stop the watcher and web service while leaving the desktop app open. Use **Quit** to stop and exit. Stop or quit before disconnecting a drive or moving a collection.
+In **Settings**, under **When window closes**, choose **Keep running in the system tray** (the default) or **Quit Track Tagger**. The choice takes effect immediately and is remembered across launches. In tray mode, choose **Show Track Tagger** from the tray menu to reopen the window. In quit mode, closing the window stops the watcher and web service and exits the launcher. Use the tray menu's **Stop** to stop the watcher and web service while leaving the desktop app open. Use **Quit** to stop and exit. Stop or quit before disconnecting a drive or moving a collection.
 
 If Windows, Track Tagger, or the computer stops during a write, relaunch the app and press Start using the same folders and mode. The app uses `%APPDATA%\track-tagger` as its state directory, so the write journal is available for recovery. Track Tagger stages the recording and its companion changes together, then moves files one at a time. Leave temporary files in place until recovery finishes. Check **History & undo** for the settings needed to resume a pending job. Keep the state directory for recovery and undo.
 
