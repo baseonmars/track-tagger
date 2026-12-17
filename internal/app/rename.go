@@ -52,6 +52,34 @@ var segueMarkers = strings.NewReplacer("->", "}", ">", "}")
 
 var missingAudioMarker = regexp.MustCompile(`/{2,}`)
 
+var guestFootnote = regexp.MustCompile(`([ \t]*)[*#@](?:[ \t]*[*#@])*([ \t]*)(->|>|/{2,}|$)`)
+var titleSlash = regexp.MustCompile(`[ \t]*/+[ \t]*`)
+
+func cleanFilenameTitle(title string) string {
+	title = guestFootnote.ReplaceAllStringFunc(title, func(match string) string {
+		parts := guestFootnote.FindStringSubmatch(match)
+		if parts[3] == "" {
+			return ""
+		}
+		if parts[1] != "" {
+			return parts[1] + parts[3]
+		}
+		return parts[2] + parts[3]
+	})
+	return titleSlash.ReplaceAllStringFunc(title, func(match string) string {
+		if strings.TrimSpace(match) == "/" {
+			return " and "
+		}
+		return match
+	})
+}
+
+func (item *Item) useCurrentFilenameTitles() {
+	item.MarkIncompleteTitles = true
+	item.MarkSegueTitles = true
+	item.CleanFilenameTitles = true
+}
+
 // A double slash in a taper's notes marks missing audio. Only expand the
 // marker in the title used for filenames, preserving the original FLAC tag.
 func filenameTitle(title string) string {
@@ -71,15 +99,12 @@ func filenameTitle(title string) string {
 }
 
 func (item Item) titleFilenamesChanged() bool {
-	if !item.RenameFiles || (item.MarkIncompleteTitles && item.MarkSegueTitles) {
+	if !item.RenameFiles || (item.MarkIncompleteTitles && item.MarkSegueTitles && item.CleanFilenameTitles) {
 		return false
 	}
 	current := item
-	current.MarkIncompleteTitles, current.MarkSegueTitles = true, true
+	current.useCurrentFilenameTitles()
 	for _, track := range item.Tracks {
-		if !strings.Contains(track.Title, "//") && !strings.Contains(track.Title, ">") {
-			continue
-		}
 		if current.ProposedFilename(track) != item.ProposedFilename(track) {
 			return true
 		}
@@ -88,6 +113,9 @@ func (item Item) titleFilenamesChanged() bool {
 }
 
 func (item Item) renderFilename(path string, t catalog.Track) string {
+	if item.CleanFilenameTitles {
+		t.Title = cleanFilenameTitle(t.Title)
+	}
 	if item.MarkSegueTitles && strings.Contains(t.Title, ">") {
 		t.Title = segueMarkers.Replace(t.Title)
 	}

@@ -1448,7 +1448,14 @@ func TestSegueFilenameMarkers(t *testing.T) {
 		"Opening>Reprise":      "Opening}Reprise",
 		"Opening -> Reprise >": "Opening } Reprise }",
 		"//Opening->Reprise >": "Opening}Reprise } (incomplete)",
-		"A-B / C < D?":         "A-B _ C _ D_",
+		"A-B / C < D?":         "A-B and C _ D_",
+		"Song*#@":              "Song",
+		"Song * # @":           "Song",
+		"Song@# > Reprise*//":  "Song } Reprise (incomplete)",
+		"Song#-> Reprise// @":  "Song} Reprise (incomplete)",
+		"Song//**":             "Song (incomplete)",
+		"Song #2":              "Song #2",
+		"A@B / C#D * E":        "A@B and C#D _ E",
 		"->":                   "}",
 		">":                    "}",
 	} {
@@ -1457,10 +1464,10 @@ func TestSegueFilenameMarkers(t *testing.T) {
 			t.Errorf("title %q: got %q, want %q", title, got, want)
 		}
 	}
-	item.Album = "Album -> Other"
+	item.Album = "Album / Other -> Live#"
 	item.FilenameFormat = "%s %a - %t.%e"
-	track.Title = "One -> Two"
-	if got := item.ProposedFilename(track); got != "s1t01 Album -_ Other - One } Two.flac" {
+	track.Title = "One/Two -> Three@"
+	if got := item.ProposedFilename(track); got != "s1t01 Album _ Other -_ Live# - One and Two } Three.flac" {
 		t.Errorf("custom filename %q", got)
 	}
 }
@@ -1502,4 +1509,32 @@ func TestSegueFilenameLegacyApproval(t *testing.T) {
 		t.Fatalf("wrong title: %+v %v", info, err)
 	}
 	checkNotesBytes(t, approved.Recordings[0].FFP.Target, []byte(want+":"+toneFingerprint+"\n"))
+}
+
+func TestFilenameCleanupReopensChangedApproval(t *testing.T) {
+	e, _, _ := fingerprintRecording(t, Write)
+	e.KeepFilenames = false
+	item := fixturePlan(t, e).Recordings[0]
+	item.CleanFilenameTitles = false
+	item.Reviewed = true
+	item.Tracks[0].Title = "Opening #2"
+	if item.titleFilenamesChanged() {
+		t.Fatal("unchanged filename would reopen")
+	}
+	item.Tracks[0].Title = "Opening / Reprise#@"
+	if got := item.ProposedFilename(item.Tracks[0]); got != "01 Opening _ Reprise#@.flac" {
+		t.Fatalf("old plan output changed: %q", got)
+	}
+	if err := e.store.saveReview(item.ID, evidence(item.Recording), item); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := e.Scan()
+	if err != nil || len(plan.Recordings) != 1 {
+		t.Fatalf("scan: %+v %v", plan, err)
+	}
+	draft := plan.Recordings[0]
+	const want = "01 Opening and Reprise.flac"
+	if draft.Status != "needs-review" || draft.Reviewed || draft.ProposedFilename(draft.Tracks[0]) != want {
+		t.Fatalf("prior approval was not reopened: %+v", draft)
+	}
 }

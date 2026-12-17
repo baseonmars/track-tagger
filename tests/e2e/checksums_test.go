@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"track-tagger/internal/app"
@@ -33,7 +34,14 @@ func TestUnattendedVerifiedChecksums(t *testing.T) {
 
 			const ffpFormat = "\ufeff; fingerprint\r\n\t./%s : " + pcm + "\t\r\n"
 			const md5Format = "; whole-file checksums\r\n%x *./%s\r\n%x  notes.txt\r\n%x *checksums.ffp\r\n"
-			notes := checksumTestRead(t, filepath.Join(source, "notes.txt"))
+			const title = "Opening [intro] / Reprise#@"
+			notesPath := filepath.Join(source, "notes.txt")
+			notes := bytes.ReplaceAll(checksumTestRead(t, notesPath), []byte("Opening [intro]"), []byte(title))
+			write(t, notesPath, notes)
+			const report = "length expanded size cdr WAVE problems fmt ratio filename\n" +
+				" 1:02.34 11016812 B --- -- ---xx flac 0.5123 t01.flac\n" +
+				" 1:02.34 11016812 B --- -- ---xx flac 0.5123 t02.flac\n"
+			write(t, filepath.Join(source, "shntool_len.txt"), []byte(report))
 			notesHash := md5.Sum(notes)
 			beforeFFP := []byte(fmt.Sprintf(ffpFormat, "t01.flac"))
 			write(t, filepath.Join(source, "checksums.ffp"), beforeFFP)
@@ -69,13 +77,20 @@ func TestUnattendedVerifiedChecksums(t *testing.T) {
 				run(t, true, "apply", saved, "--write", "--state", f.state, "--settle", "0s", "--update-checksums=true")
 			}
 			show := filepath.Join(root, "show")
-			const newName = "01 Opening [intro].flac"
+			const newName = "01 Opening [intro] and Reprise.flac"
 			target := filepath.Join(show, newName)
 			applied, err := media.Inspect(target)
-			if err != nil || applied.AudioHash != initial.AudioHash || applied.Tags["TITLE"] != "Opening [intro]" || initial.FileHash == applied.FileHash {
+			if err != nil || applied.AudioHash != initial.AudioHash || applied.Tags["TITLE"] != title || initial.FileHash == applied.FileHash {
 				t.Fatalf("unexpected tagged output: %+v %v", applied, err)
 			}
 			missing(t, filepath.Join(show, "t01.flac"))
+			wantReport := strings.NewReplacer("t01.flac", newName, "t02.flac", "02 Finale } Encore.flac").Replace(report)
+			if got := string(checksumTestRead(t, filepath.Join(show, "shntool_len.txt"))); got != wantReport {
+				t.Fatalf("shntool bytes = %q, want %q", got, wantReport)
+			}
+			if got := checksumTestRead(t, filepath.Join(show, "notes.txt")); !bytes.Equal(got, notes) {
+				t.Fatalf("show notes changed: %q", got)
+			}
 			afterFFP := checksumTestRead(t, filepath.Join(show, "checksums.ffp"))
 			if want := fmt.Sprintf(ffpFormat, newName); string(afterFFP) != want {
 				t.Fatalf("FFP bytes = %q, want %q", afterFFP, want)

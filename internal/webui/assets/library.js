@@ -27,7 +27,9 @@
       const n = el("article","recording-card"), body = el("div","recording-main");
       const checking = api.groupCode(item.statusCode) === "checking";
       const count = checking && item.tracks === 0 ? "Track count pending" : `${item.tracks} audio files`;
-      body.append(el("span","status",item.status)); const h = el("h2"); h.append(link(item)); body.append(h,el("p","count",count + (item.date ? " | " + item.date : "")));
+      body.append(el("span","status",item.status)); const h = el("h2"); h.append(link(item)); body.append(h);
+      if (item.relativePath) body.append(el("p", "recording-folder", item.relativePath));
+      body.append(el("p","count",count + (item.date ? " | " + item.date : "")));
       if (!checking && item.issues?.length) {
         const issues = el("ul","issue-summary");
         for (const issue of item.issues) issues.append(el("li","",issue));
@@ -63,7 +65,10 @@
           const checking = code === "checking";
           const count = checking && item.tracks === 0 ? "Pending" : String(item.tracks);
           const issues = checking ? "Pending" : (item.issues || []).join(" | ");
-          for (const value of [item.status,item.artist || "Unknown",null,item.date || "Unknown",count,modified(item),issues]) { const td=el("td"); if(value === null) {td.append(link(item)); td.title=item.relativePath || "";} else {td.textContent=value;td.title=value;} row.append(td); }
+          for (const value of [item.status,item.artist || "Unknown",null,item.date || "Unknown",count,modified(item),issues]) { const td=el("td"); if(value === null) {
+            td.append(link(item));
+            if (item.relativePath) td.append(el("p", "recording-folder", item.relativePath));
+          } else {td.textContent=value;td.title=value;} row.append(td); }
           if (!item.ready && (item.statusCode === "failed" || item.statusCode === "waiting")) {
             const action = link(item);
             action.textContent = item.action;
