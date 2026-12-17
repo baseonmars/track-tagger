@@ -418,3 +418,16 @@ func TestNotesSectionBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifySetFilenameFingerprintRow(t *testing.T) {
+	line := classifyNoteLine("set 101.flac:0123456789abcdef0123456789abcdef", 123)
+	if line.kind != noteTechnicalRow || line.line != 123 {
+		t.Fatalf("classifyNoteLine = %+v, want technical row on line 123", line)
+	}
+	if got := classifyNoteLine("Set I", 1); got.kind != noteSection || !got.isSet || got.disc != 1 {
+		t.Errorf("real set heading = %+v, want Set I section", got)
+	}
+	if got := classifyNoteLine("set 101 recording notes", 1); got.kind != noteAmbiguousSection {
+		t.Errorf("malformed set heading = %+v, want ambiguous section", got)
+	}
+}
