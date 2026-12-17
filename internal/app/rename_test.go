@@ -147,7 +147,7 @@ func TestRenameCopyMovesOwnedCopiesOnly(t *testing.T) {
 		t.Fatalf("apply: %v %v", jobs, err)
 	}
 	requireAbsent(t, prior)
-	target := filepath.Join(e.Destination, "01 Déjà Vu _ Reprise_.flac")
+	target := filepath.Join(e.Destination, "01 Déjà Vu and Reprise_.flac")
 	tagged, err := media.Inspect(target)
 	if err != nil || tagged.Tags["TITLE"] != "Déjà Vu / Reprise?" {
 		t.Fatalf("copy metadata: %+v %v", tagged, err)
