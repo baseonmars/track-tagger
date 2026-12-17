@@ -12,7 +12,57 @@ import (
 
 	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/preferences"
+	"track-tagger/internal/service"
 )
+
+func TestNativeLauncherPreviewWorkflowFits(t *testing.T) {
+	for _, dpi := range []int{96, 120} {
+		t.Run(fmt.Sprintf("%d_DPI", dpi), func(t *testing.T) {
+			createNativeLayoutFixture(t, dpi, 500)
+			oldSession := session
+			t.Cleanup(func() { session = oldSession })
+			visible := func(id int) bool {
+				return call(user, "GetWindowLongW", controls[id], -16)&0x10000000 != 0
+			}
+			verify := func(firstStep string, precedingControl int) {
+				t.Helper()
+				if !visible(previewWorkflowLabel) {
+					t.Fatal("preview workflow should be visible")
+				}
+				label := get(previewWorkflowLabel)
+				for _, step := range []string{firstStep, "Save review", "Click Stop", "Copy to another folder or Update originals"} {
+					if !strings.Contains(label, step) {
+						t.Errorf("preview workflow is missing %q", step)
+					}
+				}
+				requireNativeControlTextFits(t, previewWorkflowLabel, 0, true)
+				workflow := nativeControlRect(t, controls[previewWorkflowLabel])
+				if workflow.top < nativeControlRect(t, controls[precedingControl]).bottom ||
+					workflow.bottom > nativeControlRect(t, controls[21]).top ||
+					workflow.bottom > nativeControlRect(t, launcherPane).bottom {
+					t.Fatal("preview workflow overlaps adjacent content or extends below the viewport")
+				}
+			}
+			set(21, "Review page")
+			refreshLauncherLayout()
+			verify("Start preview", 33)
+
+			session = &service.Session{} // Exercise the native running layout without starting a service.
+			refreshLauncherLayout()
+			verify("Open browser", 55)
+			if !visible(11) || !visible(12) {
+				t.Fatal("running Preview should show Stop and Open browser")
+			}
+
+			session = nil
+			check(5, true)
+			refreshLauncherLayout()
+			if visible(previewWorkflowLabel) {
+				t.Fatal("Copy should show its own mode guidance")
+			}
+		})
+	}
+}
 
 func TestNativeLauncherFilenameControlsFit(t *testing.T) {
 	for _, dpi := range []int{96, 120} {
