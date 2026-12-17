@@ -24,13 +24,13 @@ func TestNativeLauncherPreviewWorkflowFits(t *testing.T) {
 			visible := func(id int) bool {
 				return call(user, "GetWindowLongW", controls[id], -16)&0x10000000 != 0
 			}
-			verify := func(firstStep string, precedingControl int) {
+			verify := func(precedingControl int) {
 				t.Helper()
 				if !visible(previewWorkflowLabel) {
 					t.Fatal("preview workflow should be visible")
 				}
 				label := get(previewWorkflowLabel)
-				for _, step := range []string{firstStep, "Save review", "Click Stop", "Copy to another folder or Update originals"} {
+				for _, step := range []string{"Save review keeps Preview running", "click Stop", "Copy to another folder or Update originals"} {
 					if !strings.Contains(label, step) {
 						t.Errorf("preview workflow is missing %q", step)
 					}
@@ -45,11 +45,11 @@ func TestNativeLauncherPreviewWorkflowFits(t *testing.T) {
 			}
 			set(21, "Review page")
 			refreshLauncherLayout()
-			verify("Start preview", 33)
+			verify(33)
 
 			session = &service.Session{} // Exercise the native running layout without starting a service.
 			refreshLauncherLayout()
-			verify("Open browser", 55)
+			verify(55)
 			if !visible(11) || !visible(12) {
 				t.Fatal("running Preview should show Stop and Open browser")
 			}

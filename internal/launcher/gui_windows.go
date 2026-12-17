@@ -205,7 +205,7 @@ func updateLauncherScrollRange() {
 }
 
 const previewWorkflowLabel = 61
-const previewWorkflowHeight = 80
+const previewWorkflowHeight = 48
 
 func launcherSessionRows() (consequenceY, workflowY, messageY, detailsY int) {
 	consequenceY = 176
@@ -858,15 +858,8 @@ func refreshLauncherLayout() {
 		consequence = "Tag eligible originals after files settle. This changes files in the music folder."
 		title = "Update originals session"
 	}
-	previewStep := "Click Start preview to open the review page in your browser."
-	if session != nil {
-		previewStep = "Use Open browser to return to your review. Preview leaves your music unchanged."
-	} else if busy {
-		previewStep = "Preview leaves your music unchanged."
-	}
-	set(previewWorkflowLabel, previewStep+"\r\n"+
-		"Open a recording, edit as needed, check approval, and click Save review.\r\n"+
-		"Click Stop, then start Copy to another folder or Update originals to apply changes.")
+	set(previewWorkflowLabel, "Save review keeps Preview running. To apply changes, click Stop.\r\n"+
+		"Choose Copy to another folder or Update originals, then start again.")
 	set(10, label)
 	set(33, consequence)
 	formatEffect := func(id int, label string) string {
