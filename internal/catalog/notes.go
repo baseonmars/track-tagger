@@ -64,6 +64,8 @@ func classifyNoteLine(raw string, number int) noteLine {
 		if line.disc == 0 {
 			line.disc = noteDiscToken(token)
 		}
+	case notesChecksum.MatchString(line.text):
+		line.kind = noteTechnicalRow
 	case notesSectionStart.MatchString(line.text):
 		line.kind = noteAmbiguousSection
 	case lower == "tracklist" || lower == "tracklist:" || lower == "track list:" || lower == "setlist:" || lower == "setlist":
@@ -72,7 +74,7 @@ func classifyNoteLine(raw string, number int) noteLine {
 		line.kind = noteEncore
 	case technicalSection(lower):
 		line.kind = noteTechnicalSection
-	case technical(lower) || reportDuration.MatchString(line.text) || notesChecksum.MatchString(line.text):
+	case technical(lower) || reportDuration.MatchString(line.text):
 		line.kind = noteTechnicalRow
 	case strings.HasPrefix(lower, "artist:") || strings.HasPrefix(lower, "performer:") || strings.HasPrefix(lower, "band:") || strings.HasPrefix(lower, "venue:") || strings.HasPrefix(lower, "city:") || strings.HasPrefix(lower, "date:") || strings.HasPrefix(lower, "concert date:"):
 		line.kind = noteHeading
