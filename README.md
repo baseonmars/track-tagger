@@ -19,7 +19,7 @@ The running browser interface has an illustrated **Help** manual covering the fu
 
 On macOS 13 or later, extract the release archive for your Mac (`darwin-arm64` for Apple silicon or `darwin-amd64` for Intel). Open **Track Tagger.app** from Finder. The archive also includes the `track-tagger` command-line executable. The app bundle uses an ad-hoc signature. If macOS blocks the first launch, verify the GitHub release download against its `SHA256SUMS` before following [Apple's instructions for opening a trusted app](https://support.apple.com/en-us/102445).
 
-Choose a music folder and keep **Preview** selected to review tags without changing media. Choose **Write** to tag files in place or **Copy** to tag copies in a separate destination folder. Click **Start** to start processing and open the review page in your default browser. Closing the browser leaves processing active. Click **Open review** to return to the running instance or **Stop** to stop processing with the launcher open. Closing the launcher window or choosing **Quit Track Tagger** waits for active work to finish and closes the app.
+In **Session**, choose a music folder and keep **Preview** selected to review tags without changing media. Choose **Write** to tag files in place or **Copy** to show the separate destination field. Use the Start button for the selected mode to begin and open the review page in your default browser. In **Settings**, set preferences for discovery, review, and file changes before starting. Closing the browser leaves processing active. Click **Open review** to return to the running instance or **Stop** to stop processing with the launcher open. Closing the launcher window or choosing **Quit Track Tagger** waits for active work to finish and closes the app.
 
 The app remembers the selected folders and mode and always opens stopped. The launcher and command line share review decisions, job history, and undo metadata in `~/Library/Application Support/track-tagger`.
 
@@ -30,6 +30,17 @@ To build and launch from the repository on a Mac with Go and the Xcode Command L
 open "dist/Track Tagger.app"
 ```
 
+<details>
+<summary>macOS launcher screenshots</summary>
+
+![Track Tagger on macOS with the Session tab and Preview selected](docs/images/mac-preview.png)
+
+![Track Tagger on macOS with Copy selected and the destination field visible](docs/images/mac-copy.png)
+
+![Track Tagger on macOS with the Settings tab open](docs/images/mac-settings.png)
+
+</details>
+
 ## Windows desktop app
 
 Download the Windows x64 installer for Windows 10/11 x64, or the ARM64 installer for Windows 11 ARM64. Each installer includes the desktop app and `track-tagger.exe` command line tool. The standalone Windows ZIPs include both executables. Installers are per-user and place the application in `%LOCALAPPDATA%\Programs\Track Tagger`; they do not require administrator access. Windows may show a warning when installing an unsigned release. Continue only if you obtained the installer from this project's GitHub Release; check that release's notes and signature status before installing.
@@ -37,9 +48,9 @@ Download the Windows x64 installer for Windows 10/11 x64, or the ARM64 installer
 - [Windows x64 installer](https://github.com/baseonmars/track-tagger/releases/latest/download/track-tagger-windows-x64-setup.exe)
 - [Windows ARM64 installer](https://github.com/baseonmars/track-tagger/releases/latest/download/track-tagger-windows-arm64-setup.exe)
 
-On first launch, choose a music folder, optional copy destination, and mode. Preview is selected initially; Write and Copy require an explicit choice. The app saves folder, mode, and polling choices when you press Start or Quit. Ordinary launches start stopped; press **Start** to begin. Track Tagger opens the local review page in your browser for the selected mode. On Windows, **When window closes** defaults to **Keep running in the system tray**. Choose **Quit Track Tagger** to stop the watcher and exit when you close the launcher. The choice is saved immediately. Use the tray menu's **Stop** to stop processing while leaving the app open, or **Quit** to close it; closing the browser does not stop the watcher.
+In **Session**, choose a music folder and mode. **Preview** is selected on first launch. Choose **Copy to another folder** to show the destination field, or **Update originals** to apply tags in place. Ordinary launches start stopped. Use the Start button for the selected mode to start processing and open the review page in your browser. In **Settings**, you can configure discovery, review, file changes, updates, and what happens when the launcher closes. **When window closes** defaults to **Keep running in the system tray**. Choose **Quit Track Tagger** to stop the watcher and exit when you close the launcher. The choice is saved immediately. Use the tray menu’s **Stop** to stop processing while leaving the app open, or **Quit** to close it. Closing the browser leaves the watcher running.
 
-The app checks GitHub for the latest stable release at startup when **Check automatically at startup** is enabled (default). You can also use **Check for updates** at any time. It retrieves release information only; it does not send your music paths, audio, or review data. **Install update** asks for confirmation, downloads and verifies the matching installer, and safely stops active work. The new native launcher reopens visibly. If processing was running when it stopped for the update, the launcher resumes it with the saved mode, folders, and polling setting, without opening a browser tab; use **Open browser** to return to the review page. If processing was stopped or the installation failed, the launcher reopens stopped. A failed resume shows an error in the launcher so you can correct settings and press **Start**. Portable copies open the release page for a manual download; development builds also require manual installation. Turn off the startup check for fully offline use. Windows may show a warning when installing an unsigned release.
+The app checks GitHub for the latest stable release at startup when **Check automatically at startup** is enabled (default). You can also use **Check for updates** in **Settings**. It retrieves release information only; it does not send your music paths, audio, or review data. **Install update** asks for confirmation, downloads and verifies the matching installer, and safely stops active work. The new native launcher reopens visibly. If processing was running when it stopped for the update, the launcher resumes it with the saved mode, folders, and polling setting, without opening a browser tab; use **Open browser** to return to the review page. If processing was stopped or the installation failed, the launcher reopens stopped. A failed resume shows an error in the launcher so you can correct settings and start again from **Session**. Portable copies open the release page for a manual download; development builds also require manual installation. Turn off the startup check for fully offline use. Windows may show a warning when installing an unsigned release.
 
 Network shares can use polling instead of filesystem notifications; choose the polling option in the desktop app and allow the watcher to observe changes at its configured interval. After an interrupted write, start the app with the same state directory: recovery runs when a write operation resumes. Keep temporary files in place and check **History & undo** for the folders and mode needed to resume the recording.
 
@@ -65,7 +76,7 @@ Use `--state DIR` to select application storage (default: your OS user configura
 
 ## Suggestions from show notes
 
-In the desktop launcher, select **Offer suggestions from show notes** before starting. On the command line, run `track-tagger serve SOURCE --note-suggestions PATH`, pointing to the bundled `note-suggestions/bert-agreement.bin.gz`. On macOS the pack is inside `Track Tagger.app/Contents/Resources/note-suggestions/`. In the container image, pass `--note-suggestions /note-suggestions/bert-agreement.bin.gz` to `serve`.
+In the desktop launcher, select **Offer suggestions from show notes** in **Settings** before starting. On the command line, run `track-tagger serve SOURCE --note-suggestions PATH`, pointing to the bundled `note-suggestions/bert-agreement.bin.gz`. On macOS the pack is inside `Track Tagger.app/Contents/Resources/note-suggestions/`. In the container image, pass `--note-suggestions /note-suggestions/bert-agreement.bin.gz` to `serve`.
 
 Open a recording that needs review and choose **Check notes**. Where two local models agree, the page highlights the original words and shows the proposed field value. **Use in draft** updates the editable form. For a venue or city, check the proposed album name. If you have entered a custom album, you can copy the suggestion into it yourself. Save the edit through the usual review approval. Suggestions are optional and run offline.
 
@@ -79,7 +90,7 @@ FLAC, ordinary PCM WAV, MP3, and Ogg audio (`.ogg`, `.oga`, `.opus`) are availab
 
 **Rename FLAC files** defaults on. The Windows and macOS launchers save this preference for your user account across music folders and CLI sessions. Change it before starting the service, or pass `--rename-files=false` or `--rename-files=true` to `scan`, `serve`, or `watch` for one invocation. Preview shows proposed names. Write mode renames eligible originals in place; Copy mode gives the destination copies the proposed names. A saved plan retains its filename choice when applied.
 
-Set **Filename format** in the launcher or browser Settings. The default `%n %t.%e` produces `01 Morning Dew.flac`. Use `%a` for the reviewed album, `%d` for the reviewed date, and `%%` for a literal percent sign. Include exactly one number token and end with `.%e`. Use `%n` for automatic numbering, `%D` for an explicit disc identifier such as `d1t01`, or `%s` for an explicit set identifier such as `s1t01`. Use `%n` when the filenames number tracks continuously across sets. For example, `%d - %n %t.%e` produces `1977-05-08 - t01 Morning Dew.flac`. A recording needs a known date to use `%d`. Saved reviews and plans keep their original format.
+With **Rename FLAC files** enabled, set **Filename format** in the launcher’s **Settings**. You can also set the format in browser **Settings**. The default `%n %t.%e` produces `01 Morning Dew.flac`. Use `%a` for the reviewed album, `%d` for the reviewed date, and `%%` for a literal percent sign. Include exactly one number token and end with `.%e`. Use `%n` for automatic numbering, `%D` for an explicit disc identifier such as `d1t01`, or `%s` for an explicit set identifier such as `s1t01`. Use `%n` when the filenames number tracks continuously across sets. For example, `%d - %n %t.%e` produces `1977-05-08 - t01 Morning Dew.flac`. A recording needs a known date to use `%d`. Saved reviews and plans keep their original format.
 
 From a review, choose **Open another recording (new tab)** to open the library in a new tab and select another recording. This helps with sibling folders, such as 16-bit and 24-bit versions, under a shared source. Each recording has a separate review. Edit, save, and apply each one independently.
 
@@ -151,7 +162,7 @@ When automatic checksum updates are off, **Clean up whole-file MD5 manifests** d
 
 During an update, Track Tagger moves each original it replaces to a temporary name beginning with `.track-tagger-rename-backup-`. A backup can hold an entire FLAC track. Track Tagger checks the published files before removing the backups. If you see these files or `.track-tagger-rename-stage-*` after processing stops, leave them in their original folder. Close any player or editor using the files, then restart with the same source, write or copy mode, copy destination if applicable, and state directory so Track Tagger can finish recovery.
 
-A pending job blocks new reviews for that recording until recovery finishes. Check the recording page or **History & undo** for the job ID and the settings needed to resume. If recovery fails again, check **Show details** in the Windows launcher or the terminal running Track Tagger for the error.
+A pending job blocks new reviews for that recording until recovery finishes. Check the recording page or **History & undo** for the job ID and the settings needed to resume. If recovery fails again, check **Details** in the Windows launcher or the terminal running Track Tagger for the error.
 
 Older Windows builds could leave `.track-tagger-removed-*` files after a write. They may contain a full original track or a removed companion file. After recovery succeeds, stop Track Tagger, verify the expected recording and companion files, and move any leftover `.track-tagger-removed-*` files out of the music tree before deciding whether to discard them. Keep unrecognized backup files until you know what created them.
 

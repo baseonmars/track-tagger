@@ -146,7 +146,11 @@ func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
 		openReview bool
 		wantOpens  int
 	}{{"update resume", false, 0}, {"manual start", true, 1}} {
+		set(21, "Previous session message")
 		start(tc.openReview)
+		if got := get(21); got != "" {
+			t.Fatalf("%s startup retained stale message %q", tc.name, got)
+		}
 		deadline := time.Now().Add(5 * time.Second)
 		for busy && time.Now().Before(deadline) {
 			queueMu.Lock()
@@ -160,6 +164,9 @@ func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
 		}
 		if status != "Running" || session == nil {
 			t.Fatalf("%s preview service did not start: %s %s", tc.name, status, get(21))
+		}
+		if got := get(21); got != session.URL() {
+			t.Fatalf("%s running URL = %q, want %q", tc.name, got, session.URL())
 		}
 		if opens != tc.wantOpens {
 			t.Fatalf("%s browser opens = %d, want %d", tc.name, opens, tc.wantOpens)
@@ -177,6 +184,9 @@ func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
 		}
 		if session != nil {
 			t.Fatalf("%s preview service did not stop", tc.name)
+		}
+		if got := get(21); got != "" {
+			t.Fatalf("%s normal stop retained message %q", tc.name, got)
 		}
 	}
 }
@@ -247,10 +257,14 @@ func TestNativeCloseWhileWatching(t *testing.T) {
 		started.Stop()
 		waitForLauncher(func() bool { return session == nil })
 	}()
+	// WS_VISIBLE checks the launcher's show/hide state even on a hidden desktop.
+	launcherVisible := func() bool {
+		return call(user, "GetWindowLongW", win, -16)&0x10000000 != 0
+	}
 	config.CloseExplained, trayOK = true, true
 	show()
 	proc(win, 0x10, 0, 0)
-	if call(user, "IsWindowVisible", win) != 0 {
+	if launcherVisible() {
 		t.Fatal("default close left launcher visible")
 	}
 
@@ -304,12 +318,12 @@ func TestNativeCloseWhileWatching(t *testing.T) {
 		s := readLibrary()
 		return s.Validated && len(s.Recordings) == 1 && s.Recordings[0].RelativePath == filepath.Base(recording) && s.Recordings[0].StatusCode == "ready"
 	})
-	if call(user, "IsWindowVisible", win) != 0 {
+	if launcherVisible() {
 		t.Fatal("launcher became visible while processing the recording")
 	}
 
 	proc(win, trayMessage, 0, 0x203)
-	if call(user, "IsWindowVisible", win) == 0 {
+	if !launcherVisible() {
 		t.Fatal("tray double-click did not reopen launcher")
 	}
 	call(user, "SendMessageW", controls[closeActionCombo], 0x14e, 1, 0)

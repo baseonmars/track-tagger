@@ -4,11 +4,16 @@
 #include <stdlib.h>
 #include "_cgo_export.h"
 
-@interface TTLauncher : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate>
+@interface TTLauncher : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, NSTabViewDelegate>
 @property(nonatomic, strong) NSWindow *window;
+@property(nonatomic, strong) NSTabView *tabs;
+@property(nonatomic) TTState sessionState;
 @property(nonatomic, strong) NSTextField *source;
 @property(nonatomic, strong) NSTextField *destination;
 @property(nonatomic, strong) NSPopUpButton *mode;
+@property(nonatomic, strong) NSGridRow *destinationRow;
+@property(nonatomic, strong) NSTextField *modeHelp;
+@property(nonatomic, strong) NSTextField *fileEffects;
 @property(nonatomic, strong) NSButton *chooseSource;
 @property(nonatomic, strong) NSButton *chooseDestination;
 @property(nonatomic, strong) NSButton *start;
@@ -20,6 +25,9 @@
 @property(nonatomic, strong) NSTextField *filenameFormat;
 @property(nonatomic, copy) NSString *loadedFilenameFormat;
 @property(nonatomic, strong) NSTextField *filenameExample;
+@property(nonatomic, strong) NSTextField *formatHelp;
+@property(nonatomic, strong) NSStackView *filenameOptions;
+@property(nonatomic, strong) NSButton *showFormatHelp;
 @property(nonatomic, strong) NSButton *saveFilenameFormat;
 @property(nonatomic, strong) NSButton *resetFilenameFormat;
 @property(nonatomic, strong) NSButton *updateChecksums;
@@ -27,6 +35,9 @@
 @property(nonatomic, strong) NSTextField *status;
 @property(nonatomic, strong) NSTextField *details;
 @property(nonatomic, strong) NSTextField *reviewURL;
+- (void)updateSessionSummary;
+- (void)updateStartButton;
+- (void)resizeForTab;
 - (void)showState:(TTState)state url:(NSString *)url message:(NSString *)message;
 @end
 
@@ -45,14 +56,51 @@ static TTLauncher *launcher;
     field.lineBreakMode = NSLineBreakByTruncatingMiddle;
     field.placeholderString = @"Choose a folder";
     field.toolTip = field.stringValue;
+    [field setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     [field setAccessibilityLabel:label];
     return field;
 }
 
+- (NSTextField *)helpLabel:(NSString *)text {
+    NSTextField *label = [NSTextField wrappingLabelWithString:text];
+    label.textColor = NSColor.secondaryLabelColor;
+    return label;
+}
+
+- (NSTextField *)heading:(NSString *)text {
+    NSTextField *label = [NSTextField labelWithString:text];
+    label.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
+    return label;
+}
+
+- (NSStackView *)verticalStack:(NSArray<NSView *> *)views spacing:(CGFloat)spacing {
+    NSStackView *stack = [NSStackView stackViewWithViews:views];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeLeading;
+    stack.spacing = spacing;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    return stack;
+}
+
+- (NSTabViewItem *)tab:(NSString *)title containing:(NSStackView *)stack {
+    NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:title];
+    item.label = title;
+    NSView *page = [[NSView alloc] initWithFrame:NSZeroRect];
+    item.view = page;
+    [page addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:18],
+        [stack.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:-18],
+        [stack.topAnchor constraintEqualToAnchor:page.topAnchor constant:16],
+        [stack.bottomAnchor constraintLessThanOrEqualToAnchor:page.bottomAnchor constant:-16],
+    ]];
+    return item;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    const CGFloat windowWidth = 660;
+    const CGFloat windowWidth = 620;
     const CGFloat contentInset = 20;
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, windowWidth, 600)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, windowWidth, 462)
                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                                backing:NSBackingStoreBuffered
                                                  defer:NO];
@@ -85,6 +133,7 @@ static TTLauncher *launcher;
     self.renameFLACFiles = [NSButton checkboxWithTitle:@"Rename FLAC files" target:self action:@selector(changeRenamePreference:)];
     self.filenameFormat = [NSTextField textFieldWithString:@""];
     self.filenameFormat.delegate = self;
+    [self.filenameFormat setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     [self.filenameFormat setAccessibilityLabel:@"Filename format"];
     self.saveFilenameFormat = [self button:@"Save format" action:@selector(saveFormat:)];
     self.resetFilenameFormat = [self button:@"Restore default" action:@selector(resetFormat:)];
@@ -94,67 +143,108 @@ static TTLauncher *launcher;
     formatControls.spacing = 8;
     self.filenameExample = [NSTextField wrappingLabelWithString:@""];
     self.filenameExample.lineBreakMode = NSLineBreakByCharWrapping;
-    self.filenameExample.maximumNumberOfLines = 0;
-    self.filenameExample.preferredMaxLayoutWidth = windowWidth - 2 * contentInset;
+    self.filenameExample.preferredMaxLayoutWidth = windowWidth - 2 * contentInset - 48;
+    self.filenameExample.maximumNumberOfLines = 2;
     self.filenameExample.selectable = YES;
-    NSTextField *formatHelp = [NSTextField wrappingLabelWithString:@"%n uses automatic numbering, such as 01 or d2t01.\n%D disc/track   %s set/track   %t title   %a album   %d date   %e extension   %% percent"];
-    formatHelp.textColor = NSColor.secondaryLabelColor;
+    self.formatHelp = [self helpLabel:@"%n uses automatic numbering, such as 01 or d2t01.\n%D disc/track   %s set/track   %t title   %a album   %d date   %e extension   %% percent"];
+    self.formatHelp.hidden = YES;
+    self.showFormatHelp = [self button:@"Show filename tokens" action:@selector(toggleFormatHelp:)];
     [self loadFilenameFormat];
     self.autoFFP = [NSButton checkboxWithTitle:@"Automatically create or rebuild .ffp files" target:self action:@selector(changeAutoFFPPreference:)];
     self.updateChecksums = [NSButton checkboxWithTitle:@"Automatically update verified checksums" target:self action:@selector(changeChecksumPreference:)];
     NSGridView *folders = [NSGridView gridViewWithViews:@[
         @[[NSTextField labelWithString:@"Music folder"], self.source, self.chooseSource],
+        @[[NSTextField labelWithString:@"Processing mode"], self.mode, NSGridCell.emptyContentView],
         @[[NSTextField labelWithString:@"Copy destination"], self.destination, self.chooseDestination],
-        @[[NSTextField labelWithString:@"Mode"], self.mode, NSGridCell.emptyContentView],
     ]];
     folders.columnSpacing = 12;
     folders.rowSpacing = 10;
     [folders columnAtIndex:0].xPlacement = NSGridCellPlacementLeading;
     [folders cellAtColumnIndex:1 rowIndex:0].xPlacement = NSGridCellPlacementFill;
-    [folders cellAtColumnIndex:1 rowIndex:1].xPlacement = NSGridCellPlacementFill;
-    [folders cellAtColumnIndex:1 rowIndex:2].xPlacement = NSGridCellPlacementLeading;
+    [folders cellAtColumnIndex:1 rowIndex:1].xPlacement = NSGridCellPlacementLeading;
+    [folders cellAtColumnIndex:1 rowIndex:2].xPlacement = NSGridCellPlacementFill;
+    self.destinationRow = [folders rowAtIndex:2];
+
+    self.modeHelp = [self helpLabel:@""];
+    self.fileEffects = [self helpLabel:@""];
+    NSStackView *session = [self verticalStack:@[folders, self.modeHelp, self.fileEffects] spacing:14];
+    self.filenameOptions = [self verticalStack:@[formatControls, self.filenameExample, self.showFormatHelp, self.formatHelp] spacing:8];
+    NSStackView *settings = [self verticalStack:@[
+        [self heading:@"Discovery and review"], self.usDates, self.noteSuggestions,
+        [self heading:@"File changes"], self.renameFLACFiles, self.updateChecksums, self.autoFFP,
+        self.filenameOptions,
+    ] spacing:8];
+    [settings setCustomSpacing:16 afterView:self.noteSuggestions];
+    [settings setCustomSpacing:12 afterView:self.autoFFP];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSZeroRect];
+    tabs.translatesAutoresizingMaskIntoConstraints = NO;
+    [tabs addTabViewItem:[self tab:@"Session" containing:session]];
+    [tabs addTabViewItem:[self tab:@"Settings" containing:settings]];
+    self.tabs = tabs;
+    tabs.delegate = self;
 
     self.start = [self button:@"Start" action:@selector(startService:)];
     self.stop = [self button:@"Stop" action:@selector(stopService:)];
     self.review = [self button:@"Open review" action:@selector(openReview:)];
-    self.start.keyEquivalent = @"\r";
-    NSStackView *actions = [NSStackView stackViewWithViews:@[self.start, self.stop, self.review]];
+    NSStackView *actions = [NSStackView stackViewWithViews:@[self.review, self.stop, self.start]];
     actions.spacing = 8;
 
-    self.status = [NSTextField labelWithString:@""];
-    self.status.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
+    self.status = [self heading:@""];
     self.reviewURL = [NSTextField labelWithString:@""];
     self.reviewURL.selectable = YES;
     self.reviewURL.textColor = NSColor.secondaryLabelColor;
-    NSStackView *state = [NSStackView stackViewWithViews:@[self.status, self.reviewURL]];
-    state.spacing = 12;
+    NSStackView *state = [self verticalStack:@[self.status, self.reviewURL] spacing:3];
+    NSView *footer = [[NSView alloc] initWithFrame:NSZeroRect];
+    footer.translatesAutoresizingMaskIntoConstraints = NO;
+    actions.translatesAutoresizingMaskIntoConstraints = NO;
+    [footer addSubview:state];
+    [footer addSubview:actions];
 
-    self.details = [NSTextField wrappingLabelWithString:@""];
-    self.details.textColor = NSColor.secondaryLabelColor;
+    self.details = [self helpLabel:@""];
     self.details.selectable = YES;
+    self.details.lineBreakMode = NSLineBreakByCharWrapping;
+    self.details.maximumNumberOfLines = 0;
+    self.details.preferredMaxLayoutWidth = windowWidth - 2 * contentInset;
+    self.details.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.details setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
 
-    NSStackView *layout = [NSStackView stackViewWithViews:@[folders, self.usDates, self.noteSuggestions, self.renameFLACFiles, formatControls, self.filenameExample, formatHelp, self.updateChecksums, self.autoFFP, actions, state, self.details]];
-    layout.orientation = NSUserInterfaceLayoutOrientationVertical;
-    layout.alignment = NSLayoutAttributeLeading;
-    layout.spacing = 14;
-    layout.translatesAutoresizingMaskIntoConstraints = NO;
     NSView *content = self.window.contentView;
-    [content addSubview:layout];
+    [content addSubview:tabs];
+    [content addSubview:footer];
+    [content addSubview:self.details];
     [NSLayoutConstraint activateConstraints:@[
-        [layout.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:contentInset],
-        [layout.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-contentInset],
-        [layout.topAnchor constraintEqualToAnchor:content.topAnchor constant:contentInset],
-        [folders.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
-        [formatControls.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
-        [formatHelp.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
-        [self.filenameExample.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
-        [self.details.widthAnchor constraintEqualToAnchor:layout.widthAnchor],
+        [tabs.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:contentInset],
+        [tabs.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-contentInset],
+        [tabs.topAnchor constraintEqualToAnchor:content.topAnchor constant:contentInset],
+        [tabs.bottomAnchor constraintEqualToAnchor:self.details.topAnchor constant:-8],
+        [self.details.leadingAnchor constraintEqualToAnchor:tabs.leadingAnchor],
+        [self.details.trailingAnchor constraintEqualToAnchor:tabs.trailingAnchor],
+        [self.details.bottomAnchor constraintEqualToAnchor:footer.topAnchor constant:-8],
+        [footer.leadingAnchor constraintEqualToAnchor:tabs.leadingAnchor],
+        [footer.trailingAnchor constraintEqualToAnchor:tabs.trailingAnchor],
+        [footer.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-contentInset],
+        [footer.heightAnchor constraintGreaterThanOrEqualToConstant:30],
+        [state.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor],
+        [state.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
+        [state.heightAnchor constraintLessThanOrEqualToAnchor:footer.heightAnchor],
+        [actions.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor],
+        [actions.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
+        [actions.leadingAnchor constraintGreaterThanOrEqualToAnchor:state.trailingAnchor constant:12],
+        [actions.heightAnchor constraintLessThanOrEqualToAnchor:footer.heightAnchor],
+        [folders.widthAnchor constraintEqualToAnchor:session.widthAnchor],
+        [self.modeHelp.widthAnchor constraintEqualToAnchor:session.widthAnchor],
+        [self.fileEffects.widthAnchor constraintEqualToAnchor:session.widthAnchor],
+        [self.filenameOptions.widthAnchor constraintEqualToAnchor:settings.widthAnchor],
+        [formatControls.widthAnchor constraintEqualToAnchor:self.filenameOptions.widthAnchor],
+        [self.formatHelp.widthAnchor constraintEqualToAnchor:self.filenameOptions.widthAnchor],
+        [self.filenameExample.widthAnchor constraintEqualToAnchor:self.filenameOptions.widthAnchor],
     ]];
 
     [self showState:TTStopped url:@"" message:@""];
     self.renameFLACFiles.state = ttReadRenamePreference() > 0 ? NSControlStateValueOn : NSControlStateValueOff;
     self.updateChecksums.state = ttReadChecksumPreference() > 0 ? NSControlStateValueOn : NSControlStateValueOff;
     self.autoFFP.state = ttReadAutoFFPPreference() > 0 ? NSControlStateValueOn : NSControlStateValueOff;
+    [self updateSessionSummary];
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     if (@available(macOS 14.0, *)) {
@@ -165,9 +255,11 @@ static TTLauncher *launcher;
 }
 
 - (void)showState:(TTState)state url:(NSString *)url message:(NSString *)message {
+    self.sessionState = state;
     NSArray *states = @[@"Stopped", @"Starting", @"Running", @"Stopping"];
     self.status.stringValue = [NSString stringWithFormat:@"%@ · %@", self.mode.titleOfSelectedItem, states[state]];
     self.reviewURL.stringValue = url;
+    self.reviewURL.hidden = url.length == 0;
     self.details.stringValue = message;
     self.details.toolTip = message;
     BOOL stopped = state == TTStopped;
@@ -185,9 +277,71 @@ static TTLauncher *launcher;
     self.chooseSource.enabled = stopped;
     self.destination.enabled = canChooseDestination;
     self.chooseDestination.enabled = canChooseDestination;
-    self.start.enabled = stopped;
     self.stop.enabled = state == TTStarting || state == TTRunning;
     self.review.enabled = state == TTRunning;
+    self.review.hidden = state != TTRunning;
+    self.stop.hidden = stopped;
+    [self updateStartButton];
+    [self updateSessionSummary];
+    [self resizeForTab];
+}
+
+- (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)tabViewItem {
+    [self updateStartButton];
+    [self resizeForTab];
+}
+
+- (void)updateStartButton {
+    BOOL canStart = self.sessionState == TTStopped && self.tabs.selectedTabViewItem == [self.tabs tabViewItemAtIndex:0];
+    self.start.enabled = canStart;
+    self.start.hidden = !canStart;
+    self.window.defaultButtonCell = canStart ? (NSButtonCell *)self.start.cell : nil;
+}
+
+- (void)resizeForTab {
+    BOOL session = self.tabs.selectedTabViewItem == [self.tabs tabViewItemAtIndex:0];
+    CGFloat height = self.filenameOptions.hidden ? 324 : (self.formatHelp.hidden ? 442 : 482);
+    if (session) {
+        height = self.mode.indexOfSelectedItem == TTCopy ? 318 : 280;
+    }
+    if (self.details.stringValue.length > 0) {
+        height += ceil(self.details.intrinsicContentSize.height);
+    }
+    NSRect frame = [self.window frameRectForContentRect:NSMakeRect(0, 0, self.window.contentView.bounds.size.width, height)];
+    frame.origin.x = NSMinX(self.window.frame);
+    frame.origin.y = NSMaxY(self.window.frame) - NSHeight(frame);
+    [self.window setFrame:frame display:YES];
+}
+
+- (void)toggleFormatHelp:(id)sender {
+    self.formatHelp.hidden = !self.formatHelp.hidden;
+    self.showFormatHelp.title = self.formatHelp.hidden ? @"Show filename tokens" : @"Hide filename tokens";
+    [self resizeForTab];
+}
+
+- (void)updateSessionSummary {
+    NSInteger mode = self.mode.indexOfSelectedItem;
+    self.destinationRow.hidden = mode != TTCopy;
+    self.filenameOptions.hidden = self.renameFLACFiles.state != NSControlStateValueOn;
+    self.fileEffects.hidden = mode == TTPreview;
+    switch (mode) {
+        case TTCopy:
+            self.start.title = @"Start copying";
+            self.modeHelp.stringValue = @"Copy and tag eligible recordings after files settle. Original files stay in place.";
+            break;
+        case TTWrite:
+            self.start.title = @"Start updating originals";
+            self.modeHelp.stringValue = @"Automatically tag eligible originals in place after files settle.";
+            break;
+        default:
+            self.start.title = @"Start preview";
+            self.modeHelp.stringValue = @"Review proposed changes without modifying your music.";
+            break;
+    }
+    self.fileEffects.stringValue = [NSString stringWithFormat:@"FLAC renaming %@  ·  Verified checksums %@  ·  .ffp maintenance %@",
+        self.renameFLACFiles.state == NSControlStateValueOn ? @"on" : @"off",
+        self.updateChecksums.state == NSControlStateValueOn ? @"on" : @"off",
+        self.autoFFP.state == NSControlStateValueOn ? @"on" : @"off"];
 }
 
 - (void)changeDatePreference:(id)sender {
@@ -203,6 +357,8 @@ static TTLauncher *launcher;
     if (!ttSaveRenamePreference(enabled)) {
         self.renameFLACFiles.state = enabled ? NSControlStateValueOff : NSControlStateValueOn;
     }
+    [self updateSessionSummary];
+    [self resizeForTab];
 }
 
 - (void)loadFilenameFormat {
@@ -250,6 +406,7 @@ static TTLauncher *launcher;
     if (!ttSaveAutoFFPPreference(enabled)) {
         self.autoFFP.state = enabled ? NSControlStateValueOff : NSControlStateValueOn;
     }
+    [self updateSessionSummary];
 }
 
 - (void)changeChecksumPreference:(id)sender {
@@ -257,6 +414,7 @@ static TTLauncher *launcher;
     if (!ttSaveChecksumPreference(enabled)) {
         self.updateChecksums.state = enabled ? NSControlStateValueOff : NSControlStateValueOn;
     }
+    [self updateSessionSummary];
 }
 
 - (void)modeChanged:(id)sender {
@@ -293,7 +451,9 @@ static TTLauncher *launcher;
 
 - (void)startService:(id)sender {
     NSString *format = [self editedFilenameFormat];
-    if (![format isEqualToString:self.loadedFilenameFormat] && !ttSaveFilenameFormat((char *)format.UTF8String)) {
+    if (!self.filenameOptions.hidden && ![format isEqualToString:self.loadedFilenameFormat] && !ttSaveFilenameFormat((char *)format.UTF8String)) {
+        [self.tabs selectTabViewItemAtIndex:1];
+        [self.window makeFirstResponder:self.filenameFormat];
         return;
     }
     [self loadFilenameFormat];
