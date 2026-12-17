@@ -27,7 +27,7 @@ func TestContinuousSetNumberingMatchesSetLocalFiles(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			review := tc.wantReason != ""
-			var showNotes, report strings.Builder
+			var showNotes, report, fingerprints strings.Builder
 			header := notes("Example Band", 0)
 			if tc.ambiguousDate {
 				header = strings.Replace(header, "1970-01-20", "05/04/1985", 1)
@@ -53,6 +53,7 @@ func TestContinuousSetNumberingMatchesSetLocalFiles(t *testing.T) {
 						duration = "0:04.40"
 					}
 					fmt.Fprintf(&report, " %s 2604 B cxx -- ---xx flac 0.5111 %s\n", duration, base)
+					fmt.Fprintf(&fingerprints, "%s:0123456789abcdef0123456789abcdef\n", base)
 					want := Track{Disc: disc, Number: fileNumber}
 					if disc != 2 || !review {
 						want.Title = fmt.Sprintf("Concert song %d", globalNumber+fileNumber)
@@ -67,7 +68,7 @@ func TestContinuousSetNumberingMatchesSetLocalFiles(t *testing.T) {
 			if tc.extraFile != "" {
 				expected[tc.extraFile] = Track{Disc: 2, Number: 2}
 			}
-			fmt.Fprintf(&showNotes, "\nCredits: Example Crew\nLineage: DAT > FLAC\n\nflac fingerprints:\n%s\nflac fingerprints:\n%s", report.String(), report.String())
+			fmt.Fprintf(&showNotes, "\nCredits: Example Crew\nLineage: DAT > FLAC\n\nflac fingerprints:\n%s\nshntool output:\n%s", fingerprints.String(), report.String())
 			dir := fixture(t, "show", 0, showNotes.String())
 			for base := range expected {
 				if err := os.WriteFile(filepath.Join(dir, base), []byte("fixture audio"), 0644); err != nil {
