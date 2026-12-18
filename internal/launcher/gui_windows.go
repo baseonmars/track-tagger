@@ -719,7 +719,7 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 		case 16:
 			showHelp()
 		case 35:
-			box(filenameNumberingHelp + "\r\n%D disc/track, %s set/track, %t title, %a album, %d date, %e extension, %% percent.")
+			box(filenameNumberingHelp + "\r\n%D disc/track, %s set/track, %t title, %a album, %d date, %e extension, %% percent.\r\nUse %S %t.%e for combined Early Show and Late Show recordings.")
 		case 9, 17:
 			config.USDates = checked(9)
 			config.NoteSuggestions = checked(17)

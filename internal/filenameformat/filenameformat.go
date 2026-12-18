@@ -25,7 +25,12 @@ func Example(format string) (string, error) {
 	if err := Validate(format); err != nil {
 		return "", err
 	}
-	name := RenderTrack(format, "example.flac", 1, 1, "Morning Dew", "Cornell", "1977-05-08", false)
+	name := ""
+	if UsesShowNumber(format) {
+		name = RenderShowTrack(format, "early", 0, 1, "Morning Dew", "Cornell", "1977-05-08")
+	} else {
+		name = RenderTrack(format, "example.flac", 1, 1, "Morning Dew", "Cornell", "1977-05-08", false)
+	}
 	if name == "" {
 		return "", errors.New("the example does not produce a usable filename")
 	}
@@ -48,9 +53,9 @@ func RenderTrack(format, path string, disc, track int, title, album, date string
 		prefix = "s"
 	}
 	discNumber := fmt.Sprintf("%s%dt%s", prefix, disc, number)
-	if parsed.number != 'n' || includeDisc || disc != catalog.FilenameDirectoryDisc(path) {
+	if parsed.number == 'D' || parsed.number == 's' || includeDisc || disc != catalog.FilenameDirectoryDisc(path) {
 		number = discNumber
-	} else if !strings.HasPrefix(format, "%n") {
+	} else if !strings.HasPrefix(format, "%n") && parsed.number != 'S' {
 		number = "t" + number
 	}
 	render := func(number string) string {
@@ -68,6 +73,33 @@ func RenderTrack(format, path string, disc, track int, title, album, date string
 	return name
 }
 
+// RenderShowTrack keeps the show and set identifiers at the start of the
+// filename so a later scan can rediscover the mapping from the notes.
+func RenderShowTrack(format, show string, set, track int, title, album, date string) string {
+	parsed, err := parse(format)
+	if err != nil || parsed.number != 'S' {
+		return ""
+	}
+	var prefix string
+	switch show {
+	case "early":
+		prefix = "Early Show"
+	case "late":
+		prefix = "Late Show"
+	default:
+		return ""
+	}
+	if set > 0 {
+		prefix += fmt.Sprintf(" Set %d", set)
+	}
+	number := fmt.Sprintf("%s %02d", prefix, track)
+	name := renderFilename(format, number, title, album, date, "flac", parsed.date)
+	if !catalog.MatchesShowFileNumber(name, show, set, track) {
+		return ""
+	}
+	return name
+}
+
 // UsesDate reports whether a valid format includes a concert date.
 func UsesDate(format string) bool {
 	parsed, _ := parse(format)
@@ -78,6 +110,12 @@ func UsesDate(format string) bool {
 func UsesExplicitNumber(format string) bool {
 	parsed, _ := parse(format)
 	return parsed.number == 'D' || parsed.number == 's'
+}
+
+// UsesShowNumber reports whether a valid format requests a show identifier.
+func UsesShowNumber(format string) bool {
+	parsed, _ := parse(format)
+	return parsed.number == 'S'
 }
 
 type tokens struct {
@@ -103,9 +141,9 @@ func parse(format string) (tokens, error) {
 			return tokens{}, errors.New("use %% for a literal percent in the filename format")
 		}
 		switch format[i] {
-		case 'n', 'D', 's':
+		case 'n', 'D', 's', 'S':
 			if parsed.number != 0 {
-				return tokens{}, errors.New("filename format must contain exactly one of %n, %D, or %s")
+				return tokens{}, errors.New("filename format must contain exactly one of %n, %D, %s, or %S")
 			}
 			parsed.number = format[i]
 		case 'd':
@@ -121,10 +159,13 @@ func parse(format string) (tokens, error) {
 		}
 	}
 	if parsed.number == 0 {
-		return tokens{}, errors.New("filename format must contain exactly one of %n, %D, or %s")
+		return tokens{}, errors.New("filename format must contain exactly one of %n, %D, %s, or %S")
 	}
 	if !hasExtension {
 		return tokens{}, errors.New("filename format must end with .%e")
+	}
+	if parsed.number == 'S' && format != "%S.%e" && !strings.HasPrefix(format, "%S ") {
+		return tokens{}, errors.New("place %S first and add a space before the rest of the filename")
 	}
 	return parsed, nil
 }
@@ -156,7 +197,7 @@ func renderFilename(format, number, title, album, date, extension string, needsD
 		}
 		i++
 		switch format[i] {
-		case 'n', 'D', 's':
+		case 'n', 'D', 's', 'S':
 			stem.WriteString(number)
 		case 't':
 			stem.WriteString(strings.TrimSpace(title))

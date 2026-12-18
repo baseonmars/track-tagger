@@ -146,7 +146,7 @@ static TTLauncher *launcher;
     self.filenameExample.preferredMaxLayoutWidth = windowWidth - 2 * contentInset - 48;
     self.filenameExample.maximumNumberOfLines = 2;
     self.filenameExample.selectable = YES;
-    self.formatHelp = [self helpLabel:@"%n uses automatic numbering, such as 01 or d2t01.\n%D disc/track   %s set/track   %t title   %a album   %d date   %e extension   %% percent"];
+    self.formatHelp = [self helpLabel:@"%n uses automatic numbering, such as 01 or d2t01.\n%D disc/track   %s set/track   %t title   %a album   %d date   %e extension   %% percent\nUse %S %t.%e for combined Early Show and Late Show recordings."];
     self.formatHelp.hidden = YES;
     self.showFormatHelp = [self button:@"Show filename tokens" action:@selector(toggleFormatHelp:)];
     [self loadFilenameFormat];
@@ -300,7 +300,7 @@ static TTLauncher *launcher;
 
 - (void)resizeForTab {
     BOOL session = self.tabs.selectedTabViewItem == [self.tabs tabViewItemAtIndex:0];
-    CGFloat height = self.filenameOptions.hidden ? 324 : (self.formatHelp.hidden ? 442 : 482);
+    CGFloat height = self.filenameOptions.hidden ? 324 : (self.formatHelp.hidden ? 442 : 498);
     if (session) {
         height = self.mode.indexOfSelectedItem == TTCopy ? 318 : 280;
     }

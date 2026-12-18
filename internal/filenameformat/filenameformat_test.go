@@ -11,6 +11,7 @@ func TestExample(t *testing.T) {
 		Default:                      "01 Morning Dew.flac",
 		"%D %t.%e":                   "d1t01 Morning Dew.flac",
 		"%s %t.%e":                   "s1t01 Morning Dew.flac",
+		"%S %t.%e":                   "Early Show 01 Morning Dew.flac",
 		"%d - %a - %n %t (100%%).%e": "1977-05-08 - Cornell - t01 Morning Dew (100%).flac",
 	}
 	for format, want := range formats {
@@ -22,6 +23,21 @@ func TestExample(t *testing.T) {
 	for _, format := range []string{"%n %x.%e", "CON.%n %t.%e"} {
 		if got, err := Example(format); err == nil || got != "" {
 			t.Errorf("Example(%q) = %q, %v; want an error", format, got, err)
+		}
+	}
+}
+
+func TestShowNumberToken(t *testing.T) {
+	const format = "%S %t.%e"
+	if got := RenderShowTrack(format, "late", 2, 3, "Song with d9t99", "", ""); got != "Late Show Set 2 03 Song with d9t99.flac" {
+		t.Fatalf("show filename = %q", got)
+	}
+	if got := RenderTrack(format, "d2t03.flac", 2, 3, "Song", "", "", true); got != "d2t03 Song.flac" {
+		t.Fatalf("ordinary filename = %q", got)
+	}
+	for _, invalid := range []string{"%d %S %t.%e", "%S-%t.%e", "%S %n %t.%e"} {
+		if err := Validate(invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
 		}
 	}
 }

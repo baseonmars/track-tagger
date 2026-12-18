@@ -219,7 +219,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			return Item{}, err
 		}
 		if ok {
-			if ev == evidence(r) && sameTrackFiles(saved.Tracks, r.Tracks) {
+			if ev == evidence(r) && saved.CombinedShows == r.CombinedShows && sameTrackFiles(saved.Tracks, r.Tracks) {
 				item = saved
 				item.FilenameFormat = effectiveFilenameFormat(item.FilenameFormat)
 				item.NoShowNotes = false
@@ -235,6 +235,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 				item.Fingerprint = r.Fingerprint
 				item.ContinuousSetNumbering = r.ContinuousSetNumbering
 				item.FilenameDateEvidence = r.FilenameDateEvidence
+				item.setShowIdentity(r)
 				if r.Status == "waiting" {
 					item.ReviewReasons = r.ReviewReasons
 				}
@@ -542,6 +543,7 @@ func validateReview(base catalog.Recording, item *Item) error {
 	if err := validateTrackMappings(base.Tracks, item.Tracks); err != nil {
 		return err
 	}
+	item.setShowIdentity(base)
 	if item.Artwork != "" {
 		found := false
 		for _, a := range base.ArtworkCandidates {
@@ -767,8 +769,9 @@ func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
 		if err != nil {
 			return Item{}, err
 		}
-		if existed && previousEvidence == evidence(r) && sameTrackFiles(previous.Tracks, r.Tracks) {
+		if existed && previousEvidence == evidence(r) && previous.CombinedShows == r.CombinedShows && sameTrackFiles(previous.Tracks, r.Tracks) {
 			previous.FilenameFormat = effectiveFilenameFormat(previous.FilenameFormat)
+			previous.setShowIdentity(r)
 			return previous, nil
 		}
 	}
@@ -849,7 +852,7 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 			}
 		}
 		base, err := e.strictRecording(item.ID, item.Path)
-		if err != nil || (check == nil && evidence(base) != evidence(item.Recording)) {
+		if err != nil || (check == nil && (evidence(base) != evidence(item.Recording) || base.CombinedShows != item.CombinedShows)) {
 			return ids, errors.New("plan is stale: recording inputs changed")
 		}
 		if check != nil {
