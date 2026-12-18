@@ -69,7 +69,7 @@
             td.append(link(item));
             if (item.relativePath) td.append(el("p", "recording-folder", item.relativePath));
           } else {td.textContent=value;td.title=value;} row.append(td); }
-          if (!item.ready && (item.statusCode === "failed" || item.statusCode === "waiting")) {
+          if (item.statusCode === "recovery-pending" || (!item.ready && (item.statusCode === "failed" || item.statusCode === "waiting"))) {
             const action = link(item);
             action.textContent = item.action;
             action.dataset.focus = "error-" + item.id;

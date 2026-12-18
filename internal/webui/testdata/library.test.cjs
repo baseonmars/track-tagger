@@ -38,7 +38,8 @@ test('5000 recordings create at most 100 compact data rows and paging preserves 
 
  const failed = {id:'scan & 1', title:'Concert', statusCode:'failed', status:'Could not finish', ready:false, action:'View error', issues:['Open the recording to see why the check failed.']};
  const waiting = {...failed, id:'sync', statusCode:'waiting', action:'View details'};
- lib.updateCards([failed, waiting, {...failed, id:'write', ready:true, action:'Review recording', issues:['First', 'Second']}]);
+ const recovery = {...failed, id:'recovery', statusCode:'recovery-pending', status:'Recovery pending', ready:true, action:'View recovery details'};
+ lib.updateCards([failed, waiting, recovery, {...failed, id:'write', ready:true, action:'Review recording', issues:['First', 'Second']}]);
  const failedRows = lib.children[0].children[1].children;
  const scan = failedRows.find(row=>row.dataset.id===failed.id);
  const title = scan.children[2].children[0];
@@ -51,6 +52,9 @@ test('5000 recordings create at most 100 compact data rows and paging preserves 
  assert.notEqual(action.dataset.focus, title.dataset.focus);
  const sync = failedRows.find(row=>row.dataset.id==='sync');
  assert.equal(sync.lastElementChild.children[0].textContent, 'View details');
+ const pendingRecovery = failedRows.find(row=>row.dataset.id==='recovery');
+ assert.equal(pendingRecovery.lastElementChild.children[0].textContent, 'View recovery details');
+ assert.equal(pendingRecovery.lastElementChild.children[0].href, '/recording?id=recovery');
  const write = failedRows.find(row=>row.dataset.id==='write');
  assert.equal(write.lastElementChild.children[0].children[0].textContent, '2 checks');
 
@@ -94,6 +98,11 @@ test('5000 recordings create at most 100 compact data rows and paging preserves 
  nodes['recording-filter'].value='waiting';
  nodes['recording-filter'].events.change();
  assert.equal(lib.children.length, 2);
+ lib.updateCards([...mixed, recovery]);
+ nodes['recording-filter'].value='recovery-pending';
+ nodes['recording-filter'].events.change();
+ assert.equal(lib.children.length, 1);
+ assert.equal(lib.children[0].lastElementChild.textContent, 'View recovery details');
 
  main.dataset.validated = 'true';
  main.dataset.phase = 'ready';

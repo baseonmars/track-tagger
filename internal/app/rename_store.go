@@ -171,6 +171,7 @@ func (s *Store) completeRename(b *renameBatch, completion string) error {
 }
 
 type pendingRename struct {
+	key                               string
 	job, summary, source, destination string
 	mode                              Mode
 }
@@ -178,7 +179,7 @@ type pendingRename struct {
 // Recording IDs identify absolute recording folders, even when the user
 // opens a different parent folder. An empty ID lists all jobs for History.
 func (s *Store) pendingRenameJobs(recording string) ([]pendingRename, error) {
-	query := `SELECT jobs.id,
+	query := `SELECT rename_batches.id, jobs.id,
 		CASE WHEN rename_batches.id = 'undo-' || jobs.id THEN 'Undo changes' ELSE jobs.summary END,
 		rename_batches.source, rename_batches.mode, rename_batches.destination
 		FROM rename_batches JOIN jobs ON rename_batches.job = jobs.id`
@@ -195,7 +196,7 @@ func (s *Store) pendingRenameJobs(recording string) ([]pendingRename, error) {
 	var pending []pendingRename
 	for rows.Next() {
 		var job pendingRename
-		if err := rows.Scan(&job.job, &job.summary, &job.source, &job.mode, &job.destination); err != nil {
+		if err := rows.Scan(&job.key, &job.job, &job.summary, &job.source, &job.mode, &job.destination); err != nil {
 			return nil, err
 		}
 		pending = append(pending, job)

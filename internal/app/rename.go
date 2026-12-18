@@ -1328,6 +1328,8 @@ func (b *renameBatch) checkPaths() error {
 	return nil
 }
 
+var errRenameBackupUnavailable = errors.New("rename backup is missing or changed")
+
 // currentEvidence derives the only acceptable source state from the durable
 // phase and the presence of verified stages and backups. The exclusive moves
 // each change two names atomically, so a crash needs no guessed track mapping.
@@ -1365,7 +1367,7 @@ func (b *renameBatch) currentEvidence() (map[string]catalog.Evidence, error) {
 					return nil, err
 				}
 			default:
-				return nil, fmt.Errorf("rename backup is missing or changed: %s", o.Backup)
+				return nil, fmt.Errorf("%w: %s", errRenameBackupUnavailable, o.Backup)
 			}
 		}
 	}
@@ -1499,8 +1501,13 @@ func (e *Engine) resumeRenames(job string, recordingIDs ...string) (map[string]r
 			dirty = true
 		}
 		if err := e.commitRename(&b); err != nil {
+			if e.recoveryErrors == nil {
+				e.recoveryErrors = make(map[string]error)
+			}
+			e.recoveryErrors[b.Key] = err
 			return completed, fmt.Errorf("resume rename job %s: %w", b.Job, err)
 		}
+		delete(e.recoveryErrors, b.Key)
 		if !b.Undo {
 			completed[b.Item.ID] = b
 		}
@@ -1670,6 +1677,12 @@ func (e *Engine) pendingRecoveryMessage(pending []pendingRename) string {
 			fmt.Fprintf(&message, "Track Tagger retries recovery in this %s session. ", mode)
 		} else {
 			fmt.Fprintf(&message, "Restart Track Tagger in %s using source %s and state directory %s. ", mode, job.source, e.State)
+		}
+		if err := e.recoveryErrors[job.key]; err != nil {
+			fmt.Fprintf(&message, "The last recovery attempt failed (%s). ", err)
+			if errors.Is(err, errRenameBackupUnavailable) {
+				message.WriteString("Recovery needs the original temporary backup at the reported path. If you no longer have it, keep the recording and state directory and contact support with the job ID. ")
+			}
 		}
 	}
 	message.WriteString("Leave temporary files in place and close any player or editor using the recording. If recovery remains blocked, check Show details in the Windows launcher or the terminal running Track Tagger.")

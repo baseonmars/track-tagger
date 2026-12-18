@@ -71,6 +71,8 @@ func statusLabel(s string) string {
 		return "Ready"
 	case "waiting":
 		return "Waiting for files"
+	case "recovery-pending":
+		return "Recovery pending"
 	case "loading", "validating":
 		return "Checking files"
 	case "completed":
@@ -126,6 +128,9 @@ func (r Recording) WaitingForScan() bool {
 }
 
 func recordingAction(r Recording) string {
+	if r.Status == "recovery-pending" {
+		return "View recovery details"
+	}
 	if r.WaitingForScan() {
 		return "View details"
 	}
@@ -144,6 +149,9 @@ func recordingAction(r Recording) string {
 // Summarize known actionable categories, deduplicating overlapping diagnostics
 // for the same file. Raw evidence remains available on the recording page.
 func issueSummary(r Recording) []string {
+	if r.Status == "recovery-pending" {
+		return []string{"A previous file update needs recovery. Open the recording for details."}
+	}
 	if r.WaitingForScan() {
 		return []string{"A file changed during the scan. Wait for copying or syncing to finish."}
 	}

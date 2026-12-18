@@ -212,6 +212,83 @@ func TestHTTPPendingWriteAppearsInHistoryWhenOriginalsWereMoved(t *testing.T) {
 	session.request(http.MethodPost, "/review", fresh, http.StatusSeeOther)
 }
 
+func TestHTTPMissingRenameBackupReportsBlockedRecovery(t *testing.T) {
+	e, audio := engineFixture(t, Write)
+	originalHash := checkedHash(t, audio)
+	session := realWeb(t, e, true)
+	path, page := session.recordingPage()
+	form := renderedForm(t, page, "/review")
+	form.Set("rename_files", "yes")
+	session.request(http.MethodPost, "/review", form, http.StatusSeeOther)
+	jobID := interruptReviewRename(t, e, fixturePlan(t, e))
+	batches, err := e.store.pendingRenames(e.Source, e.Destination, Write, jobID)
+	if err != nil || len(batches) != 1 {
+		t.Fatalf("pending batches: %v, %v", batches, err)
+	}
+	batch := batches[0]
+	var track renameOutput
+	for _, output := range batch.Outputs {
+		if output.Prior == audio {
+			track = output
+		}
+	}
+	if track.Backup == "" || track.Stage == "" {
+		t.Fatal("pending FLAC backup or stage missing")
+	}
+	stageHash := checkedHash(t, track.Stage)
+	// Advance the durable phase to the point where all originals have been moved
+	// aside and publication can begin. Restore the original track outside the
+	// app to simulate a user replacing the folder contents after interruption.
+	batch.Phase = "publishing"
+	if err := e.store.updateRename(&batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(track.Backup, audio); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RecoverRenames(); err == nil || !strings.Contains(err.Error(), jobID) || !strings.Contains(err.Error(), track.Backup) {
+		t.Fatalf("recovery must refuse the missing backup: %v", err)
+	}
+	if checkedHash(t, audio) != originalHash || checkedHash(t, track.Stage) != stageHash {
+		t.Fatal("blocked recovery changed the original or staged file")
+	}
+	requireAbsent(t, track.Backup)
+	requireAbsent(t, track.Target)
+	library := session.request(http.MethodGet, "/", nil, http.StatusOK)
+	for _, want := range []string{`"status":"Recovery pending"`, `"statusCode":"recovery-pending"`, "View recovery details"} {
+		if !strings.Contains(library, want) {
+			t.Errorf("library is missing %q", want)
+		}
+	}
+	if strings.Contains(library, "Waiting for files") {
+		t.Error("library displays pending recovery as Waiting for files")
+	}
+	blocked := session.request(http.MethodGet, path, nil, http.StatusOK)
+	if !strings.Contains(blocked, `id="pending-recovery"`) || strings.Contains(blocked, `id="review-form"`) {
+		t.Fatal("pending recovery should replace the review form")
+	}
+	history := session.request(http.MethodGet, "/history", nil, http.StatusOK)
+	for _, response := range []string{blocked, history} {
+		for _, want := range []string{jobID, "The last recovery attempt failed", track.Backup, "Recovery needs the original temporary backup"} {
+			if !strings.Contains(html.UnescapeString(response), want) {
+				t.Errorf("blocked recovery is missing %q", want)
+			}
+		}
+	}
+	if err := os.Rename(audio, track.Backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RecoverRenames(); err != nil {
+		t.Fatal(err)
+	}
+	if checkedHash(t, track.Target) != stageHash {
+		t.Fatal("recovery did not publish the verified stage")
+	}
+	if page := session.request(http.MethodGet, path, nil, http.StatusOK); strings.Contains(page, `id="pending-recovery"`) {
+		t.Fatal("completed job still blocks review")
+	}
+}
+
 func TestHTTPHistoryShowsPendingRecoveryForAnotherSource(t *testing.T) {
 	original, _ := engineFixture(t, Copy)
 	originalSession := realWeb(t, original, true)
