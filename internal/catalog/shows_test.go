@@ -67,6 +67,43 @@ func TestShowHeadingsAfterDiscHeadingsKeepDiscGrammar(t *testing.T) {
 	}
 }
 
+func TestCombinedShowCompactSetIdentifiersRequireExactMatches(t *testing.T) {
+	const tracklist = "Early Show\n01. Opening\nLate Show\nSet 1\n01. Interlude\nSet 2\n01. Finale\n"
+	for _, tc := range []struct {
+		name   string
+		last   string
+		reason string
+	}{
+		{"different date", "db1970-01-21lates201.flac", "filename date needs to match"},
+		{"missing set", "latet01.flac", "unmatched audio file in combined shows"},
+		{"undeclared set", "lates301.flac", "unmatched audio file in combined shows"},
+		{"extra digit", "lates1201.flac", "unmatched audio file in combined shows"},
+		{"zero set", "lates001.flac", "unmatched audio file in combined shows"},
+		{"track needs two digits", "lates21.flac", "unmatched audio file in combined shows"},
+		{"token inside title", "Description lates201.flac", "unmatched audio file in combined shows"},
+		{"duplicate dated alias", "db1970-01-20lates101.flac", "duplicate show track numbering"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fixture(t, "show", 0, notes("Band", 0)+tracklist)
+			for _, name := range []string{"Earlyt01.flac", "lates101.flac", tc.last} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture audio"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := only(t, dir)
+			if r.Status != "needs-review" || !hasReason(r, tc.reason) || len(r.Tracks) != 3 {
+				t.Fatalf("missing review reason %q: %+v", tc.reason, r)
+			}
+			for _, track := range r.Tracks {
+				name := filepath.Base(track.Path)
+				if (name == tc.last || tc.name == "duplicate dated alias" && name == "lates101.flac") && track.Title != "" {
+					t.Fatalf("matched an invalid or duplicate compact identifier: %+v", track)
+				}
+			}
+		})
+	}
+}
+
 func TestCombinedShowTracklistRefusesDuplicateNotesAndUnnumberedTitles(t *testing.T) {
 	const tracklist = "Early Show\n01. First\n01. Duplicate\nLate Show (partial)\n06. Sixth\nUnnumbered seventh song\n"
 	dir := fixture(t, "show", 0, notes("Band", 0)+tracklist)

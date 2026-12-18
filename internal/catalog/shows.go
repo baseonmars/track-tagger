@@ -16,32 +16,46 @@ type showTrackID struct {
 }
 
 var showFilename = regexp.MustCompile(`(?i)^(early|late) show (?:set ([1-9][0-9]*) )?([0-9]{1,3})(?:[ \t].*|$)`)
-var datedShowFilename = regexp.MustCompile(`(?i)^[a-z]+(\d{4}-\d{2}-\d{2})(early|late)t([0-9]{2,3})$`)
+var compactShowFilename = regexp.MustCompile(`(?i)^(?:[a-z]+(\d{4}-\d{2}-\d{2}))?(early|late)(?:t([0-9]{2,3})|s([1-9])([0-9]{2}))$`)
 
 func showFileNumber(path string) (showTrackID, string) {
 	base := filepath.Base(path)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
-	if m := datedShowFilename.FindStringSubmatch(stem); m != nil {
-		number, _ := strconv.Atoi(m[3])
-		return showTrackID{show: strings.ToLower(m[2]), number: number}, m[1]
+	if m := compactShowFilename.FindStringSubmatch(stem); m != nil {
+		date, show, track, set := m[1], strings.ToLower(m[2]), m[3], m[4]
+		if set != "" {
+			setNumber, _ := strconv.Atoi(set)
+			number, _ := strconv.Atoi(m[5])
+			return showTrackID{show: show, set: setNumber, number: number}, date
+		}
+		// Three-digit track IDs were already supported in dated filenames.
+		if date != "" || len(track) == 2 {
+			number, _ := strconv.Atoi(track)
+			return showTrackID{show: show, number: number}, date
+		}
 	}
+	return namedShowNumber(stem), ""
+}
+
+func namedShowNumber(stem string) showTrackID {
 	m := showFilename.FindStringSubmatch(stem)
 	if m == nil {
-		return showTrackID{}, ""
+		return showTrackID{}
 	}
 	set, err := strconv.Atoi(m[2])
 	if m[2] != "" && err != nil {
-		return showTrackID{}, ""
+		return showTrackID{}
 	}
 	number, _ := strconv.Atoi(m[3])
-	return showTrackID{show: strings.ToLower(m[1]), set: set, number: number}, ""
+	return showTrackID{show: strings.ToLower(m[1]), set: set, number: number}
 }
 
 // MatchesShowFileNumber verifies the leading show and track identifier in a
 // generated basename without interpreting identifier-like words in its title.
 func MatchesShowFileNumber(path, show string, set, number int) bool {
-	id, date := showFileNumber(path)
-	return date == "" && show != "" && number > 0 && id == (showTrackID{show, set, number})
+	base := filepath.Base(path)
+	id := namedShowNumber(strings.TrimSuffix(base, filepath.Ext(base)))
+	return show != "" && number > 0 && id == (showTrackID{show, set, number})
 }
 
 func (listing noteTrackListing) combinedShows() bool {

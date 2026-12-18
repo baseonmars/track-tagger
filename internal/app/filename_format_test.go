@@ -33,16 +33,17 @@ func TestShowFilenameFormatRoundTripsThroughWrite(t *testing.T) {
 	e.KeepFilenames = false
 	e.filenameFormat.Store(filenameformat.Default)
 	files := []struct{ source, target, title string }{
-		{"Early Show Set 1 01.flac", "Early Show 01 Opening.flac", "Opening"},
+		{"Earlyt01.flac", "Early Show 01 Opening.flac", "Opening"},
 		{"db1970-01-20earlyt03.flac", "Early Show 03 Song d9t09.flac", "Song d9t09"},
-		{"Late Show Set 1 01.flac", "Late Show Set 1 01 Interlude.flac", "Interlude"},
-		{"Late Show Set 2 01.flac", "Late Show Set 2 01 Finale.flac", "Finale"},
+		{"LaTeS101.flac", "Late Show Set 1 01 Interlude.flac", "Interlude"},
+		{"db1970-01-20lates201.flac", "Late Show Set 2 01 Finale.flac", "Finale"},
+		{"lates202.flac", "Late Show Set 2 02 Encore.flac", "Encore"},
 	}
 	for i, file := range files {
 		renameFixtureAudio(t, filepath.Join(e.Source, file.source), byte(i+1))
 	}
 	const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
-		"Early Show\nSet 1\n01. Opening\n[MISSING] title not known\n03. Song d9t09\nLate Show (partial)\nSet 1\n01. Interlude\nSet 2\n01. Finale\n"
+		"Early Show\nSet 1\n01. Opening\n[MISSING] title not known\n03. Song d9t09\nLate Show (partial)\nSet 1\n01. Interlude\nSet 2\n01. Finale\n02. Encore\n"
 	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
 		t.Fatal(err)
 	}
