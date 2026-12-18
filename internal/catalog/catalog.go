@@ -45,6 +45,8 @@ type Track struct {
 	Title        string            `json:"title"`
 	Disc         int               `json:"disc"`
 	Number       int               `json:"number"`
+	Show         string            `json:"show,omitempty"`
+	ShowSet      int               `json:"show_set,omitempty"`
 	Skip         bool              `json:"skip,omitempty"`
 	DiscTotal    int               `json:"disc_total"`
 	TrackTotal   int               `json:"track_total"`
@@ -62,6 +64,7 @@ type Recording struct {
 	Date                   string     `json:"date"`
 	DateUnknown            bool       `json:"date_unknown,omitempty"`
 	ContinuousSetNumbering bool       `json:"continuous_set_numbering,omitempty"`
+	CombinedShows          bool       `json:"combined_shows,omitempty"`
 	FilenameDateEvidence   string     `json:"filename_date_evidence,omitempty"`
 	RenameFiles            bool       `json:"rename_files,omitempty"`
 	Venue                  string     `json:"venue"`
@@ -373,7 +376,7 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 					concertFallbackArtists[artist] = true
 				}
 			}
-			if listing.count > 0 && !slices.ContainsFunc(trackListings, listing.equivalent) {
+			if (listing.count > 0 || listing.combinedShows()) && !slices.ContainsFunc(trackListings, listing.equivalent) {
 				trackListings = append(trackListings, listing)
 			}
 		case ".jpg", ".jpeg", ".png":
@@ -441,7 +444,16 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 	if len(r.Notes) == 0 {
 		reason(&r, "no local concert notes")
 	}
-	titles, listedTitles, competing := reconcileNoteTrackListings(&r, dir, files, trackListings)
+	var titles map[string]string
+	var showTracks map[string]Track
+	var listedTitles int
+	var competing bool
+	r.CombinedShows = slices.ContainsFunc(trackListings, noteTrackListing.combinedShows)
+	if r.CombinedShows {
+		showTracks = reconcileCombinedShowTracks(&r, files, trackListings)
+	} else {
+		titles, listedTitles, competing = reconcileNoteTrackListings(&r, dir, files, trackListings)
+	}
 	seen := map[string]bool{}
 	for _, p := range files {
 		if !CanTag(p) {
@@ -451,6 +463,14 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 		key := fmt.Sprintf("%d:%d", d, n)
 		rp, _ := filepath.Rel(root, p)
 		t := Track{Path: p, RelativePath: rp, Disc: d, Number: n}
+		if r.CombinedShows {
+			if match, ok := showTracks[p]; ok {
+				t.Disc, t.Number, t.Title = match.Disc, match.Number, match.Title
+				t.Show, t.ShowSet = match.Show, match.ShowSet
+			}
+			r.Tracks = append(r.Tracks, t)
+			continue
+		}
 		// Zero means the filename has no recognized identifier, never track zero.
 		if n > 0 {
 			t.Title = titles[key]
@@ -471,7 +491,7 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 			reason(&r, "listed track has no audio file: "+key)
 		}
 	}
-	if !competing && listedTitles != len(files) {
+	if !r.CombinedShows && !competing && listedTitles != len(files) {
 		reason(&r, fmt.Sprintf("track count mismatch: %d listed titles, %d audio files", listedTitles, len(files)))
 	}
 	sort.Slice(r.Tracks, func(i, j int) bool {
@@ -496,6 +516,9 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 	}
 	if policy == ReviewAmbiguous {
 		h.Write([]byte("\x00review-ambiguous-dates"))
+	}
+	if r.CombinedShows {
+		h.Write([]byte("\x00combined-shows"))
 	}
 	r.Fingerprint = hex.EncodeToString(h.Sum(nil))
 	RefreshPlan(&r)
@@ -525,7 +548,7 @@ func (listing noteTrackListing) equivalent(other noteTrackListing) bool {
 	return listing.count == len(listing.titles) && listing.count == other.count &&
 		maps.Equal(listing.titles, other.titles) && slices.EqualFunc(listing.numbering, other.numbering, func(a, b noteLine) bool {
 		return a.kind != noteAmbiguousSection && a.kind == b.kind && a.isSet == b.isSet &&
-			a.disc == b.disc && a.number == b.number
+			a.disc == b.disc && a.number == b.number && a.show == b.show && a.showSet == b.showSet
 	})
 }
 

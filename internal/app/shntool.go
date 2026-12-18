@@ -63,7 +63,11 @@ func matchReportTrack(item Item, outputs []renameOutput, reportPath, reference s
 			outputs == nil && base == renamePathKey(item.ProposedFilename(track)) {
 			exact = append(exact, track)
 		}
-		if track.Number > 0 && track.Disc > 0 && (catalog.MatchesFileNumber(path, track.Disc, track.Number) ||
+		if item.CombinedShows {
+			if catalog.MatchesShowFileNumber(path, track.Show, track.ShowSet, track.Number) {
+				numbered = append(numbered, track)
+			}
+		} else if track.Number > 0 && track.Disc > 0 && (catalog.MatchesFileNumber(path, track.Disc, track.Number) ||
 			item.ContinuousSetNumbering && catalog.MatchesContinuousSetFileNumber(path, track.Number)) {
 			numbered = append(numbered, track)
 		}

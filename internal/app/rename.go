@@ -122,6 +122,9 @@ func (item Item) renderFilename(path string, t catalog.Track) string {
 	if item.MarkIncompleteTitles {
 		t.Title = filenameTitle(t.Title)
 	}
+	if item.CombinedShows {
+		return filenameformat.RenderShowTrack(item.FilenameFormat, t.Show, t.ShowSet, t.Number, t.Title, item.Album, item.Date)
+	}
 	if item.ContinuousSetNumbering && filenameformat.UsesExplicitNumber(item.FilenameFormat) {
 		return ""
 	}
@@ -158,6 +161,9 @@ func (item Item) validateFilenameFormat() error {
 }
 
 func (item Item) validateCustomFilename(path string, t catalog.Track) error {
+	if item.CombinedShows && (t.Show == "" || !filenameformat.UsesShowNumber(item.FilenameFormat)) {
+		return nil
+	}
 	if item.FilenameFormat == "" || item.FilenameFormat == filenameformat.Default {
 		return nil
 	}
@@ -364,7 +370,10 @@ func (e *Engine) renameOutputs(item Item, includeCopyCompanions bool) ([]renameO
 			}
 		}
 		target := item.renameDestination(ordinary, t)
-		if item.RenameFiles && item.IdentifierSafeNames && !t.Skip && !item.PreserveFilenameDate(t) && !catalog.MatchesFileNumber(target, t.Disc, t.Number) {
+		if item.CombinedShows && target != ordinary && !catalog.MatchesShowFileNumber(target, t.Show, t.ShowSet, t.Number) {
+			return nil, false, fmt.Errorf("generated filename for %s would change its show, set or track number", filepath.Base(t.Path))
+		}
+		if !item.CombinedShows && item.RenameFiles && item.IdentifierSafeNames && !t.Skip && !item.PreserveFilenameDate(t) && !catalog.MatchesFileNumber(target, t.Disc, t.Number) {
 			return nil, false, fmt.Errorf("generated filename for %s would change its disc or track number in the destination folder; choose a different destination or turn off Rename FLAC files", filepath.Base(t.Path))
 		}
 		changed = changed || target != ordinary || (prior != "" && prior != target)

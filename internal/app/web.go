@@ -403,6 +403,7 @@ func (w WebBackend) PreviewFilenames(ctx context.Context, id string, v webui.Rev
 		if err := validateTrackMappings(base.Tracks, item.Tracks); err != nil {
 			return nil, err
 		}
+		item.setShowIdentity(base.Recording)
 		catalog.RefreshPlan(&item.Recording)
 		if err := item.validateFilenameFormat(); err != nil {
 			return nil, err

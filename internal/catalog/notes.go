@@ -21,6 +21,7 @@ const (
 	noteEncore
 	noteAmbiguousSection
 	noteHeading
+	noteShow
 )
 
 type noteLine struct {
@@ -30,6 +31,8 @@ type noteLine struct {
 	disc, number int
 	title        string
 	isSet        bool
+	show         string
+	showSet      int
 }
 
 var notesSection = regexp.MustCompile(`(?i)^-*(disc|disk|cd|set)\s*(\d+|one|two|three|four|five|six|seven|eight|nine|ten|I|II|III|IV|V|VI|VII|VIII|IX|X)\s*(?:[:.-]|\(\d+:\d{2}\)|-\s*\d+:\d{2})?\s*-*$`)
@@ -45,6 +48,42 @@ var locationUncertainty = regexp.MustCompile(`(?i)\b(?:probably|possibly|perhaps
 var titleUncertainty = regexp.MustCompile(`(?i)[(\[][^)\]]*\b(?:unsure (?:on|of|about) (?:the )?title|uncertain (?:on|of|about) (?:the )?title|unknown title|title unknown|working title|provisional title)[^)\]]*[)\]]`)
 
 var spacedDash = regexp.MustCompile(`\s+[-–—]\s+`)
+
+var noteShowHeading = regexp.MustCompile(`(?i)^(early|late) show(?:[ \t]+\(partial\))?:?$`)
+var showMissingMarker = regexp.MustCompile(`(?i)^\[missing\](?:[ \t]+title not known)?$`)
+
+// Combined tracklists start with a show heading and name both shows.
+// A show annotation inside an ordinary disc list keeps the existing grammar.
+func classifyCombinedShowHeadings(lines []noteLine) {
+	var firstShow bool
+	var trackStructure bool
+	shows := make(map[string]bool)
+	for _, line := range lines {
+		if match := noteShowHeading.FindStringSubmatch(line.text); match != nil {
+			if !trackStructure {
+				firstShow = true
+			}
+			trackStructure = true
+			shows[strings.ToLower(match[1])] = true
+			continue
+		}
+		switch line.kind {
+		case noteSection, noteExplicitEntry, noteAmbiguousSection:
+			trackStructure = true
+		case noteEntry:
+			trackStructure = trackStructure || !standaloneNoteDate(line.text)
+		}
+	}
+	if !firstShow || len(shows) < 2 {
+		return
+	}
+	for i := range lines {
+		if match := noteShowHeading.FindStringSubmatch(lines[i].text); match != nil {
+			lines[i].kind = noteShow
+			lines[i].show = strings.ToLower(match[1])
+		}
+	}
+}
 
 func classifyNoteLine(raw string, number int) noteLine {
 	line := noteLine{line: number}
@@ -177,9 +216,12 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 	for number, raw := range strings.Split(s, "\n") {
 		lines = append(lines, classifyNoteLine(raw, number+1))
 	}
+	classifyCombinedShowHeadings(lines)
 	parseUnlabelledHeader(r, lines, artists)
 	parseDashHeader(r, lines, artists)
 	disc, count := 1, 0
+	show, showSet, groupDisc := "", 0, 0
+	newGroup := false
 	header, blocked := true, false
 	continuationReview, sectionReview := false, false
 	generalNotes := false
@@ -222,10 +264,20 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 		case noteBlank:
 			flush()
 			continue
+		case noteShow:
+			flush()
+			recordNumbering(*line)
+			show, showSet, newGroup = line.show, 0, true
+			header, blocked = false, false
+			continue
 		case noteSection:
 			flush()
 			recordNumbering(*line)
-			disc = line.disc
+			if show == "" {
+				disc = line.disc
+			} else {
+				showSet, newGroup = line.disc, true
+			}
 			header = false
 			blocked = false
 			continue
@@ -265,12 +317,26 @@ func parseNotesCandidates(r *Recording, s string, titles map[string]string, date
 		}
 		if line.kind == noteEntry || line.kind == noteExplicitEntry {
 			flush()
-			recordNumbering(*line)
 			copy := *line
+			if show != "" {
+				if newGroup {
+					groupDisc++
+					newGroup = false
+				}
+				disc = groupDisc
+				copy.show, copy.showSet, copy.disc = show, showSet, disc
+				recordNumbering(copy)
+			} else {
+				recordNumbering(*line)
+			}
 			copy.disc = disc
 			pending = &copy
 			parts = []string{noteTitleWithoutDuration(line.title, false)}
 			header = false
+			continue
+		}
+		if show != "" && !blocked && showMissingMarker.MatchString(line.text) {
+			flush()
 			continue
 		}
 		if !blocked && pending != nil && line.indent > 0 {
@@ -399,7 +465,7 @@ func concertTracksFollow(lines []noteLine) bool {
 		switch line.kind {
 		case noteBlank:
 			continue
-		case noteSection, noteTracklist, noteEncore:
+		case noteSection, noteTracklist, noteEncore, noteShow:
 			continue
 		case noteEntry, noteExplicitEntry:
 			return !standaloneNoteDate(line.text)

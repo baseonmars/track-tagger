@@ -1,9 +1,29 @@
 package app
 
 import (
+	"track-tagger/internal/catalog"
 	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/preferences"
 )
+
+// Derive show IDs from discovered files, never from submitted track data.
+// A manual numbering override can keep the original basename.
+func (item *Item) setShowIdentity(base catalog.Recording) {
+	item.CombinedShows = base.CombinedShows
+	discovered := make(map[string]catalog.Track)
+	if base.CombinedShows {
+		for _, track := range base.Tracks {
+			discovered[track.Path] = track
+		}
+	}
+	for i := range item.Tracks {
+		track := &item.Tracks[i]
+		track.Show, track.ShowSet = "", 0
+		if match, ok := discovered[track.Path]; ok && match.Disc == track.Disc && match.Number == track.Number {
+			track.Show, track.ShowSet = match.Show, match.ShowSet
+		}
+	}
+}
 
 // Missing formats in older reviews and plans select the original naming policy.
 func effectiveFilenameFormat(format string) string {

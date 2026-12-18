@@ -25,6 +25,59 @@ func useTemporaryPreferences(t *testing.T) {
 	}
 }
 
+func TestShowFilenameFormatRoundTripsThroughWrite(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	e.KeepFilenames = false
+	e.filenameFormat.Store(filenameformat.Default)
+	files := []struct{ source, target, title string }{
+		{"Early Show Set 1 01.flac", "Early Show 01 Opening.flac", "Opening"},
+		{"db1970-01-20earlyt03.flac", "Early Show 03 Song d9t09.flac", "Song d9t09"},
+		{"Late Show Set 1 01.flac", "Late Show Set 1 01 Interlude.flac", "Interlude"},
+		{"Late Show Set 2 01.flac", "Late Show Set 2 01 Finale.flac", "Finale"},
+	}
+	for i, file := range files {
+		renameFixtureAudio(t, filepath.Join(e.Source, file.source), byte(i+1))
+	}
+	const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
+		"Early Show\nSet 1\n01. Opening\n[MISSING] title not known\n03. Song d9t09\nLate Show (partial)\nSet 1\n01. Interlude\nSet 2\n01. Finale\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	defaultPlan := fixturePlan(t, e).Recordings[0]
+	for _, track := range defaultPlan.Tracks {
+		if name := defaultPlan.ProposedFilename(track); name != "" {
+			t.Fatalf("default format would discard show identity in %q", name)
+		}
+	}
+	e.filenameFormat.Store("%S %t.%e")
+	plan := fixturePlan(t, e)
+	item := &plan.Recordings[0]
+	if len(item.Tracks) != len(files) {
+		t.Fatalf("unexpected tracks: %+v", item.Tracks)
+	}
+	for i, track := range item.Tracks {
+		if filepath.Base(track.Path) != files[i].source || item.ProposedFilename(track) != files[i].target {
+			t.Fatalf("track %+v would rename to %q, want %q", track, item.ProposedFilename(track), files[i].target)
+		}
+	}
+	item.Tracks[0].Show = "late" // A plan's show identity is rederived from the input.
+	if _, err := e.Apply(plan); err != nil {
+		t.Fatal(err)
+	}
+	r, err := catalog.ScanRecording(e.Source, e.Source)
+	if err != nil || r.Status != "ready" || len(r.Tracks) != len(files) {
+		t.Fatalf("renamed recording = %+v, %v", r, err)
+	}
+	for i, track := range r.Tracks {
+		if filepath.Base(track.Path) != files[i].target || track.Title != files[i].title {
+			t.Fatalf("rescanned track %+v, want %q with title %q", track, files[i].target, files[i].title)
+		}
+	}
+}
+
 func TestFilenameFormatKeepsFrozenPlansAndReviews(t *testing.T) {
 	useTemporaryPreferences(t)
 	for _, kind := range []string{"legacy plan", "frozen plan", "legacy review", "saved review"} {
