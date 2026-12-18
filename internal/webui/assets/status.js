@@ -1,6 +1,6 @@
 (() => {
   const defaults = {filter: "all", sort: "modified", pin: true, group: false};
-  const groups = ["needs-review", "failed", "ready", "waiting", "checking", "completed", "other"];
+  const groups = ["needs-review", "recovery-pending", "failed", "ready", "waiting", "checking", "completed", "other"];
   const storageKey = "track-tagger.recording-library.preferences";
   function progressText(status, refreshReady) {
     if (status.phase === "error") return "Could not validate the library. " + (status.error || "Refresh to retry.");
@@ -12,7 +12,7 @@
   function preferences(storage) {
     try {
       const p = JSON.parse(storage.getItem(storageKey));
-      if (p && ["all", "needs-review", "ready", "completed", "waiting", "checking", "failed", "playback-only"].includes(p.filter) && ["modified", "alphabetical", "artist", "date", "tracks", "status", "issues"].includes(p.sort) && typeof p.pin === "boolean" && typeof p.group === "boolean") return p;
+      if (p && ["all", "needs-review", "ready", "completed", "waiting", "recovery-pending", "checking", "failed", "playback-only"].includes(p.filter) && ["modified", "alphabetical", "artist", "date", "tracks", "status", "issues"].includes(p.sort) && typeof p.pin === "boolean" && typeof p.group === "boolean") return p;
     } catch (_) {}
     return {...defaults};
   }

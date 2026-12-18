@@ -87,6 +87,8 @@ type Engine struct {
 	validationMu sync.RWMutex
 	libraryMu    sync.Mutex
 	library      libraryState
+
+	recoveryErrors map[string]error // guarded by mu, keyed by pending rename batch
 }
 
 func New(o Options) (*Engine, error) {
@@ -509,6 +511,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			if e.matchesPendingRename(job) {
 				item.Status = "waiting"
 				item.NoShowNotes = false
+				item.settlingOnly = false
 				break
 			}
 		}
