@@ -46,7 +46,8 @@ type Recording struct {
 	RenameFiles            bool
 	ShowDiscNumbers        bool
 	OfferShowDiscNumbers   bool
-	DiscLabelDefault       *bool
+	DiscLabelDefault       *string
+	DiscLabelMismatch      bool
 	LastModified           int64 // Unix nanoseconds from cached file evidence; zero when unavailable.
 	ID, Path, Status       string
 	RelativePath           string
@@ -131,7 +132,7 @@ type Review struct {
 	DateUnknown           bool
 	RenameFiles           bool
 	ShowDiscNumbers       bool
-	DiscLabelDefault      *bool
+	DiscLabelDefault      *string
 	Metadata              map[string]string
 	Tracks                []Track
 	Artwork               string
@@ -171,8 +172,8 @@ type notesSettingsBackend interface {
 	SaveShowNotesSignature(context.Context, bool) error
 }
 type discLabelSettingsBackend interface {
-	DefaultDiscLabels(context.Context) (bool, error)
-	SaveDefaultDiscLabels(context.Context, bool) error
+	DiscLabelMode(context.Context) (string, error)
+	SaveDiscLabelMode(context.Context, string) error
 }
 type Backend interface {
 	List(context.Context) ([]Recording, error)
@@ -213,7 +214,7 @@ type page struct {
 	NotesSettingsAvailable bool
 	ShowNotesSignature     bool
 	DiscLabelSettings      bool
-	DefaultDiscLabels      bool
+	DiscLabelMode          string
 	History                bool
 }
 
@@ -438,7 +439,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		if b, ok := s.backend.(discLabelSettingsBackend); ok && err == nil {
 			p.DiscLabelSettings = true
-			p.DefaultDiscLabels, err = b.DefaultDiscLabels(r.Context())
+			p.DiscLabelMode, err = b.DiscLabelMode(r.Context())
 		}
 	case "/history":
 		p.History = true
@@ -578,7 +579,7 @@ func (s *server) mutate(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		if err := b.SaveDefaultDiscLabels(r.Context(), r.PostForm.Get("default_show_disc_numbers") == "yes"); err != nil {
+		if err := b.SaveDiscLabelMode(r.Context(), r.PostForm.Get("disc_label_mode")); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
@@ -724,11 +725,12 @@ func parseReview(form url.Values) (Review, error) {
 	review.AddNotesSignature = form.Get("notes_signature") == "yes"
 	review.ShowDiscNumbers = form.Get("show_disc_numbers") == "yes"
 	if value := form.Get("show_disc_numbers_default"); value != "" {
-		enabled, err := strconv.ParseBool(value)
-		if err != nil {
-			return Review{}, errors.New("invalid show or set label default. Refresh before reviewing")
+		switch value {
+		case "disc", "show", "set", "auto":
+			review.DiscLabelDefault = &value
+		default:
+			return Review{}, errors.New("invalid disc label default. Refresh before reviewing")
 		}
-		review.DiscLabelDefault = &enabled
 	}
 	review.NotesTarget = form.Get("notes_target")
 	review.CleanupMD5 = form.Get("cleanup_md5") == "yes"

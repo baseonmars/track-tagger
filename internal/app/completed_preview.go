@@ -24,7 +24,7 @@ type completedPreviewState struct {
 	ReviewEvidence     string
 	Review             [32]byte
 	NotesEnabled       bool
-	DefaultDiscLabels  bool
+	DiscLabelModeCode  int
 }
 
 type completedPreview struct {
@@ -56,13 +56,13 @@ func (e *Engine) completedState(id string) (completedPreviewState, bool) {
 		SELECT COALESCE((SELECT evidence FROM completions WHERE id = ?), ''),
 		       COALESCE(r.evidence, ''), r.plan,
 		       COALESCE((SELECT value FROM settings WHERE name = ?), 0),
-		       COALESCE((SELECT value FROM settings WHERE name = ?), 0)
+		       `+discLabelModeSQL+`
 		FROM (SELECT ? AS id) AS recording
 		LEFT JOIN reviews r ON r.id = recording.id
 		WHERE NOT EXISTS (SELECT 1 FROM holds WHERE id = recording.id)
 		AND NOT EXISTS (SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
 			WHERE jobs.recording=recording.id)
-	`, e.completionKey(id), notesSignatureSetting, defaultDiscLabelsSetting, id).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled, &state.DefaultDiscLabels)
+	`, e.completionKey(id), notesSignatureSetting, discLabelModeSetting, legacyDiscLabelsSetting, id).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled, &state.DiscLabelModeCode)
 	state.Review = sha256.Sum256(review)
 	return state, err == nil
 }
@@ -133,8 +133,12 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	if !snapshot.HasReview {
 		// Drafts from old snapshots use the same numbering policy as a new review.
 		snapshot.Item.AutomaticDiscNumbers = true
-		if canDefaultDiscLabels(snapshot.Item.Recording) {
-			snapshot.Item.discLabelDefault = &state.DefaultDiscLabels
+		if verifiedDiscLabelMode(snapshot.Item.Recording) != "" {
+			mode, err := discLabelModeFromCode(state.DiscLabelModeCode)
+			if err != nil {
+				return Item{}, webui.Recording{}, false
+			}
+			snapshot.Item.discLabelDefault = &mode
 		}
 	}
 	snapshot.Item.NotesSignatureEnabled = state.NotesEnabled

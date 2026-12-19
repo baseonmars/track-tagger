@@ -59,7 +59,7 @@ type Item struct {
 	NoShowNotes           bool          `json:"no_show_notes,omitempty"`
 	notesChoices          []NotesPreview
 	hasSavedReview        bool
-	discLabelDefault      *bool
+	discLabelDefault      *string
 	pendingRecovery       string
 	settlingOnly          bool
 	renameBlocked         error
@@ -359,15 +359,16 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			}
 		}
 	}
-	if !item.hasSavedReview && !item.Reviewed && canDefaultDiscLabels(r) {
-		enabled, err := e.defaultDiscLabels()
+	if verified := verifiedDiscLabelMode(r); !item.hasSavedReview && !item.Reviewed && verified != "" {
+		mode, err := e.defaultDiscLabelMode()
 		if err != nil {
 			return Item{}, err
 		}
-		item.discLabelDefault = &enabled
-		if enabled && (item.Status == "ready" || item.Status == "needs-review") {
+		item.discLabelDefault = &mode
+		review := discLabelReviewReason(mode, verified)
+		if review != "" && (item.Status == "ready" || item.Status == "needs-review") {
 			item.Status = "needs-review"
-			item.ReviewReasons = append(item.ReviewReasons, defaultDiscLabelsReview)
+			item.ReviewReasons = append(item.ReviewReasons, review)
 		}
 	}
 	if settling && item.Status != "completed" {
@@ -908,13 +909,13 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 		if item.Path != base.Path {
 			return ids, errors.New("plan path changed")
 		}
-		if !item.Reviewed && !item.FFPOnly && canDefaultDiscLabels(base) {
-			enabled, err := e.defaultDiscLabels()
+		if verified := verifiedDiscLabelMode(base); !item.Reviewed && !item.FFPOnly && verified != "" {
+			mode, err := e.defaultDiscLabelMode()
 			if err != nil {
 				return ids, err
 			}
-			if enabled {
-				return ids, errors.New(defaultDiscLabelsReview)
+			if review := discLabelReviewReason(mode, verified); review != "" {
+				return ids, errors.New(review)
 			}
 		}
 		if !item.Reviewed && len(showNotes(Item{Recording: base})) == 0 {

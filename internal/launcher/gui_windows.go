@@ -243,9 +243,9 @@ func launcherSessionRows() (consequenceY, workflowY, messageY, detailsY int) {
 func launcherBodyHeight() int {
 	if currentLauncherTab() == 1 {
 		if checked(18) {
-			return 640
+			return 640 + discLabelsHeight
 		}
-		return 492
+		return 492 + discLabelsHeight
 	}
 	_, _, _, detailsY := launcherSessionRows()
 	if details {
@@ -372,6 +372,7 @@ func refresh() {
 		v = 1
 	}
 	call(user, "EnableWindow", controls[12], v)
+	refreshDiscLabels()
 	refreshUpdates()
 	refreshLauncherLayout()
 }
@@ -523,6 +524,9 @@ func start(openReview bool) {
 					} else {
 						set(21, "")
 					}
+					if !quitting {
+						loadDiscLabelMode()
+					}
 					refresh()
 					if quitting {
 						call(user, "DestroyWindow", win)
@@ -623,6 +627,10 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 			})(unsafe.Pointer(&l))
 			if header.id == 50 && header.code == -551 { // TCN_SELCHANGE
 				scrollTo(0)
+				if currentLauncherTab() == 1 {
+					loadDiscLabelMode()
+					refreshDiscLabels()
+				}
 				refreshLauncherLayout()
 			}
 		}
@@ -779,6 +787,10 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 			}
 			loadFilenameFormat()
 			set(filenameFormatStatusLabel, "Filename format saved.")
+		case discLabelNumeric, discLabelShow, discLabelSet, discLabelAutomatic:
+			if w>>16 == 0 { // BN_CLICKED
+				changeDiscLabelMode(id)
+			}
 		case 41:
 			if updates != nil {
 				updates.Check()
@@ -902,7 +914,7 @@ func refreshLauncherLayout() {
 	show(!settings && !running, 10)
 	show(!settings && session != nil, 12)
 	show(running, 11)
-	show(settings, 57, 7, 9, 17, 58, 18, 19, autoFFPCheckbox, 59, 40, updateInstallationLabel, 41, 42, 43, 44, 45, 36, closeActionCombo)
+	show(settings, 57, 7, 9, 17, 58, 18, 19, autoFFPCheckbox, discLabelsHeading, discLabelsHelp, 59, 40, updateInstallationLabel, 41, 42, 43, 44, 45, 36, closeActionCombo)
 	show(settings && checked(18), 34, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel, 35, filenameFormatStatusLabel)
 
 	// Keep the explanation next to its mode and the local URL next to the running paths.
@@ -914,15 +926,22 @@ func refreshLauncherLayout() {
 	} {
 		call(user, "SetWindowPos", controls[line.id], 0, launcherPixels(line.x), launcherPixels(line.y)-scrollPosition, 0, 0, 0x15)
 	}
-	updatesOffset := 0
+	formatOffset := 0
 	if !checked(18) {
-		updatesOffset = 148
+		formatOffset = 148
+	}
+	for _, option := range discLabelOptions {
+		show(settings, option.id)
+		call(user, "SetWindowPos", controls[option.id], 0, launcherPixels(option.x), launcherPixels(option.y-formatOffset)-scrollPosition, 0, 0, 0x15)
 	}
 	for _, row := range []struct{ id, x, y int }{
-		{59, 22, 386}, {40, 470, 386}, {updateInstallationLabel, 22, 413}, {42, 22, 466},
-		{41, 22, 497}, {44, 197, 497}, {45, 332, 497}, {43, 22, 533}, {36, 22, 583}, {closeActionCombo, 22, 605},
+		{discLabelsHeading, 22, discLabelsTop}, {discLabelsHelp, 22, discLabelsTop + 76},
+		{59, 22, 386 + discLabelsHeight}, {40, 470, 386 + discLabelsHeight},
+		{updateInstallationLabel, 22, 413 + discLabelsHeight}, {42, 22, 466 + discLabelsHeight},
+		{41, 22, 497 + discLabelsHeight}, {44, 197, 497 + discLabelsHeight}, {45, 332, 497 + discLabelsHeight},
+		{43, 22, 533 + discLabelsHeight}, {36, 22, 583 + discLabelsHeight}, {closeActionCombo, 22, 605 + discLabelsHeight},
 	} {
-		call(user, "SetWindowPos", controls[row.id], 0, launcherPixels(row.x), launcherPixels(row.y-updatesOffset)-scrollPosition, 0, 0, 0x15)
+		call(user, "SetWindowPos", controls[row.id], 0, launcherPixels(row.x), launcherPixels(row.y-formatOffset)-scrollPosition, 0, 0, 0x15)
 	}
 	updateLauncherTabCaption()
 	if resizeLauncherToContent {
@@ -1027,6 +1046,15 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	add(filenameFormatExampleLabel, "EDIT", "", 0xa10804, 22, 291, 698, 45)
 	add(35, "BUTTON", "Filename tokens…", 0x10000, 22, 340, 153, 28)
 	add(filenameFormatStatusLabel, "STATIC", "", 0, 187, 343, 533, 24)
+	add(discLabelsHeading, "STATIC", "Disc labels", 0, 22, discLabelsTop, 698, 23)
+	for i, option := range discLabelOptions {
+		style := uintptr(0x9) // BS_AUTORADIOBUTTON
+		if i == 0 {
+			style |= 0x30000 // WS_GROUP | WS_TABSTOP
+		}
+		add(option.id, "BUTTON", option.label, style, option.x, option.y, 345, 24)
+	}
+	add(discLabelsHelp, "STATIC", "", 0x20000, 22, discLabelsTop+76, 698, 48) // WS_GROUP ends the radio group.
 	add(59, "STATIC", "Updates", 0, 22, 386, 250, 23)
 	add(40, "STATIC", "Version "+appVersion, 0x2, 470, 386, 250, 23)
 	add(updateInstallationLabel, "STATIC", "", 0, 22, 413, 698, 48)
@@ -1059,7 +1087,7 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	headingFont := call(gdi, "CreateFontW", -px(16), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, ptr("Segoe UI"))
 	if headingFont != 0 {
 		if call(user, "SetPropW", launcherPane, ptr("TrackTaggerHeadingFont"), headingFont) != 0 {
-			for _, id := range []int{30, 31, 32, 54, 57, 58, 59, 36} {
+			for _, id := range []int{30, 31, 32, 54, 57, 58, discLabelsHeading, 59, 36} {
 				call(user, "SendMessageW", controls[id], 0x30, headingFont, 1)
 			}
 		} else {
@@ -1164,6 +1192,7 @@ func Run(version string, resumeServer bool, packagePath string) {
 	check(19, checksumErr == nil && updateChecksums)
 	autoFFP, autoFFPErr := preferences.AutoFFP()
 	check(autoFFPCheckbox, autoFFPErr == nil && autoFFP)
+	loadDiscLabelMode()
 	check(17, config.NoteSuggestions)
 	check(9, config.USDates)
 	check(7, config.UsePolling())

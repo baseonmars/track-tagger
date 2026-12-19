@@ -34,6 +34,8 @@ If you see **Portable or unregistered copy** or **Installation verification fail
 
 In **Settings**, **Rename FLAC files** defaults on for eligible recordings. Clear it before starting to keep original filenames across folders. The CLI uses this preference, and the track list lets you override it for an individual recording.
 
+While processing is stopped, choose **Disc labels** in **Settings**. **Disc (numeric)** uses ordinary disc numbers. **Early/Late Show** preselects labels in reviews of verified combined shows, **Set** preselects labels for verified sets within one show, and **Automatic** preselects either. The choice saves immediately and is shared with the browser’s **Disc labels** settings. Open each edition’s review to confirm the label for that edition before applying.
+
 **Automatically update verified checksums** defaults on. Track Tagger updates supported whole-file MD5 manifests when tags or filenames change. It can refresh a stale MD5 when an independent FLAC fingerprint matches the decoded audio. Clear the checkbox in **Settings** before starting to review checksum changes manually. The CLI shares this preference.
 
 **Automatically create or rebuild .ffp files** also defaults on. Eligible recordings get a fingerprint for each accepted FLAC under its final filename. Copy writes the manifest in the destination. For a single CLI run, use `--auto-ffp=true` or `--auto-ffp=false`.
