@@ -76,11 +76,18 @@ func summarizeSession(s service.Status) (text, prompt string) {
 	if s.Total > 0 {
 		lines = append(lines, fmt.Sprintf("Waiting: %d  ·  Ready: %d  ·  Completed: %d  ·  Playback only: %d", s.Waiting, s.Ready, s.Completed, s.PlaybackOnly))
 	}
-	if s.NeedsReview+s.ManualApply+s.Recovery+s.Failed > 0 {
+	needsReview := s.NeedsReview+s.ManualApply+s.Recovery > 0
+	if needsReview || s.Failed > 0 {
 		lines = append(lines, fmt.Sprintf("Need review: %d  ·  Manual apply: %d  ·  Recovery: %d  ·  Failed: %d", s.NeedsReview, s.ManualApply, s.Recovery, s.Failed))
+	}
+	hasError := s.Failed > 0 || s.Error != ""
+	switch {
+	case needsReview && hasError:
+		prompt = "Open browser for recording actions. See Details for errors."
+	case hasError:
+		prompt = "See Details for processing errors."
+	case needsReview:
 		prompt = "Open browser to review recordings that need attention."
-	} else if s.Error != "" {
-		prompt = "Open browser for the library, or use Details to investigate."
 	}
 	return strings.Join(lines, "\r\n"), prompt
 }
@@ -119,7 +126,7 @@ func monitorSessionProgress(started *service.Session, background bool, finished 
 				sessionProgress.text, sessionProgress.prompt = text, prompt
 				refreshSessionProgress()
 				if notify {
-					showSessionNotification("Track Tagger needs attention", "Open Track Tagger, then choose Open browser to review the details.")
+					showSessionNotification("Track Tagger needs attention", "Open Track Tagger. "+prompt)
 				} else if prompt == "" {
 					dismissSessionNotification()
 				}

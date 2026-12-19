@@ -37,6 +37,26 @@ func TestBackgroundAttentionDeduplicatesByRecordingAndAction(t *testing.T) {
 	}
 }
 
+func TestSessionAttentionPromptDirectsErrorsToDetails(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   service.Status
+		wantText string
+	}{
+		{"processing failure", service.Status{Total: 1, Failed: 1}, "See Details for processing errors."},
+		{"scan error", service.Status{Error: "read failed"}, "See Details for processing errors."},
+		{"review", service.Status{Total: 1, NeedsReview: 1}, "Open browser to review recordings that need attention."},
+		{"manual apply and a failure", service.Status{Total: 2, ManualApply: 1, Failed: 1}, "Open browser for recording actions. See Details for errors."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, prompt := summarizeSession(tc.status)
+			if prompt != tc.wantText {
+				t.Fatalf("prompt = %q, want %q", prompt, tc.wantText)
+			}
+		})
+	}
+}
+
 func TestNativeSessionProgressFits(t *testing.T) {
 	for _, dpi := range []int{96, 120} {
 		t.Run(fmt.Sprintf("%d_DPI", dpi), func(t *testing.T) {
@@ -57,8 +77,8 @@ func TestNativeSessionProgressFits(t *testing.T) {
 					t.Errorf("progress is missing %q", label)
 				}
 			}
-			if !strings.Contains(get(sessionAttentionLabel), "Open browser") || get(20) != "Needs attention" {
-				t.Fatal("the launcher should offer the browser for actionable recordings")
+			if prompt := get(sessionAttentionLabel); !strings.Contains(prompt, "Open browser") || !strings.Contains(prompt, "Details") || get(20) != "Needs attention" {
+				t.Fatal("the launcher should offer the browser for actions and Details for failures")
 			}
 			for _, id := range []int{sessionSummaryLabel, sessionAttentionLabel, keepBrowserClosedCheckbox} {
 				inset := int32(0)
