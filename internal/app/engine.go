@@ -59,6 +59,7 @@ type Item struct {
 	NoShowNotes           bool          `json:"no_show_notes,omitempty"`
 	notesChoices          []NotesPreview
 	hasSavedReview        bool
+	discLabelDefault      *bool
 	pendingRecovery       string
 	settlingOnly          bool
 	renameBlocked         error
@@ -356,6 +357,17 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			if unchanged {
 				item.Status = "completed"
 			}
+		}
+	}
+	if !item.hasSavedReview && !item.Reviewed && canDefaultDiscLabels(r) {
+		enabled, err := e.defaultDiscLabels()
+		if err != nil {
+			return Item{}, err
+		}
+		item.discLabelDefault = &enabled
+		if enabled && (item.Status == "ready" || item.Status == "needs-review") {
+			item.Status = "needs-review"
+			item.ReviewReasons = append(item.ReviewReasons, defaultDiscLabelsReview)
 		}
 	}
 	if settling && item.Status != "completed" {
@@ -726,6 +738,9 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 	if err != nil {
 		return err
 	}
+	if err := e.checkDiscLabelDefault(r, previous.hasSavedReview, item.discLabelDefault); err != nil {
+		return err
+	}
 	previous.TechnicalReports = r.TechnicalReports
 	if item.NotesTarget == "" && (item.AddNotesSignature || item.CleanupMD5) && previous.notesReportTargetNeedsReview() {
 		return errors.New(notesReportTargetReview)
@@ -795,6 +810,7 @@ func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
 		if existed && previousEvidence == evidence(r) && previous.CombinedShows == r.CombinedShows && sameTrackFiles(previous.Tracks, r.Tracks) {
 			previous.FilenameFormat = effectiveFilenameFormat(previous.FilenameFormat)
 			previous.setShowIdentity(r)
+			previous.hasSavedReview = true
 			return previous, nil
 		}
 	}
@@ -891,6 +907,15 @@ func (e *Engine) applyLocked(p Plan, check func(Item) error) ([]string, error) {
 		}
 		if item.Path != base.Path {
 			return ids, errors.New("plan path changed")
+		}
+		if !item.Reviewed && !item.FFPOnly && canDefaultDiscLabels(base) {
+			enabled, err := e.defaultDiscLabels()
+			if err != nil {
+				return ids, err
+			}
+			if enabled {
+				return ids, errors.New(defaultDiscLabelsReview)
+			}
 		}
 		if !item.Reviewed && len(showNotes(Item{Recording: base})) == 0 {
 			return ids, errors.New("recording has no show notes; approve a manual review to apply")

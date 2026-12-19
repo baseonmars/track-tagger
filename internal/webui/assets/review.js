@@ -321,6 +321,7 @@
   const fields = Array.from(form.elements).filter(el => el.name && !["csrf", "id", "fingerprint", "approve"].includes(el.name));
   const rename = form.elements.namedItem("rename_files");
   const showDiscNumbers = form.elements.namedItem("show_disc_numbers");
+  const labelsSuggested = showDiscNumbers?.dataset?.suggested === "true";
   const titles = fields.filter(el => el.name === "track_title");
   const discs = fields.filter(el => el.name === "track_disc");
   const numbers = fields.filter(el => el.name === "track_number");
@@ -338,7 +339,12 @@
     }
     return allVerified;
   }
-  function snapshot() { return JSON.stringify(fields.map(el => el.type === "checkbox" ? el.checked : el.value)); }
+  function snapshot(compareApprovedTags = false) {
+    return JSON.stringify(fields.map(el => {
+      if (compareApprovedTags && labelsSuggested && el === showDiscNumbers) return false;
+      return el.type === "checkbox" ? el.checked : el.value;
+    }));
+  }
   const refreshChecksumPreview = document.getElementById("refresh-checksum-preview");
   const checksumResult = document.getElementById("checksum-preview");
   const reportPreview = document.getElementById("report-preview");
@@ -400,6 +406,7 @@
   }
   if (refreshChecksumPreview) refreshChecksumPreview.addEventListener("click", () => update(true));
   const baseline = snapshot();
+  const tagBaseline = snapshot(true);
   let submitting = false;
   let navigationApproved = false;
   function valid() {
@@ -472,7 +479,7 @@
     if (form.elements.namedItem("filename_format")) previewNames(validated && formValid && rename.checked ? draft : null);
     const ffpApproval = ffpOnApproval && approve.checked;
     if (checksumResult) scheduleChecksumPreview(validated && formValid ? draft : null, refreshCompanions, ffpApproval);
-    const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== baseline, approved: approve.checked, valid: formValid, submitting, validated, noShowNotes: form.dataset.noShowNotes === "true" });
+    const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== tagBaseline, approved: approve.checked, valid: formValid, submitting, validated, noShowNotes: form.dataset.noShowNotes === "true" });
     if (validated && !showDiscsValid) state.help = "Keep the verified disc and track numbers, leave unmatched files untouched, or clear the labels option.";
     if (state.apply && previewPending) {
       state.apply = false;

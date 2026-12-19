@@ -478,6 +478,139 @@ func TestHTTPSingleShowSetDiscLabelsSurviveRename(t *testing.T) {
 	}
 }
 
+func TestHTTPDiscLabelDefaultAcrossEditions(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	for _, path := range []string{original, filepath.Join(e.Source, "notes.txt")} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
+		"Early Show\n01. Opening\nLate Show\n01. Finale\n"
+	for _, edition := range []string{"16-bit", "24-bit"} {
+		dir := filepath.Join(e.Source, edition)
+		if err := os.Mkdir(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for i, name := range []string{"Earlyt01.flac", "Latet01.flac"} {
+			renameFixtureAudio(t, filepath.Join(dir, name), byte(i+1))
+		}
+		if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte(notes), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := e.Scan()
+	if err != nil || len(p.Recordings) != 2 || p.Recordings[0].Status != "ready" || p.Recordings[1].Status != "ready" {
+		t.Fatalf("initial plan = %+v, error %v", p, err)
+	}
+	s := realWeb(t, e, true)
+	path16 := "/recording?id=" + p.Recordings[0].ID
+	path24 := "/recording?id=" + p.Recordings[1].ID
+	editable16 := s.request(http.MethodGet, path16, nil, http.StatusOK)
+	editable24 := s.request(http.MethodGet, path24, nil, http.StatusOK)
+	old24 := renderedForm(t, editable24, "/review")
+	if old24.Has("show_disc_numbers") || old24.Get("show_disc_numbers_default") != "false" {
+		t.Fatalf("new review should initially use numeric tags: %v", old24)
+	}
+	s.request(http.MethodPost, "/review", renderedForm(t, editable16, "/review"), http.StatusSeeOther)
+	before16 := checkedHash(t, filepath.Join(p.Recordings[0].Path, "Earlyt01.flac"))
+	before24 := checkedHash(t, filepath.Join(p.Recordings[1].Path, "Earlyt01.flac"))
+	settings := s.request(http.MethodGet, "/settings", nil, http.StatusOK)
+	v := renderedForm(t, settings, "/settings/disc-labels")
+	v.Set("default_show_disc_numbers", "yes")
+	s.request(http.MethodPost, "/settings/disc-labels", v, http.StatusSeeOther)
+	persisted := s.request(http.MethodGet, "/settings", nil, http.StatusOK)
+	if !strings.Contains(persisted, `aria-describedby="default-disc-labels-help" checked`) {
+		t.Fatal("saved default missing from Settings")
+	}
+	reopened, err := New(e.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	if enabled, err := (WebBackend{E: reopened}).DefaultDiscLabels(context.Background()); err != nil || !enabled {
+		t.Fatalf("persisted default = %v, error %v", enabled, err)
+	}
+	if jobs, err := e.Apply(Plan{Version: p.Version, Source: p.Source, Recordings: p.Recordings[1:]}); err == nil ||
+		!strings.Contains(err.Error(), defaultDiscLabelsReview) || len(jobs) != 0 {
+		t.Fatalf("a pre-setting automatic plan wrote numeric tags: %v, %v", jobs, err)
+	}
+	stale := s.request(http.MethodPost, "/review", old24, http.StatusConflict)
+	if !strings.Contains(stale, "show or set label default changed") {
+		t.Fatalf("stale-tab error = %q", stale)
+	}
+	fresh16 := renderedForm(t, s.request(http.MethodGet, path16, nil, http.StatusOK), "/review")
+	if fresh16.Has("show_disc_numbers") || fresh16.Has("show_disc_numbers_default") {
+		t.Fatal("the default changed the saved numeric review")
+	}
+	fresh24Page := s.request(http.MethodGet, path24, nil, http.StatusOK)
+	fresh24 := renderedForm(t, fresh24Page, "/review")
+	if fresh24.Get("show_disc_numbers") != "yes" || fresh24.Get("show_disc_numbers_default") != "true" ||
+		!strings.Contains(fresh24Page, defaultDiscLabelsReview) {
+		t.Fatal("the eligible 24-bit draft should suggest labels and require approval")
+	}
+	if checkedHash(t, filepath.Join(p.Recordings[0].Path, "Earlyt01.flac")) != before16 ||
+		checkedHash(t, filepath.Join(p.Recordings[1].Path, "Earlyt01.flac")) != before24 {
+		t.Fatal("changing the preference changed media without an approved apply")
+	}
+	fresh24.Del("approve")
+	s.request(http.MethodPost, "/apply", fresh24, http.StatusConflict)
+	fresh24.Set("approve", "yes")
+	s.request(http.MethodPost, "/apply", fresh24, http.StatusSeeOther)
+	for i, name := range []string{"Earlyt01.flac", "Latet01.flac"} {
+		track, err := media.Inspect(filepath.Join(p.Recordings[1].Path, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, present := track.Tags["DISCTOTAL"]; present || track.Tags["DISCNUMBER"] != []string{"early show", "late show"}[i] {
+			t.Fatalf("approved labels missing from %s: %v", name, track.Tags)
+		}
+	}
+	v.Del("default_show_disc_numbers")
+	s.request(http.MethodPost, "/settings/disc-labels", v, http.StatusSeeOther)
+	saved24 := renderedForm(t, s.request(http.MethodGet, path24, nil, http.StatusOK), "/review")
+	if saved24.Get("show_disc_numbers") != "yes" || saved24.Has("show_disc_numbers_default") {
+		t.Fatal("clearing the default changed the approved labels")
+	}
+}
+
+func TestHTTPDiscLabelDefaultCanBeDeclinedOnCompletedRecording(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	early := filepath.Join(e.Source, "Earlyt01.flac")
+	if err := os.Rename(original, early); err != nil {
+		t.Fatal(err)
+	}
+	renameFixtureAudio(t, filepath.Join(e.Source, "Latet01.flac"), 2)
+	const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
+		"Early Show\n01. Opening\nLate Show\n01. Finale\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+		t.Fatal(err)
+	}
+	before := checkedHash(t, early)
+	s := realWeb(t, e, true)
+	path, _ := s.recordingPage()
+	if err := (WebBackend{E: e}).SaveDefaultDiscLabels(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	page := s.request(http.MethodGet, path, nil, http.StatusOK)
+	v := renderedForm(t, page, "/review")
+	if !strings.Contains(page, `data-status="completed"`) || v.Get("show_disc_numbers") != "yes" ||
+		v.Get("show_disc_numbers_default") != "true" {
+		t.Fatal("the completed recording should offer the default as an unapproved draft")
+	}
+	v.Del("show_disc_numbers")
+	s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+	savedPage := s.request(http.MethodGet, path, nil, http.StatusOK)
+	saved := renderedForm(t, savedPage, "/review")
+	if !strings.Contains(savedPage, `data-status="completed"`) || saved.Has("show_disc_numbers") ||
+		saved.Has("show_disc_numbers_default") || checkedHash(t, early) != before {
+		t.Fatal("saving the numeric override should keep the completed tags")
+	}
+}
+
 func TestHTTPUnknownDatePreservesExistingMetadata(t *testing.T) {
 	e, audio := engineFixture(t, Write)
 	stage := filepath.Join(t.TempDir(), "existing.flac")
