@@ -569,19 +569,16 @@ func (item Item) validateShowDiscNumbers() error {
 	if !item.ShowDiscNumbers {
 		return nil
 	}
-	if !item.CombinedShows {
-		return errors.New("show labels for disc numbers require combined Early Show and Late Show notes")
-	}
 	for _, track := range item.Tracks {
 		if !track.Skip && track.ShowDiscLabel() == "" {
-			return fmt.Errorf("%s needs a verified show, set and track mapping to use show labels for disc numbers. Keep its verified numbers, leave it untouched, or clear the option", filepath.Base(track.Path))
+			return fmt.Errorf("%s needs a verified show or set mapping to use a label for its disc number. Keep its verified numbers, leave it untouched, or clear the option", filepath.Base(track.Path))
 		}
 	}
 	return nil
 }
 
-func (item Item) tagRemovals() []string {
-	if item.Reviewed && item.CombinedShows && item.ShowDiscNumbers {
+func (item Item) tagRemovals(track catalog.Track) []string {
+	if item.Reviewed && item.ShowDiscNumbers && track.ShowDiscLabel() != "" {
 		return []string{"DISCTOTAL"}
 	}
 	return nil

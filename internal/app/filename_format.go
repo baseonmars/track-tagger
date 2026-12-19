@@ -6,13 +6,13 @@ import (
 	"track-tagger/internal/preferences"
 )
 
-// Derive show IDs from discovered files, never from submitted track data.
+// Derive show and set IDs from discovered files, never from submitted track data.
 // A manual numbering override can keep the original basename.
 func (item *Item) setShowIdentity(base catalog.Recording) {
 	item.CombinedShows = base.CombinedShows
 	discovered := make(map[string]catalog.Track)
-	if base.CombinedShows {
-		for _, track := range base.Tracks {
+	for _, track := range base.Tracks {
+		if track.Show != "" || track.ShowSet > 0 {
 			discovered[track.Path] = track
 		}
 	}

@@ -15,8 +15,11 @@ type showTrackID struct {
 	number int
 }
 
-// ShowDiscLabel returns the textual disc number for a verified show track.
+// ShowDiscLabel returns the textual disc number for a verified show or set track.
 func (t Track) ShowDiscLabel() string {
+	if t.Show == "" && t.ShowSet > 0 {
+		return fmt.Sprintf("set %d", t.ShowSet)
+	}
 	if t.Show != "early" && t.Show != "late" {
 		return ""
 	}
@@ -25,6 +28,61 @@ func (t Track) ShowDiscLabel() string {
 		label += fmt.Sprintf(" set %d", t.ShowSet)
 	}
 	return label
+}
+
+// verifiedSingleShowSets reuses the catalog's resolved track IDs. Only a
+// complete listing of explicit sets and a one-to-one file match can supply labels.
+func verifiedSingleShowSets(r Recording, listing noteTrackListing, titles map[string]string) []int {
+	if listing.count != len(listing.titles) || len(titles) != len(r.Tracks) || len(titles) != listing.count {
+		return nil
+	}
+	set, entries := 0, 0
+	continuous := make(map[int]int)
+	for _, line := range listing.numbering {
+		switch line.kind {
+		case noteSection:
+			if !line.isSet || line.disc != set+1 || (set > 0 && entries == 0) {
+				return nil
+			}
+			set, entries = line.disc, 0
+		case noteEntry:
+			if set == 0 || line.number < 1 {
+				return nil
+			}
+			entries++
+			if r.ContinuousSetNumbering {
+				continuous[line.number] = set
+			}
+		default:
+			return nil
+		}
+	}
+	if set < 2 || entries == 0 {
+		return nil
+	}
+	seen := make(map[[2]int]bool, len(r.Tracks))
+	membership := make([]int, len(r.Tracks))
+	for i, track := range r.Tracks {
+		key := [2]int{track.Disc, track.Number}
+		if seen[key] || track.Title == "" {
+			return nil
+		}
+		seen[key] = true
+		if r.ContinuousSetNumbering {
+			membership[i] = continuous[track.Number]
+		} else {
+			_, _, explicit := fileNumberWithExplicitDisc(track.Path)
+			parent := filepath.Dir(track.Path)
+			if !explicit && (parent == r.Path || !discDir.MatchString(filepath.Base(parent))) {
+				return nil
+			}
+			membership[i] = track.Disc
+		}
+		if membership[i] < 1 || membership[i] > set {
+			return nil
+		}
+	}
+	return membership
 }
 
 var showFilename = regexp.MustCompile(`(?i)^(early|late) show (?:set ([1-9][0-9]*) )?([0-9]{1,3})(?:[ \t].*|$)`)

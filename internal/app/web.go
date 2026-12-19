@@ -150,7 +150,7 @@ func webRecord(r Item) webui.Recording {
 }
 
 func setWebShowDiscNumbers(out *webui.Recording, item Item) {
-	if !item.CombinedShows || item.PlaybackOnly || len(out.Tracks) != len(item.Tracks) {
+	if item.PlaybackOnly || len(out.Tracks) != len(item.Tracks) {
 		return
 	}
 	out.ShowDiscNumbers = item.ShowDiscNumbers
@@ -806,7 +806,7 @@ func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[st
 			if err != nil {
 				return nil, false, err
 			}
-			changes, err := media.MetadataWillChange(info, track.Tags, item.Artwork, item.Reviewed, item.tagRemovals()...)
+			changes, err := media.MetadataWillChange(info, track.Tags, item.Artwork, item.Reviewed, item.tagRemovals(track)...)
 			if err != nil {
 				return nil, false, err
 			}

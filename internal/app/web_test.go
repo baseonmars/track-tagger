@@ -310,7 +310,7 @@ func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
 	s := realWeb(t, e, true)
 	path, page := s.recordingPage()
 	v := renderedForm(t, page, "/review")
-	if !strings.Contains(page, "Use show labels for disc numbers and clear disc totals") || v.Has("show_disc_numbers") {
+	if !strings.Contains(page, "Use show or set labels for disc numbers and clear disc totals") || v.Has("show_disc_numbers") {
 		t.Fatal("show labels should be an unchecked choice on the completed numeric recording")
 	}
 	// Save the old form without the option, as reviews written before show labels do.
@@ -320,7 +320,7 @@ func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
 	v.Set("show_disc_numbers", "yes")
 	v["track_number"][0] = "2"
 	message := s.request(http.MethodPost, "/review", v, http.StatusConflict)
-	if !strings.Contains(message, "needs a verified show, set and track mapping") {
+	if !strings.Contains(message, "needs a verified show or set mapping") {
 		t.Fatalf("manual remap rejection = %s", message)
 	}
 	v["track_number"][0] = "1"
@@ -432,6 +432,49 @@ func TestShowDiscNumberReviewSavedInPreviewReopensCompletedOutput(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+func TestHTTPSingleShowSetDiscLabelsSurviveRename(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	e.KeepFilenames = false
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"set 101.flac", "s2t01.flac"} {
+		path := filepath.Join(e.Source, name)
+		renameFixtureAudio(t, path, byte(i+1))
+		alreadyTagged(t, path, map[string]string{"CUSTOM": "keep", "DISCTOTAL": "2"}, "")
+	}
+	const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
+		"Set 1\n01. Opening\nSet 2\n01. Finale\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := realWeb(t, e, true)
+	path, page := s.recordingPage()
+	v := renderedForm(t, page, "/review")
+	if v.Has("show_disc_numbers") || !strings.Contains(page, "Use show or set labels for disc numbers and clear disc totals") {
+		t.Fatal("one show with verified sets should offer an unchecked label option")
+	}
+	v.Set("show_disc_numbers", "yes")
+	v.Set("rename_files", "yes")
+	s.request(http.MethodPost, "/apply", v, http.StatusSeeOther)
+
+	for i, name := range []string{"d1t01 Opening.flac", "d2t01 Finale.flac"} {
+		track, err := media.Inspect(filepath.Join(e.Source, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, present := track.Tags["DISCTOTAL"]; present || track.Tags["DISCNUMBER"] != fmt.Sprintf("set %d", i+1) ||
+			track.Tags["TRACKNUMBER"] != "1" || track.Tags["CUSTOM"] != "keep" {
+			t.Fatalf("set %d audio has unexpected tags: %v", i+1, track.Tags)
+		}
+	}
+	completed := s.request(http.MethodGet, path, nil, http.StatusOK)
+	if renderedForm(t, completed, "/review").Get("show_disc_numbers") != "yes" ||
+		!strings.Contains(completed, `class="count show-disc-label" ><code>set 2</code>`) {
+		t.Fatal("completed recording did not rediscover its approved set labels")
 	}
 }
 

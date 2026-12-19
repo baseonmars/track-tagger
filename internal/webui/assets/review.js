@@ -473,7 +473,7 @@
     const ffpApproval = ffpOnApproval && approve.checked;
     if (checksumResult) scheduleChecksumPreview(validated && formValid ? draft : null, refreshCompanions, ffpApproval);
     const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== baseline, approved: approve.checked, valid: formValid, submitting, validated, noShowNotes: form.dataset.noShowNotes === "true" });
-    if (validated && !showDiscsValid) state.help = "Keep the verified disc and track numbers, leave unmatched files untouched, or clear the show labels option.";
+    if (validated && !showDiscsValid) state.help = "Keep the verified disc and track numbers, leave unmatched files untouched, or clear the labels option.";
     if (state.apply && previewPending) {
       state.apply = false;
       state.help = "Checking companion files before applying…";
