@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -97,6 +99,71 @@ func TestWatchFailureRetriesAfterObservationInterval(t *testing.T) {
 	entry.done = true
 	if entry.ready(now.Add(time.Minute), 0) {
 		t.Fatal("successful operation was retried")
+	}
+}
+
+func TestWatcherApplyFailureAppearsAndClearsAfterRetry(t *testing.T) {
+	e, audio := engineFixture(t, Copy)
+	before := checkedHash(t, audio)
+	var fail atomic.Bool
+	fail.Store(true)
+	e.strictFingerprint = func(path string) (catalog.Evidence, error) {
+		if fail.Load() {
+			return catalog.Evidence{}, errors.New("synthetic apply cannot read source")
+		}
+		return catalog.Fingerprint(path)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	stopped := make(chan error, 1)
+	events := make(chan string, 16)
+	go func() {
+		stopped <- e.Watch(ctx, false, 250*time.Millisecond, func(line string) {
+			if strings.HasPrefix(line, "failed: ") || strings.HasPrefix(line, "completed: ") {
+				select {
+				case events <- line:
+				case <-ctx.Done():
+				}
+			}
+		})
+	}()
+	defer func() {
+		cancel()
+		if err := <-stopped; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case line := <-events:
+		if !strings.HasPrefix(line, "failed: ") {
+			t.Fatalf("watcher should have failed to apply: %s", line)
+		}
+	case <-ctx.Done():
+		t.Fatal("watcher did not attempt to apply")
+	}
+	waitForStatus := func(failed, completed int) ProcessingStatus {
+		t.Helper()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			status := e.ProcessingStatus()
+			if !status.Checking && status.Failed == failed && status.Completed == completed {
+				return status
+			}
+			select {
+			case <-ticker.C:
+			case <-ctx.Done():
+				t.Fatalf("wanted %d failed and %d completed, got %+v", failed, completed, status)
+			}
+		}
+	}
+	status := waitForStatus(1, 0)
+	if len(status.Attention) != 1 || status.Attention[0].Kind != "failed" || status.Attention[0].ID == "" {
+		t.Fatalf("watcher failure should be actionable: %+v", status)
+	}
+	fail.Store(false)
+	status = waitForStatus(0, 1)
+	if len(status.Attention) != 0 || checkedHash(t, audio) != before {
+		t.Fatalf("successful Copy retry should clear the failure and preserve the source: %+v", status)
 	}
 }
 

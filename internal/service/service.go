@@ -28,6 +28,7 @@ type Options struct {
 
 type Session struct {
 	url                      string
+	engine                   *app.Engine
 	noteSuggestionsAvailable bool
 	cancel                   context.CancelFunc
 	done                     chan struct{}
@@ -83,7 +84,7 @@ func Start(ctx context.Context, opts Options, log func(string)) (*Session, error
 
 func startSession(ctx context.Context, opts Options, e *app.Engine, listener net.Listener, h http.Handler, log func(string)) *Session {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &Session{url: "http://" + listener.Addr().String(), cancel: cancel, done: make(chan struct{})}
+	s := &Session{url: "http://" + listener.Addr().String(), engine: e, cancel: cancel, done: make(chan struct{})}
 	results := make(chan error, 2)
 	go func() { results <- webui.ServeListener(ctx, listener, h) }()
 	go func() { results <- e.Watch(ctx, opts.Poll, opts.Reconcile, log) }()
@@ -125,6 +126,23 @@ func (s *Session) URL() string { return s.url }
 
 // NoteSuggestionsAvailable reports whether the requested model pack was loaded.
 func (s *Session) NoteSuggestionsAvailable() bool { return s.noteSuggestionsAvailable }
+
+type Status = app.ProcessingStatus
+type Attention = app.ProcessingAttention
+
+// Status is safe to poll while the session runs or stops. It reads a published
+// snapshot without waiting for the watcher, storage or an active scan.
+func (s *Session) Status() Status {
+	if s == nil || s.engine == nil {
+		return Status{Stopped: true}
+	}
+	select {
+	case <-s.done:
+		return Status{Stopped: true}
+	default:
+		return s.engine.ProcessingStatus()
+	}
+}
 
 // Stop waits without a forced timeout so active media work retains its storage.
 // It is safe to call concurrently or more than once.

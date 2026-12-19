@@ -106,9 +106,10 @@ func TestNativeStartFailureReturnsToStoppedControls(t *testing.T) {
 	}
 }
 
-func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
+func TestNativeBrowserStartupPreferenceAndResume(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	t.Setenv("AppData", t.TempDir())
 	root := t.TempDir()
 	directory = t.TempDir()
 	config = Settings{Mode: app.DryRun}
@@ -122,12 +123,16 @@ func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
 	}
 	defer call(user, "DestroyWindow", win)
 	controls = map[int]uintptr{}
-	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 20, 21, 22} {
+	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 20, 21, 22, keepBrowserClosedCheckbox} {
 		kind := "BUTTON"
-		if id == 1 || id == 2 || id >= 20 {
+		style := uintptr(0x40000000)
+		if id == 1 || id == 2 || id >= 20 && id <= 22 {
 			kind = "EDIT"
 		}
-		controls[id] = call(user, "CreateWindowExW", 0, ptr(kind), ptr(""), 0x40000000, 0, 0, 300, 25, win, id, 0, 0)
+		if id == keepBrowserClosedCheckbox {
+			style |= 0x3 // BS_AUTOCHECKBOX
+		}
+		controls[id] = call(user, "CreateWindowExW", 0, ptr(kind), ptr(""), style, 0, 0, 300, 25, win, id, 0, 0)
 	}
 	set(1, root)
 	check(4, true)
@@ -142,10 +147,18 @@ func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
 		}
 	}()
 	for _, tc := range []struct {
-		name       string
-		openReview bool
-		wantOpens  int
-	}{{"update resume", false, 0}, {"manual start", true, 1}} {
+		name              string
+		openReview        bool
+		keepBrowserClosed bool
+		wantOpens         int
+	}{
+		{"update resume", false, false, 0},
+		{"manual start", true, false, 1},
+		{"background start", true, true, 0},
+		{"background update resume", false, true, 0},
+	} {
+		opens = 0
+		check(keepBrowserClosedCheckbox, tc.keepBrowserClosed)
 		set(21, "Previous session message")
 		start(tc.openReview)
 		if got := get(21); got != "" {
@@ -187,6 +200,9 @@ func TestNativeResumeSuppressesBrowserButManualStartOpensIt(t *testing.T) {
 		}
 		if got := get(21); got != "" {
 			t.Fatalf("%s normal stop retained message %q", tc.name, got)
+		}
+		if sessionProgress.text != "" || sessionProgress.prompt != "" {
+			t.Fatalf("%s normal stop retained the session progress panel", tc.name)
 		}
 	}
 }

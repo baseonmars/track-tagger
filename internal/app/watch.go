@@ -18,10 +18,10 @@ import (
 )
 
 type watchEntry struct {
-	key, path  string
-	since      time.Time
-	retryAfter time.Time
-	done       bool
+	key, path, fingerprint string
+	since                  time.Time
+	retryAfter             time.Time
+	done, failed           bool
 }
 type watchSchedule map[string]*watchEntry
 
@@ -44,19 +44,51 @@ func (s watchSchedule) observe(item Item, now time.Time) *watchEntry {
 	key := hex.EncodeToString(h[:])
 	entry := s[item.ID]
 	if entry == nil || entry.key != key {
-		entry = &watchEntry{key: key, path: item.Path, since: now}
+		entry = &watchEntry{key: key, path: item.Path, fingerprint: item.Fingerprint, since: now}
 		s[item.ID] = entry
 	}
 	return entry
 }
-func (s watchSchedule) changed(path string, now time.Time) {
+func (s watchSchedule) changed(path string, now time.Time) (clearedFailure bool) {
 	for _, entry := range s {
 		rel, err := filepath.Rel(entry.path, path)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			entry.since = now
 			entry.done = false
 			entry.retryAfter = time.Time{}
+			clearedFailure = clearedFailure || entry.failed
+			entry.failed = false
 		}
+	}
+	return clearedFailure
+}
+
+func (s watchSchedule) forgetMissing(present map[string]bool) (clearedFailure bool) {
+	for id, entry := range s {
+		if !present[id] {
+			clearedFailure = clearedFailure || entry.failed
+			delete(s, id)
+		}
+	}
+	return clearedFailure
+}
+
+// Publish a copy of failure identities for status readers. The watcher owns
+// the mutable schedule and never shares its entries with the launcher.
+func (e *Engine) publishWatchFailures(schedule watchSchedule) {
+	var failures map[string]string
+	for id, entry := range schedule {
+		if entry.failed {
+			if failures == nil {
+				failures = make(map[string]string)
+			}
+			failures[id] = entry.fingerprint
+		}
+	}
+	if len(failures) == 0 {
+		e.watchFailures.Store(nil)
+	} else {
+		e.watchFailures.Store(&failures)
 	}
 }
 func (e *watchEntry) ready(now time.Time, settle time.Duration) bool {
@@ -144,6 +176,7 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 		log("watching with polling every 15 seconds")
 	}
 	schedule := watchSchedule{}
+	defer e.watchFailures.Store(nil)
 	lastScan := time.Time{}
 	lastRecovery := time.Now()
 	lastEvent := time.Time{}
@@ -170,8 +203,16 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 			if item.Status == "loading" || item.Status == "validating" {
 				continue
 			}
+			previous := schedule[item.ID]
 			entry := schedule.observe(item, now)
+			if previous != nil && previous.failed && previous != entry {
+				e.publishWatchFailures(schedule)
+			}
 			if item.Status != "ready" {
+				if item.Status == "completed" && entry.failed {
+					entry.failed = false
+					e.publishWatchFailures(schedule)
+				}
 				if complete && item.dueForSettleCheck(now, settle) {
 					settled = append(settled, item.ID)
 				}
@@ -198,8 +239,10 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 				return nil
 			default:
 			}
+			superseded := false
 			err := (WebBackend{E: e}).applySelection(ctx, item.ID, func(current Item) error {
 				if current.Status != "ready" || current.Fingerprint != item.Fingerprint || current.Reviewed != item.Reviewed || current.NotesSignatureEnabled != item.NotesSignatureEnabled || !sameItemProposal(current, item) {
+					superseded = true
 					return fmt.Errorf("recording changed since watcher observation")
 				}
 				moves, err := e.renameMoves(current)
@@ -212,6 +255,10 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 				return nil
 			})
 			if err != nil {
+				if !entry.failed && !superseded && ctx.Err() == nil {
+					entry.failed = true
+					e.publishWatchFailures(schedule)
+				}
 				log("failed: " + item.Path + ": " + err.Error())
 				retryInterval := reconcile
 				if poll {
@@ -221,14 +268,14 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 				continue
 			}
 			entry.done = true
+			if entry.failed {
+				entry.failed = false
+				e.publishWatchFailures(schedule)
+			}
 			log("completed: " + item.Path)
 		}
-		if complete {
-			for id := range schedule {
-				if !present[id] {
-					delete(schedule, id)
-				}
-			}
+		if complete && schedule.forgetMissing(present) {
+			e.publishWatchFailures(schedule)
 		}
 		return settled
 	}
@@ -247,7 +294,9 @@ func (e *Engine) Watch(ctx context.Context, poll bool, reconcile time.Duration, 
 				continue
 			}
 			now := time.Now()
-			schedule.changed(event.Name, now)
+			if schedule.changed(event.Name, now) {
+				e.publishWatchFailures(schedule)
+			}
 			dirty = true
 			lastEvent = now
 			if event.Has(fsnotify.Create) && watcher != nil {

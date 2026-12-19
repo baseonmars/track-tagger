@@ -214,7 +214,7 @@ func updateLauncherScrollRange() {
 const previewWorkflowLabel = 61
 const previewWorkflowHeight = 48
 
-func launcherSessionRows() (consequenceY, workflowY, messageY, detailsY int) {
+func launcherSessionRows() (consequenceY, progressY, workflowY, messageY, detailsY int) {
 	consequenceY = 176
 	if checked(5) {
 		consequenceY += 64
@@ -228,6 +228,10 @@ func launcherSessionRows() (consequenceY, workflowY, messageY, detailsY int) {
 		if checked(5) {
 			messageY += 30
 		}
+	}
+	progressY = messageY
+	if session != nil && !busy {
+		messageY += sessionSummaryHeight + sessionAttentionHeight + 8
 	}
 	workflowY = messageY
 	if !checked(5) && !checked(6) {
@@ -243,11 +247,11 @@ func launcherSessionRows() (consequenceY, workflowY, messageY, detailsY int) {
 func launcherBodyHeight() int {
 	if currentLauncherTab() == 1 {
 		if checked(18) {
-			return 640 + discLabelsHeight
+			return 640 + discLabelsHeight + keepBrowserClosedHeight
 		}
-		return 492 + discLabelsHeight
+		return 492 + discLabelsHeight + keepBrowserClosedHeight
 	}
-	_, _, _, detailsY := launcherSessionRows()
+	_, _, _, _, detailsY := launcherSessionRows()
 	if details {
 		return detailsY + 140
 	}
@@ -346,7 +350,7 @@ func loadFilenameFormat() string {
 }
 
 func refresh() {
-	set(20, status)
+	refreshSessionProgress()
 	active := session != nil || busy || updates != nil && updates.installing
 	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19, autoFFPCheckbox, filenameFormatEdit, filenameFormatSave, filenameFormatReset} {
 		v := uintptr(1)
@@ -421,6 +425,7 @@ func readSettings() {
 	config.NoteSuggestions = checked(17)
 	config.Poll = checked(7)
 	config.AutoCheckUpdates = checked(42)
+	config.KeepBrowserClosedOnStart = checked(keepBrowserClosedCheckbox)
 }
 func start(openReview bool) {
 	if busy || session != nil || updates != nil && updates.installing {
@@ -469,6 +474,7 @@ func start(openReview bool) {
 	}
 	busy = true
 	status = "Starting"
+	stopSessionProgress()
 	set(21, "")
 	refresh()
 	s := config
@@ -498,6 +504,8 @@ func start(openReview bool) {
 			}
 			session = started
 			status = "Running"
+			sessionProgress.background = s.KeepBrowserClosedOnStart && !quitting && ctx.Err() == nil
+			sessionProgress.text = "Checking recordings…"
 			if pack != "" && !started.NoteSuggestionsAvailable() {
 				set(21, started.URL()+"\r\nShow-notes suggestions unavailable. See details.")
 			} else {
@@ -506,33 +514,35 @@ func start(openReview bool) {
 			refresh()
 			if quitting || ctx.Err() != nil {
 				stop(quitting)
-			} else if openReview {
+			} else if openReview && !s.KeepBrowserClosedOnStart {
 				openBrowserAfterStart()
 			}
-			go func() {
-				<-started.Done()
-				post(func() {
-					if session != started {
-						return
+			go monitorSessionProgress(started, sessionProgress.background, func() {
+				if session != started {
+					return
+				}
+				session = nil
+				busy = false
+				status = "Stopped"
+				notifyFailure := sessionProgress.background && !quitting
+				stopSessionProgress()
+				if e := started.Err(); e != nil {
+					status = "Error"
+					set(21, e.Error())
+					if notifyFailure {
+						showSessionNotification("Track Tagger stopped with an error", "Open Track Tagger to see the error and restart processing.")
 					}
-					session = nil
-					busy = false
-					status = "Stopped"
-					if e := started.Err(); e != nil {
-						status = "Error"
-						set(21, e.Error())
-					} else {
-						set(21, "")
-					}
-					if !quitting {
-						loadDiscLabelMode()
-					}
-					refresh()
-					if quitting {
-						call(user, "DestroyWindow", win)
-					}
-				})
-			}()
+				} else {
+					set(21, "")
+				}
+				if !quitting {
+					loadDiscLabelMode()
+				}
+				refresh()
+				if quitting {
+					call(user, "DestroyWindow", win)
+				}
+			})
 		})
 	}()
 }
@@ -564,6 +574,7 @@ func stop(quit bool) {
 	}
 	busy = true
 	status = "Stopping"
+	dismissSessionNotification()
 	refresh()
 	s := session
 	go s.Stop()
@@ -663,6 +674,13 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 		}
 		return 0
 	case trayMessage:
+		if uint32(l) == trayBalloonClick {
+			call(user, "SendMessageW", controls[50], 0x130c, 0, 0) // TCM_SETCURSEL
+			scrollTo(0)
+			refreshLauncherLayout()
+			show()
+			return 0
+		}
 		if uint32(l) == 0x203 {
 			show()
 		}
@@ -771,6 +789,10 @@ func proc(h uintptr, m uint32, w, l uintptr) uintptr {
 				} else {
 					config.QuitOnClose = quit
 				}
+			}
+		case keepBrowserClosedCheckbox:
+			if w>>16 == 0 { // BN_CLICKED
+				saveBackgroundStartPreference()
 			}
 		case filenameFormatEdit:
 			if uint32(w>>16) == 0x300 {
@@ -908,6 +930,7 @@ func refreshLauncherLayout() {
 	show(!settings && !copyMode && !writeMode, previewWorkflowLabel)
 	show(!settings && running, 54, 55)
 	show(!settings && running && copyMode, 56)
+	show(!settings && session != nil && !busy, sessionSummaryLabel, sessionAttentionLabel)
 	show(!settings, 15)
 	show(!settings && get(21) != "", 21)
 	show(!settings && details, 22, 13)
@@ -915,12 +938,14 @@ func refreshLauncherLayout() {
 	show(!settings && session != nil, 12)
 	show(running, 11)
 	show(settings, 57, 7, 9, 17, 58, 18, 19, autoFFPCheckbox, discLabelsHeading, discLabelsHelp, 59, 40, updateInstallationLabel, 41, 42, 43, 44, 45, 36, closeActionCombo)
+	show(settings, keepBrowserClosedCheckbox, keepBrowserClosedStatus)
 	show(settings && checked(18), 34, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel, 35, filenameFormatStatusLabel)
 
 	// Keep the explanation next to its mode and the local URL next to the running paths.
-	consequenceY, workflowY, messageY, detailsY := launcherSessionRows()
+	consequenceY, progressY, workflowY, messageY, detailsY := launcherSessionRows()
 	for _, line := range []struct{ id, x, y int }{
 		{33, 22, consequenceY}, {53, 22, consequenceY + 35},
+		{sessionSummaryLabel, 22, progressY}, {sessionAttentionLabel, 22, progressY + sessionSummaryHeight + 2},
 		{previewWorkflowLabel, 22, workflowY}, {21, 22, messageY},
 		{22, 22, detailsY}, {13, 580, detailsY + 99},
 	} {
@@ -940,6 +965,7 @@ func refreshLauncherLayout() {
 		{updateInstallationLabel, 22, 413 + discLabelsHeight}, {42, 22, 466 + discLabelsHeight},
 		{41, 22, 497 + discLabelsHeight}, {44, 197, 497 + discLabelsHeight}, {45, 332, 497 + discLabelsHeight},
 		{43, 22, 533 + discLabelsHeight}, {36, 22, 583 + discLabelsHeight}, {closeActionCombo, 22, 605 + discLabelsHeight},
+		{keepBrowserClosedCheckbox, 22, 644 + discLabelsHeight}, {keepBrowserClosedStatus, 375, 644 + discLabelsHeight},
 	} {
 		call(user, "SetWindowPos", controls[row.id], 0, launcherPixels(row.x), launcherPixels(row.y-formatOffset)-scrollPosition, 0, 0, 0x15)
 	}
@@ -1026,6 +1052,8 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	add(54, "STATIC", "", 0x80, 22, 18, 698, 24)
 	add(55, "STATIC", "", 0x4080, 22, 52, 698, 24)
 	add(56, "STATIC", "", 0x4080, 22, 82, 698, 24)
+	add(sessionSummaryLabel, "STATIC", "", 0x80, 22, 0, 698, sessionSummaryHeight)
+	add(sessionAttentionLabel, "STATIC", "", 0x80, 22, 0, 698, sessionAttentionHeight)
 	add(previewWorkflowLabel, "STATIC", "", 0x80, 22, 0, 698, previewWorkflowHeight)
 	add(21, "EDIT", "", 0xa10804, 22, 296, 698, 44)
 	add(22, "EDIT", "", 0xa10844, 22, 346, 698, 90)
@@ -1069,6 +1097,8 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 		call(user, "SendMessageW", controls[closeActionCombo], 0x143, 0, choice)
 	}
 	selectCloseAction()
+	add(keepBrowserClosedCheckbox, "BUTTON", "Keep browser closed on start", 0x10003, 22, 644, 345, 24)
+	add(keepBrowserClosedStatus, "STATIC", "", 0x80, 375, 644, 345, 24)
 
 	add(16, "BUTTON", "Help", 0x10000, 570, 9, 68, 30)
 	add(14, "BUTTON", "Quit", 0x10000, 648, 9, 72, 30)
@@ -1087,7 +1117,7 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	headingFont := call(gdi, "CreateFontW", -px(16), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, ptr("Segoe UI"))
 	if headingFont != 0 {
 		if call(user, "SetPropW", launcherPane, ptr("TrackTaggerHeadingFont"), headingFont) != 0 {
-			for _, id := range []int{30, 31, 32, 54, 57, 58, discLabelsHeading, 59, 36} {
+			for _, id := range []int{30, 31, 32, 54, sessionAttentionLabel, 57, 58, discLabelsHeading, 59, 36} {
 				call(user, "SendMessageW", controls[id], 0x30, headingFont, 1)
 			}
 		} else {
@@ -1185,6 +1215,7 @@ func Run(version string, resumeServer bool, packagePath string) {
 	createLauncherControls(win, instance, font, scale)
 	resizeLauncherToContent = true
 	check(42, config.AutoCheckUpdates)
+	check(keepBrowserClosedCheckbox, config.KeepBrowserClosedOnStart)
 	renameFLACFiles, renameErr := preferences.RenameFiles()
 	check(18, renameErr == nil && renameFLACFiles)
 	loadFilenameFormat()

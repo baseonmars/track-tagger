@@ -42,7 +42,9 @@ While processing is stopped, choose **Disc labels** in **Settings**. **Disc (num
 
 **Use US format for ambiguous dates** defaults on. Clear it in **Settings** before starting to require review when the notes and filenames leave both readings possible. Select **Offer suggestions from show notes** for optional offline assistance in the browser review.
 
-Copy keeps source files unchanged and writes owned outputs to the destination. Update originals changes metadata in the source music folder. Both modes automatically process eligible recordings after they settle. Conflicting evidence and other review issues hold a recording for approval. The browser opens to the local review page when the service starts. Closing the browser leaves processing active.
+Copy keeps source files unchanged and writes owned outputs to the destination. Update originals changes metadata in the source music folder. Both modes automatically process eligible recordings after they settle. Conflicting evidence and other review issues hold a recording for approval. Closing the browser leaves processing active.
+
+The browser opens to the local review page when you start processing. To keep it closed the next time, select **Keep browser closed on start** in **Settings**. The preference saves immediately. **Session** shows how many recordings are waiting, ready, completed, or need attention. Use **Open browser** when a recording needs review, manual apply, recovery, or help with a failure. If Windows permits notifications, a session started with this preference also sends a notification when a new issue needs attention. Selecting the notification brings you back to **Session**. Use **Stop** when you want processing to end.
 
 For a network share or mapped drive, Track Tagger selects polling automatically for UNC paths. You can also select **Use polling for network shares and mapped drives** in **Settings** for a mapped drive or other filesystem that does not report changes reliably. Polling observes changes every 15 seconds. Filesystem watches otherwise observe changes and reconcile periodically.
 

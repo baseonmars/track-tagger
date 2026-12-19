@@ -23,6 +23,9 @@ func TestPreferences(t *testing.T) {
 	if !s.AutoCheckUpdates {
 		t.Fatal("startup checks should default on")
 	}
+	if s.KeepBrowserClosedOnStart {
+		t.Fatal("new installations should open the browser when processing starts")
+	}
 	s.Source = `\\server\music`
 	if !s.UsePolling() {
 		t.Fatal("UNC should poll")
@@ -43,11 +46,12 @@ func TestPreferences(t *testing.T) {
 	s.Mode = app.Write
 	s.AutoCheckUpdates = false
 	s.USDates = false
+	s.KeepBrowserClosedOnStart = true
 	if e = Save(d, s); e != nil {
 		t.Fatal(e)
 	}
 	got, e := Load(d)
-	if e != nil || got.Mode != app.Write || !got.QuitOnClose {
+	if e != nil || got.Mode != app.Write || !got.QuitOnClose || !got.KeepBrowserClosedOnStart {
 		t.Fatalf("roundtrip: %+v %v", got, e)
 	}
 	if got.USDates {
@@ -60,7 +64,7 @@ func TestPreferences(t *testing.T) {
 		t.Fatal(e)
 	}
 	got, e = Load(d)
-	if e != nil || got.QuitOnClose || !got.AutoCheckUpdates || !got.USDates {
+	if e != nil || got.QuitOnClose || !got.AutoCheckUpdates || !got.USDates || got.KeepBrowserClosedOnStart {
 		t.Fatalf("old settings should default startup checks on: %+v %v", got, e)
 	}
 }

@@ -62,6 +62,7 @@ type Item struct {
 	discLabelDefault      *string
 	pendingRecovery       string
 	settlingOnly          bool
+	manualApply           bool
 	renameBlocked         error
 	pcmProofs             *pcmVerificationCache
 	checksumPreviewStamps map[string]media.FileStamp
@@ -77,17 +78,18 @@ type Engine struct {
 	noteSuggestionsBusy  atomic.Bool
 	strictFingerprint    func(string) (catalog.Evidence, error)
 	Options
-	store        *Store
-	pcmProofs    pcmVerificationCache
-	streams      map[string]playbackFile
-	browseCache  catalog.BrowseCache
-	outputCache  catalog.BrowseCache
-	mu           sync.Mutex
-	streamMu     sync.Mutex
-	previewMu    sync.Mutex
-	validationMu sync.RWMutex
-	libraryMu    sync.Mutex
-	library      libraryState
+	store         *Store
+	pcmProofs     pcmVerificationCache
+	streams       map[string]playbackFile
+	browseCache   catalog.BrowseCache
+	outputCache   catalog.BrowseCache
+	mu            sync.Mutex
+	streamMu      sync.Mutex
+	previewMu     sync.Mutex
+	validationMu  sync.RWMutex
+	libraryMu     sync.Mutex
+	library       libraryState
+	watchFailures atomic.Pointer[map[string]string]
 
 	recoveryErrors map[string]error // guarded by mu, keyed by pending rename batch
 }
@@ -530,6 +532,8 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			}
 		}
 	}
+	// Match the watcher's hold for reviewed filename changes.
+	item.manualApply = e.Mode != DryRun && item.Status == "ready" && item.Reviewed && !item.FFPOnly && renaming
 	return item, nil
 }
 

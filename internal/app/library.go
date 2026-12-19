@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"track-tagger/internal/catalog"
@@ -20,6 +21,7 @@ type libraryState struct {
 	revision         uint64
 	status           webui.Status
 	items            []Item
+	processing       atomic.Pointer[processingSnapshot]
 	wake             chan struct{}
 	done             chan struct{}
 	cancel           context.CancelFunc
@@ -42,6 +44,7 @@ func (e *Engine) startBrowsing() {
 	l.generation++
 	l.revision++
 	l.status = webui.Status{Phase: "validating", Generation: l.generation}
+	l.processing.Store(&processingSnapshot{status: l.status})
 	l.wake, l.done = make(chan struct{}, 1), make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	l.stop = cancel
@@ -117,6 +120,7 @@ func (e *Engine) invalidateRecordingsLocked(ids ...string) {
 		}
 	}
 	l.status.Recordings, l.items = rows, items
+	l.processing.Store(&processingSnapshot{status: l.status, items: items})
 	select {
 	case l.wake <- struct{}{}:
 	default:
@@ -214,6 +218,7 @@ func (e *Engine) publishLibrary(generation uint64, s webui.Status, items []Item)
 	s.Generation = e.library.revision
 	e.library.status = s
 	e.library.items = items
+	e.library.processing.Store(&processingSnapshot{status: s, items: items})
 	// Once discovery has published the inventory, a scoped change can
 	// resume the remaining loading rows and keep unrelated results.
 	e.library.refreshAll = s.Phase == "error"
