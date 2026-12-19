@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -14,6 +15,70 @@ import (
 	"track-tagger/internal/preferences"
 	"track-tagger/internal/service"
 )
+
+func TestNativeLauncherUpdateInstallationStatus(t *testing.T) {
+	for _, dpi := range []int{96, 120} {
+		t.Run(fmt.Sprintf("%d_DPI", dpi), func(t *testing.T) {
+			createNativeLayoutFixture(t, dpi, 740)
+			oldUpdates := updates
+			t.Cleanup(func() { updates = oldUpdates })
+			installed := false
+			var installationErr error
+			updates = &updateController{
+				backend: fakeUpdateBackend{installed: func() (bool, error) { return installed, installationErr }},
+				message: "You have the latest stable version.",
+			}
+			selectNativeSettings()
+			readStatus := func(want string) string {
+				t.Helper()
+				label := get(updateInstallationLabel)
+				if !strings.HasPrefix(label, want) {
+					t.Fatalf("installation status %q, want prefix %q", label, want)
+				}
+				requireNativeControlTextFits(t, updateInstallationLabel, 0, true)
+				if bottom := nativeControlRect(t, controls[updateInstallationLabel]).bottom; bottom > nativeControlRect(t, controls[42]).top {
+					t.Fatal("installation status overlaps the startup check")
+				}
+				return label
+			}
+			refreshInstallation := func() {
+				updates.verifyInstallation()
+				refreshUpdates()
+			}
+			installEnabled := func() bool { return call(user, "IsWindowEnabled", controls[45]) != 0 }
+			refreshInstallation()
+			status := readStatus("Portable or unregistered copy.")
+			if !strings.Contains(status, "Start menu") || !strings.Contains(status, "Release notes") || get(43) != updates.message {
+				t.Fatalf("latest version and portable paths should be visible, got %q and %q", get(43), status)
+			}
+			updates.release = &updateRelease{Version: "1.1.0"}
+			updates.message = "Version 1.1.0 is available."
+			refreshUpdates()
+			if installEnabled() || call(user, "IsWindowEnabled", controls[44]) == 0 {
+				t.Fatal("portable copy should offer Release notes for the update")
+			}
+			installed = true
+			refreshInstallation()
+			readStatus("Installed copy.")
+			if !installEnabled() {
+				t.Fatal("verified copy should offer in-app installation")
+			}
+			// Simulate registration changing after the button was enabled.
+			installed = false
+			confirmInstallUpdate()
+			readStatus("Portable or unregistered copy.")
+			if installEnabled() || get(43) != updates.message {
+				t.Fatal("install should be blocked inline if registration changes")
+			}
+			installationErr = errors.New("test registry error")
+			refreshInstallation()
+			readStatus("Installation verification failed.")
+			if !strings.Contains(diagnosticDetails(), installationErr.Error()) {
+				t.Fatal("copyable diagnostics omitted the installation verification error")
+			}
+		})
+	}
+}
 
 func TestNativeLauncherPreviewWorkflowFits(t *testing.T) {
 	for _, dpi := range []int{96, 120} {

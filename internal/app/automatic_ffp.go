@@ -161,7 +161,7 @@ func (e *Engine) planFFP(item Item, outputs []renameOutput, approveConflicts boo
 		var headerErr ffpVerificationHeaderError
 		switch {
 		case errors.As(checkErr, &headerErr):
-			return nil, checkErr
+			return nil, fmt.Errorf("verify %s: %w", filepath.Base(retained.Path), checkErr)
 		case checkErr != nil:
 			plan.Action = "Rebuild"
 			plan.Conflict = fmt.Sprintf("FLAC fingerprint file %s: %v", filepath.Base(retained.Path), checkErr)

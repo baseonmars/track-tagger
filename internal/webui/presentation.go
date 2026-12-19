@@ -224,6 +224,8 @@ func issueSummary(r Recording) []string {
 			label = "Choose the artwork to use."
 		case strings.HasPrefix(reason, "this completed recording has outdated report entries"):
 			label = "This recording has outdated report entries. Preview the changes under Companion file changes and save a review to update them."
+		case strings.HasPrefix(reason, "cannot update fingerprints in "):
+			label = "Verify that the fingerprints and FLACs are from the same edition. Open Source details & diagnostics for the affected file and line."
 		case strings.HasPrefix(reason, "cannot update reports in "), strings.HasPrefix(reason, "cannot update shntool"), strings.HasPrefix(reason, "cannot check shntool"):
 			label = "Check the report filenames and track count against the recording. Open Source details & diagnostics for the affected file."
 		case strings.Contains(reason, "track count mismatch"), strings.Contains(reason, "listed track has no audio file"):

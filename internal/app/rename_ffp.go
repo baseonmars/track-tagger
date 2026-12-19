@@ -16,7 +16,10 @@ import (
 	"track-tagger/internal/media"
 )
 
-var ffpLine = regexp.MustCompile(`(?i)^[ \t]*(.+?\.flac)(?:[ \t]*:[ \t]*|[ \t]+)([0-9a-f]{32})[ \t]*$`)
+var (
+	ffpLine        = regexp.MustCompile(`(?i)^[ \t]*(.+?\.flac)(?:[ \t]*:[ \t]*|[ \t]+)([0-9a-f]{32})[ \t]*$`)
+	ffpLineMissing = regexp.MustCompile(`(?i)^[ \t]*(.+?\.flac)[ \t]*(?::[ \t]*)?$`)
+)
 
 func planRenameFFP(item Item, manifest catalog.Evidence, outputs []renameOutput) ([]byte, error) {
 	return renderRenameFFP(item, manifest, outputs, false)
@@ -172,6 +175,13 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 			if comment || embedded && !embeddedFingerprint.MatchString(content) && !(inFingerprintSection && strings.Contains(strings.ToLower(content), ".flac")) {
 				continue
 			}
+			if missing := ffpLineMissing.FindStringSubmatch(content); missing != nil {
+				reference, err := decodeFFPReference(missing[1], legacyEncoding)
+				if err != nil {
+					return nil, fmt.Errorf("unsupported filename encoding on line %d: %w", i, err)
+				}
+				return nil, fmt.Errorf("missing FLAC fingerprint on line %d for %q. Find the original fingerprint list for this edition", i, reference)
+			}
 			return nil, fmt.Errorf("unrecognized fingerprint on line %d", i)
 		}
 		rawReference := content[parts[2]:parts[3]]
@@ -220,33 +230,38 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 		}
 		info, err := item.inspectFFP(path, sources[path], strict)
 		if err != nil {
-			return nil, fmt.Errorf("read PCM checksum for %s: %w", reference, err)
+			return nil, fmt.Errorf("read PCM checksum for %s on line %d: %w", reference, i, err)
 		}
 		if strict && info.FileHash != sources[path].SHA256 {
-			return nil, fmt.Errorf("FLAC changed while checking fingerprint for %s", reference)
+			return nil, fmt.Errorf("FLAC changed while checking fingerprint for %s on line %d", reference, i)
 		}
 		// InspectMetadata validates the FLAC header and first STREAMINFO block.
 		sum := hex.EncodeToString(info.Metadata[26:42])
 		old := content[parts[4]:parts[5]]
 		absent := strings.Trim(sum, "0") == ""
-		if (!managed && absent) || (!absent && !strings.EqualFold(sum, old)) || strings.Trim(old, "0") == "" {
-			return nil, fmt.Errorf("PCM checksum is unavailable or does not match %s", reference)
+		switch {
+		case strings.Trim(old, "0") == "":
+			return nil, fmt.Errorf("all-zero FLAC fingerprint on line %d for %q. Find the original fingerprint list for this edition", i, reference)
+		case !managed && absent:
+			return nil, fmt.Errorf("%q has no PCM checksum in its FLAC STREAMINFO header (fingerprint line %d). Check the track against a verified FLAC from the same edition", filepath.Base(path), i)
+		case !absent && !strings.EqualFold(sum, old):
+			return nil, fmt.Errorf("the fingerprint on line %d does not match the PCM checksum in %q. Check that the fingerprint list and FLAC files are from the same edition, including bit depth and sample rate", i, filepath.Base(path))
 		}
 		if managed {
 			if err := info.CheckPCMVerificationHeader(); err != nil {
-				return nil, ffpVerificationHeaderError{fmt.Errorf("verify FLAC audio for %s: %w", reference, err)}
+				return nil, ffpVerificationHeaderError{fmt.Errorf("verify FLAC audio for %s on line %d: %w", reference, i, err)}
 			}
 		}
 		digest, err := hex.DecodeString(old)
 		if err != nil {
-			return nil, fmt.Errorf("invalid PCM checksum for %s: %w", reference, err)
+			return nil, fmt.Errorf("invalid PCM checksum for %s on line %d: %w", reference, i, err)
 		}
 		if strict && (managed && absent || embedded && !exists) {
 			// An old filename in show notes needs independent audio proof,
 			// as does a managed file with a missing header checksum.
 			proof := pcmProof{fileSHA256: sources[path].SHA256, pcmMD5: [16]byte(digest)}
 			if err := item.pcmProofs.verify(path, proof); err != nil {
-				return nil, fmt.Errorf("verify PCM checksum for %s: %w", reference, err)
+				return nil, fmt.Errorf("verify PCM checksum for %s on line %d: %w", reference, i, err)
 			}
 		}
 		if fingerprints != nil {

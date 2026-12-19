@@ -531,6 +531,64 @@ func TestWebPreviewVerifiesStaleEmbeddedFingerprintAgainstAudio(t *testing.T) {
 	checkNotesBytes(t, path, notes)
 }
 
+func TestWebEmbeddedFingerprintDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name, digest, want string
+		missingHeader      bool
+	}{
+		{name: "header checksum absent", digest: toneFingerprint, missingHeader: true, want: `"t01.flac" has no PCM checksum in its FLAC STREAMINFO header (fingerprint line 7)`},
+		{name: "listed checksum blank", want: `missing FLAC fingerprint on line 7 for "t01.flac"`},
+		{name: "listed checksum all zero", digest: strings.Repeat("0", 32), want: `all-zero FLAC fingerprint on line 7 for "t01.flac"`},
+		{name: "checksums differ", digest: fixtureFFPChecksum, want: `the fingerprint on line 7 does not match the PCM checksum in "t01.flac"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, audio, tone := fingerprintRecording(t, DryRun)
+			e.DisableAutoFFP = true
+			e.KeepFilenames = false
+			if tc.missingHeader {
+				clear(tone[26:42])
+				if err := os.WriteFile(audio, tone, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			original := checkedHash(t, audio)
+			path := filepath.Join(e.Source, "notes.txt")
+			notes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notes = append(notes, "FLAC fingerprints:\nt01.flac:"+tc.digest+"\n"...)
+			if err := os.WriteFile(path, notes, 0644); err != nil {
+				t.Fatal(err)
+			}
+			s := realWeb(t, e, false)
+			_, page := s.recordingPage()
+			if !strings.Contains(page, "Verify that the fingerprints and FLACs are from the same edition") {
+				t.Error("recording page did not guide the user to check fingerprint evidence")
+			}
+			form := renderedForm(t, page, "/review")
+			form.Set("rename_files", "yes")
+			body := s.request(http.MethodPost, "/preview-checksums", form, http.StatusOK)
+			var preview webui.ChecksumPreview
+			if err := json.Unmarshal([]byte(body), &preview); err != nil {
+				t.Fatal(err)
+			}
+			want := "cannot update fingerprints in notes.txt: " + tc.want
+			if !strings.Contains(preview.Blocker, want) || preview.ReportRows != "" {
+				t.Fatalf("companion preview got %+v, want %q", preview, want)
+			}
+			result := s.request(http.MethodPost, "/review", form, http.StatusConflict)
+			if !strings.Contains(html.UnescapeString(result), want) {
+				t.Errorf("review rejection missing %q", want)
+			}
+			checkNotesBytes(t, path, notes)
+			if checkedHash(t, audio) != original {
+				t.Fatal("fingerprint verification changed the source")
+			}
+		})
+	}
+}
+
 func TestWebPreviewStaleReportRequiresCoveredMD5Update(t *testing.T) {
 	for _, mode := range []Mode{Write, Copy} {
 		t.Run(string(mode), func(t *testing.T) {

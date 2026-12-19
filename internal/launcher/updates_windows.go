@@ -10,6 +10,8 @@ import (
 
 type nativeUpdateBackend struct{}
 
+const updateInstallationLabel = 62
+
 func (nativeUpdateBackend) Check(ctx context.Context, v string) (*updateRelease, error) {
 	r, e := updater.Check(ctx, v)
 	if errors.Is(e, updater.ErrDevelopmentBuild) {
@@ -37,7 +39,7 @@ func (nativeUpdateBackend) Installed() (bool, error) { return updater.Installed(
 
 func initializeUpdates() {
 	go func() { _ = updater.CleanupStale() }()
-	updates = &updateController{backend: nativeUpdateBackend{}, dispatch: post, changed: refresh, version: appVersion, message: "Updates install only when you choose Install update.", stop: func(done func(bool)) {
+	updates = &updateController{backend: nativeUpdateBackend{}, dispatch: post, changed: refresh, version: appVersion, stop: func(done func(bool)) {
 		if session == nil {
 			done(false)
 			return
@@ -49,12 +51,18 @@ func initializeUpdates() {
 		refresh()
 		go func() { s.Stop(); post(func() { done(resumeServer) }) }()
 	}, exit: func() { call(user, "DestroyWindow", win) }}
+	updates.verifyInstallation()
 	refreshUpdates()
 }
 func refreshUpdates() {
 	if updates == nil {
 		return
 	}
+	installation := updates.installationStatus()
+	if !updates.installed {
+		installation += " Quit Track Tagger and open it from the Start menu, or use Release notes for a manual update."
+	}
+	set(updateInstallationLabel, installation)
 	set(43, updates.message)
 	for _, id := range []int{41, 42, 44, 45} {
 		enabled := !updates.busy
@@ -62,7 +70,7 @@ func refreshUpdates() {
 			enabled = !updates.installing
 		}
 		if id == 45 {
-			enabled = enabled && updates.release != nil && !busy
+			enabled = enabled && updates.release != nil && updates.installed && !busy
 		}
 		v := 0
 		if enabled {
@@ -84,14 +92,9 @@ func confirmInstallUpdate() {
 	if updates == nil || updates.busy || updates.release == nil || busy {
 		return
 	}
-	installed, e := updates.backend.Installed()
-	if e != nil {
-		set(43, "Cannot determine installation: "+e.Error())
-		return
-	}
-	if !installed {
-		set(43, "Portable copy: download and install the new version from Release notes.")
-		openReleaseNotes()
+	updates.verifyInstallation()
+	if !updates.installed {
+		refreshUpdates()
 		return
 	}
 	prompt := fmt.Sprintf("Download and install Track Tagger %s?\n\nTrack Tagger will finish active work and stop safely. Processing that is still running at the update stop will resume in the visible launcher with your saved settings. No browser tab will open; use Open browser to return to the review page. Stopped processing will stay stopped. Your preferences, history, and music will be preserved.", updates.release.Version)

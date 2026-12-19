@@ -31,6 +31,8 @@ type updateController struct {
 	version          string
 	message          string
 	release          *updateRelease
+	installed        bool
+	installationErr  error
 	busy, installing bool
 	cancel           context.CancelFunc
 	afterCancel      func()
@@ -55,10 +57,29 @@ func (u *updateController) notify() {
 		u.changed()
 	}
 }
+
+func (u *updateController) verifyInstallation() {
+	installed, err := u.backend.Installed()
+	u.installed = installed && err == nil
+	u.installationErr = err
+}
+
+func (u *updateController) installationStatus() string {
+	switch {
+	case u.installationErr != nil:
+		return "Installation verification failed."
+	case u.installed:
+		return "Installed copy."
+	default:
+		return "Portable or unregistered copy."
+	}
+}
+
 func (u *updateController) Check() {
 	if u.busy {
 		return
 	}
+	u.verifyInstallation()
 	u.busy = true
 	u.message = "Checking for updates…"
 	u.notify()
@@ -89,7 +110,7 @@ func (u *updateController) Check() {
 	}()
 }
 func (u *updateController) BeginInstall() {
-	if u.busy || u.release == nil {
+	if u.busy || u.release == nil || !u.installed {
 		return
 	}
 	u.busy = true
