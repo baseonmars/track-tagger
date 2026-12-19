@@ -156,6 +156,8 @@ The two checksum preferences are independent. With automatic `.ffp` maintenance 
 
 In **Companion file changes**, expand **Preview updated report entries** to check the proposed filenames. Existing shntool tables in the show notes use the corresponding standalone measurements when available. Embedded FLAC fingerprints must agree with the verified tracks. Track Tagger preserves the surrounding prose and stages the reports, notes and tracks together. If a completed recording has outdated report entries, review and approve the proposed repair before applying it.
 
+If a fingerprint blocks a rename, check the reported companion file, line, and track. Compare the FLAC and fingerprint list with a verified copy of the same edition, including bit depth and sample rate. Verify the FLAC directly without converting it to WAV.
+
 **Companion file changes** lists the planned **Create**, **Update filenames**, or **Rebuild** action and its target. Preview leaves files unchanged. Write updates the recording folder and Copy writes the destination. The next authorized Write or Copy scan can fill in a missing `.ffp` for a previously completed, otherwise eligible recording without retagging it. Plans and reviews saved before this feature keep their original checksum actions. To include a rebuild, preview the new companion changes and save a fresh review.
 
 Preview shows the companion changes. Write mode updates the source manifest in place, and Copy mode updates the destination copy. Track Tagger records these changes for recovery and undo.

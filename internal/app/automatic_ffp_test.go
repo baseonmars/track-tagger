@@ -220,7 +220,7 @@ func TestAutomaticFFPMismatchAndCorruptionRequireDifferentResolution(t *testing.
 	track := ffpFixtureFile(t, &item, "t01.flac", audio)
 	item.Tracks = []catalog.Track{{Path: track}}
 	ffpFixtureFile(t, &item, "old.ffp", []byte("t01.flac:9486c1ce3fcbea73ee2293a29fb9e716\n"))
-	if plan, err := e.planFFP(item, nil, false, ffpStrict); plan == nil || err == nil || !strings.Contains(err.Error(), "does not match t01.flac") {
+	if plan, err := e.planFFP(item, nil, false, ffpStrict); plan == nil || err == nil || !strings.Contains(err.Error(), `old.ffp: the fingerprint on line 1 does not match the PCM checksum in "t01.flac"`) {
 		t.Fatalf("old mismatch was not flagged: %+v, %v", plan, err)
 	}
 	approved, err := e.planFFP(item, nil, true, ffpStrict)

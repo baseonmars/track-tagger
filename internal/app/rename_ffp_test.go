@@ -136,7 +136,8 @@ func TestFFPParserRejectsAmbiguousOrUnsupportedEntries(t *testing.T) {
 		{"path escape", "../t01.flac:" + fixtureFFPChecksum, "unsafe filename"},
 		{"malformed", "t01.flac:" + fixtureFFPChecksum + " extra", "unrecognized fingerprint"},
 		{"missing", "other.flac " + fixtureFFPChecksum, "unmatched"},
-		{"wrong checksum", "t01.flac:" + strings.Repeat("0", 32), "does not match"},
+		{"blank checksum", "t01.flac: \t", `missing FLAC fingerprint on line 1 for "t01.flac"`},
+		{"zero checksum", "t01.flac:" + strings.Repeat("0", 32), `all-zero FLAC fingerprint on line 1 for "t01.flac"`},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			e, source := engineFixture(t, Write)
