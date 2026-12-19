@@ -136,10 +136,17 @@ func diagnosticDetails() string {
 		mode = app.Write
 	}
 	updateStatus := "Not checked"
+	installation := "Pending verification"
 	if updates != nil {
-		updateStatus = updates.message
+		if updates.message != "" {
+			updateStatus = updates.message
+		}
+		installation = updates.installationStatus()
+		if updates.installationErr != nil {
+			installation += " " + updates.installationErr.Error()
+		}
 	}
-	return fmt.Sprintf("Track Tagger %s (windows/%s)\r\nStatus: %s\r\nMode: %s\r\nMusic folder: %s\r\nCopy destination: %s\r\nPolling: %v\r\nURL / details: %s\r\nUpdate status: %s\r\n\r\nRecent activity:\r\n%s", appVersion, runtime.GOARCH, status, mode, get(1), get(2), checked(7), get(21), updateStatus, get(22))
+	return fmt.Sprintf("Track Tagger %s (windows/%s)\r\nStatus: %s\r\nMode: %s\r\nMusic folder: %s\r\nCopy destination: %s\r\nPolling: %v\r\nURL / details: %s\r\nWindows installation: %s\r\nUpdate status: %s\r\n\r\nRecent activity:\r\n%s", appVersion, runtime.GOARCH, status, mode, get(1), get(2), checked(7), get(21), installation, updateStatus, get(22))
 }
 
 func toggleDetails() {
@@ -236,9 +243,9 @@ func launcherSessionRows() (consequenceY, workflowY, messageY, detailsY int) {
 func launcherBodyHeight() int {
 	if currentLauncherTab() == 1 {
 		if checked(18) {
-			return 587
+			return 640
 		}
-		return 439
+		return 492
 	}
 	_, _, _, detailsY := launcherSessionRows()
 	if details {
@@ -895,7 +902,7 @@ func refreshLauncherLayout() {
 	show(!settings && !running, 10)
 	show(!settings && session != nil, 12)
 	show(running, 11)
-	show(settings, 57, 7, 9, 17, 58, 18, 19, autoFFPCheckbox, 59, 40, 41, 42, 43, 44, 45, 36, closeActionCombo)
+	show(settings, 57, 7, 9, 17, 58, 18, 19, autoFFPCheckbox, 59, 40, updateInstallationLabel, 41, 42, 43, 44, 45, 36, closeActionCombo)
 	show(settings && checked(18), 34, filenameFormatEdit, filenameFormatSave, filenameFormatReset, filenameFormatExampleLabel, 35, filenameFormatStatusLabel)
 
 	// Keep the explanation next to its mode and the local URL next to the running paths.
@@ -912,8 +919,8 @@ func refreshLauncherLayout() {
 		updatesOffset = 148
 	}
 	for _, row := range []struct{ id, x, y int }{
-		{59, 22, 386}, {40, 470, 386}, {42, 22, 413}, {41, 22, 444}, {44, 197, 444}, {45, 332, 444},
-		{43, 22, 480}, {36, 22, 530}, {closeActionCombo, 22, 552},
+		{59, 22, 386}, {40, 470, 386}, {updateInstallationLabel, 22, 413}, {42, 22, 466},
+		{41, 22, 497}, {44, 197, 497}, {45, 332, 497}, {43, 22, 533}, {36, 22, 583}, {closeActionCombo, 22, 605},
 	} {
 		call(user, "SetWindowPos", controls[row.id], 0, launcherPixels(row.x), launcherPixels(row.y-updatesOffset)-scrollPosition, 0, 0, 0x15)
 	}
@@ -1022,13 +1029,14 @@ func createLauncherControls(window, instance, font uintptr, dpiScale float64) {
 	add(filenameFormatStatusLabel, "STATIC", "", 0, 187, 343, 533, 24)
 	add(59, "STATIC", "Updates", 0, 22, 386, 250, 23)
 	add(40, "STATIC", "Version "+appVersion, 0x2, 470, 386, 250, 23)
-	add(42, "BUTTON", "Check automatically at startup", 0x10003, 22, 413, 698, 24)
-	add(41, "BUTTON", "Check for updates", 0x10000, 22, 444, 165, 29)
-	add(44, "BUTTON", "Release notes", 0x10000, 197, 444, 125, 29)
-	add(45, "BUTTON", "Install update", 0x10000, 332, 444, 125, 29)
-	add(43, "STATIC", "Updates install when you choose Install update.", 0, 22, 480, 698, 36)
-	add(36, "STATIC", "When window &closes", 0, 22, 530, 698, 22)
-	add(closeActionCombo, "COMBOBOX", "", 0x10003, 22, 552, 285, 105)
+	add(updateInstallationLabel, "STATIC", "", 0, 22, 413, 698, 48)
+	add(42, "BUTTON", "Check automatically at startup", 0x10003, 22, 466, 698, 24)
+	add(41, "BUTTON", "Check for updates", 0x10000, 22, 497, 165, 29)
+	add(44, "BUTTON", "Release notes", 0x10000, 197, 497, 125, 29)
+	add(45, "BUTTON", "Install update", 0x10000, 332, 497, 125, 29)
+	add(43, "STATIC", "", 0, 22, 533, 698, 48)
+	add(36, "STATIC", "When window &closes", 0, 22, 583, 698, 22)
+	add(closeActionCombo, "COMBOBOX", "", 0x10003, 22, 605, 285, 105)
 	for _, choice := range []string{"Keep running in the system tray", "Quit Track Tagger"} {
 		call(user, "SendMessageW", controls[closeActionCombo], 0x143, 0, choice)
 	}

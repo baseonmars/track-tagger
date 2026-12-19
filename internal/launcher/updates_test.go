@@ -12,9 +12,10 @@ type fakeUpdateDownload struct{ cleaned bool }
 func (d *fakeUpdateDownload) Cleanup() { d.cleaned = true }
 
 type fakeUpdateBackend struct {
-	check    func(context.Context, string) (*updateRelease, error)
-	download func(context.Context, *updateRelease) (updateDownload, error)
-	install  func(updateDownload, bool) error
+	check     func(context.Context, string) (*updateRelease, error)
+	download  func(context.Context, *updateRelease) (updateDownload, error)
+	install   func(updateDownload, bool) error
+	installed func() (bool, error)
 }
 
 func (b fakeUpdateBackend) Check(c context.Context, v string) (*updateRelease, error) {
@@ -24,7 +25,12 @@ func (b fakeUpdateBackend) Download(c context.Context, r *updateRelease) (update
 	return b.download(c, r)
 }
 func (b fakeUpdateBackend) Install(d updateDownload, resume bool) error { return b.install(d, resume) }
-func (b fakeUpdateBackend) Installed() (bool, error)                    { return true, nil }
+func (b fakeUpdateBackend) Installed() (bool, error) {
+	if b.installed != nil {
+		return b.installed()
+	}
+	return true, nil
+}
 func dispatchUpdate(t *testing.T, q <-chan func()) {
 	t.Helper()
 	select {
@@ -78,7 +84,7 @@ func TestUpdateDownloadCancellationLeavesAppRunning(t *testing.T) {
 	q := make(chan func(), 8)
 	quit := false
 	stopCalled := false
-	u := updateController{release: &updateRelease{Version: "1.1.0"}, dispatch: func(f func()) { q <- f }, stop: func(func(bool)) { stopCalled = true }, backend: fakeUpdateBackend{
+	u := updateController{installed: true, release: &updateRelease{Version: "1.1.0"}, dispatch: func(f func()) { q <- f }, stop: func(func(bool)) { stopCalled = true }, backend: fakeUpdateBackend{
 		download: func(ctx context.Context, _ *updateRelease) (updateDownload, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -95,7 +101,7 @@ func TestUpdateInstallFailureRetainsLauncher(t *testing.T) {
 	q := make(chan func(), 8)
 	d := &fakeUpdateDownload{}
 	exited := false
-	u := updateController{release: &updateRelease{Version: "1.1.0"}, dispatch: func(f func()) { q <- f }, stop: func(f func(bool)) { f(false) }, exit: func() { exited = true }, backend: fakeUpdateBackend{
+	u := updateController{installed: true, release: &updateRelease{Version: "1.1.0"}, dispatch: func(f func()) { q <- f }, stop: func(f func(bool)) { f(false) }, exit: func() { exited = true }, backend: fakeUpdateBackend{
 		download: func(context.Context, *updateRelease) (updateDownload, error) { return d, nil }, install: func(_ updateDownload, resume bool) error {
 			if resume {
 				t.Error("stopped server requested resume")
