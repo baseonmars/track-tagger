@@ -5,12 +5,14 @@ package launcher
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
 
+	"track-tagger/internal/app"
 	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/preferences"
 	"track-tagger/internal/service"
@@ -132,6 +134,96 @@ func TestNativeLauncherPreviewWorkflowFits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativeLauncherDiscLabelControlsFit(t *testing.T) {
+	for _, dpi := range []int{96, 120} {
+		t.Run(fmt.Sprintf("%d_DPI", dpi), func(t *testing.T) {
+			createNativeLayoutFixture(t, dpi, 500)
+			useDisposableDiscLabelState(t)
+			selectNativeSettings()
+			refresh()
+			for _, rename := range []bool{true, false} {
+				check(18, rename)
+				refreshLauncherLayout()
+				scrollTo(0)
+				heading := nativeControlRect(t, controls[discLabelsHeading])
+				pane := nativeControlRect(t, launcherPane)
+				scrollTo(int(heading.top - pane.top))
+				heading = nativeControlRect(t, controls[discLabelsHeading])
+				help := nativeControlRect(t, controls[discLabelsHelp])
+				updatesHeading := nativeControlRect(t, controls[59])
+				if heading.top < pane.top || help.bottom > pane.bottom || help.bottom > updatesHeading.top {
+					t.Fatal("disc labels did not scroll into view above Updates")
+				}
+				for _, option := range discLabelOptions {
+					requireNativeControlTextFits(t, option.id, int32(24*dpi/96), false)
+					bounds := nativeControlRect(t, controls[option.id])
+					if bounds.top < heading.bottom || bounds.bottom > help.top || bounds.right > pane.right {
+						t.Errorf("disc label option %q overlaps another section or extends beyond the pane", option.label)
+					}
+				}
+				requireNativeControlTextFits(t, discLabelsHelp, 0, true)
+			}
+		})
+	}
+}
+
+func TestNativeLauncherDiscLabelPreference(t *testing.T) {
+	createNativeLayoutFixture(t, 96, 780)
+	useDisposableDiscLabelState(t)
+	selectNativeSettings()
+	refresh()
+	assertSelected := func(mode string) {
+		t.Helper()
+		for _, option := range discLabelOptions {
+			if checked(option.id) != (option.mode == mode) {
+				t.Fatalf("expected %s to be the only selected disc label style", mode)
+			}
+		}
+	}
+	assertSelected("disc")
+	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {
+		t.Fatalf("loading the preference in a new state directory should leave it empty, got %v (%v)", entries, err)
+	}
+	for _, option := range discLabelOptions {
+		call(user, "SendMessageW", controls[option.id], 0xf5, 0, 0) // BM_CLICK
+		mode, err := app.LoadDiscLabelMode(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode != option.mode {
+			t.Fatalf("saved disc label style = %q, want %q", mode, option.mode)
+		}
+		assertSelected(option.mode)
+	}
+	if !checked(4) {
+		t.Fatal("selecting disc labels changed the processing mode")
+	}
+	oldSession := session
+	t.Cleanup(func() { session = oldSession })
+	session = &service.Session{}
+	refresh()
+	for _, option := range discLabelOptions {
+		if call(user, "IsWindowEnabled", controls[option.id]) != 0 {
+			t.Fatalf("%q can be edited while a session is running", option.label)
+		}
+	}
+	if err := app.SaveDiscLabelMode(directory, "set"); err != nil {
+		t.Fatal(err)
+	}
+	session = nil
+	loadDiscLabelMode()
+	refresh()
+	assertSelected("set")
+}
+
+func useDisposableDiscLabelState(t *testing.T) {
+	t.Helper()
+	oldDirectory, oldMode := directory, selectedDiscLabelMode
+	t.Cleanup(func() { directory, selectedDiscLabelMode = oldDirectory, oldMode })
+	directory = t.TempDir()
+	loadDiscLabelMode()
 }
 
 func TestNativeLauncherFilenameControlsFit(t *testing.T) {

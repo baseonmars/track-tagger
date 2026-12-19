@@ -155,8 +155,11 @@ func setWebShowDiscNumbers(out *webui.Recording, item Item) {
 	}
 	out.ShowDiscNumbers = item.ShowDiscNumbers
 	out.DiscLabelDefault = item.discLabelDefault
-	if item.discLabelDefault != nil && *item.discLabelDefault {
-		out.ShowDiscNumbers = true
+	out.DiscLabelMismatch = false
+	if item.discLabelDefault != nil {
+		verified := verifiedDiscLabelMode(item.Recording)
+		out.ShowDiscNumbers = suggestsDiscLabels(*item.discLabelDefault, verified)
+		out.DiscLabelMismatch = !out.ShowDiscNumbers && *item.discLabelDefault != "disc"
 	}
 	for i, track := range item.Tracks {
 		label := track.ShowDiscLabel()

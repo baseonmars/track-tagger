@@ -69,6 +69,86 @@ func TestStartStop(t *testing.T) {
 	next.Stop()
 }
 
+func TestStatusWithoutOpeningBrowser(t *testing.T) {
+	opts := testOptions(t)
+	opts.DisableAutoFFP = true
+	audio, err := os.ReadFile(filepath.Join("..", "..", "tests", "testdata", "tone.flac"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const header = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n"
+	for _, fixture := range []struct {
+		folder, notes, extra string
+	}{
+		{"ready", header + "01. First Song\n", ""},
+		{"review", header + "02. Second Song\n", ""},
+		{"waiting", header + "01. First Song\n", "incomplete.part"},
+		{"completed", "", ""},
+		{"playback", "", "different.wav"},
+	} {
+		dir := filepath.Join(opts.Source, fixture.folder)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "t01.flac"), audio, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if fixture.notes != "" {
+			if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte(fixture.notes), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if fixture.extra != "" {
+			if err := os.WriteFile(filepath.Join(dir, fixture.extra), []byte("fixture"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var logOnce, releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	s, err := Start(context.Background(), opts, func(string) {
+		logOnce.Do(func() { close(entered); <-release })
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Stop)
+	t.Cleanup(unblock)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher did not reach its startup gate")
+	}
+	if status := s.Status(); !status.Checking || status.Total != 0 || status.Stopped {
+		t.Fatalf("unexpected status before the first scan: %+v", status)
+	}
+	unblock()
+	deadline := time.Now().Add(5 * time.Second)
+	status := s.Status()
+	for status.Checking && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		status = s.Status()
+	}
+	if status.Checking || status.Total != 5 || status.Checked != 5 || status.Ready != 1 ||
+		status.NeedsReview != 1 || status.Waiting != 1 || status.Completed != 1 || status.PlaybackOnly != 1 ||
+		len(status.Attention) != 1 || status.Attention[0].Kind != "review" || status.Attention[0].ID == "" {
+		t.Fatalf("unexpected background status: %+v", status)
+	}
+	status.Attention[0].Kind = "caller mutation"
+	if next := s.Status(); len(next.Attention) != 1 || next.Attention[0].Kind != "review" {
+		t.Fatalf("caller mutated a published alert: %+v", next)
+	}
+	go s.Stop()
+	for range 4 {
+		_ = s.Status()
+	}
+	s.Stop()
+	if stopped := s.Status(); !stopped.Stopped || stopped.Checking || len(stopped.Attention) != 0 {
+		t.Fatalf("unexpected status after stopping: %+v", stopped)
+	}
+}
+
 func TestBindConflictDoesNotStartWatcher(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

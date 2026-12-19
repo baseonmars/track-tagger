@@ -509,7 +509,7 @@ func TestHTTPDiscLabelDefaultAcrossEditions(t *testing.T) {
 	editable16 := s.request(http.MethodGet, path16, nil, http.StatusOK)
 	editable24 := s.request(http.MethodGet, path24, nil, http.StatusOK)
 	old24 := renderedForm(t, editable24, "/review")
-	if old24.Has("show_disc_numbers") || old24.Get("show_disc_numbers_default") != "false" {
+	if old24.Has("show_disc_numbers") || old24.Get("show_disc_numbers_default") != "disc" {
 		t.Fatalf("new review should initially use numeric tags: %v", old24)
 	}
 	s.request(http.MethodPost, "/review", renderedForm(t, editable16, "/review"), http.StatusSeeOther)
@@ -517,10 +517,10 @@ func TestHTTPDiscLabelDefaultAcrossEditions(t *testing.T) {
 	before24 := checkedHash(t, filepath.Join(p.Recordings[1].Path, "Earlyt01.flac"))
 	settings := s.request(http.MethodGet, "/settings", nil, http.StatusOK)
 	v := renderedForm(t, settings, "/settings/disc-labels")
-	v.Set("default_show_disc_numbers", "yes")
+	v.Set("disc_label_mode", "auto")
 	s.request(http.MethodPost, "/settings/disc-labels", v, http.StatusSeeOther)
 	persisted := s.request(http.MethodGet, "/settings", nil, http.StatusOK)
-	if !strings.Contains(persisted, `aria-describedby="default-disc-labels-help" checked`) {
+	if !strings.Contains(persisted, `name="disc_label_mode" value="auto" checked`) {
 		t.Fatal("saved default missing from Settings")
 	}
 	reopened, err := New(e.Options)
@@ -528,15 +528,15 @@ func TestHTTPDiscLabelDefaultAcrossEditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	if enabled, err := (WebBackend{E: reopened}).DefaultDiscLabels(context.Background()); err != nil || !enabled {
-		t.Fatalf("persisted default = %v, error %v", enabled, err)
+	if mode, err := (WebBackend{E: reopened}).DiscLabelMode(context.Background()); err != nil || mode != "auto" {
+		t.Fatalf("persisted default = %q, error %v", mode, err)
 	}
 	if jobs, err := e.Apply(Plan{Version: p.Version, Source: p.Source, Recordings: p.Recordings[1:]}); err == nil ||
 		!strings.Contains(err.Error(), defaultDiscLabelsReview) || len(jobs) != 0 {
 		t.Fatalf("a pre-setting automatic plan wrote numeric tags: %v, %v", jobs, err)
 	}
 	stale := s.request(http.MethodPost, "/review", old24, http.StatusConflict)
-	if !strings.Contains(stale, "show or set label default changed") {
+	if !strings.Contains(stale, "disc label default changed") {
 		t.Fatalf("stale-tab error = %q", stale)
 	}
 	fresh16 := renderedForm(t, s.request(http.MethodGet, path16, nil, http.StatusOK), "/review")
@@ -545,13 +545,20 @@ func TestHTTPDiscLabelDefaultAcrossEditions(t *testing.T) {
 	}
 	fresh24Page := s.request(http.MethodGet, path24, nil, http.StatusOK)
 	fresh24 := renderedForm(t, fresh24Page, "/review")
-	if fresh24.Get("show_disc_numbers") != "yes" || fresh24.Get("show_disc_numbers_default") != "true" ||
+	if fresh24.Get("show_disc_numbers") != "yes" || fresh24.Get("show_disc_numbers_default") != "auto" ||
 		!strings.Contains(fresh24Page, `data-status="needs-review"`) || !strings.Contains(fresh24Page, defaultDiscLabelsReview) {
 		t.Fatal("the eligible 24-bit draft should suggest labels and require approval")
 	}
 	if checkedHash(t, filepath.Join(p.Recordings[0].Path, "Earlyt01.flac")) != before16 ||
 		checkedHash(t, filepath.Join(p.Recordings[1].Path, "Earlyt01.flac")) != before24 {
 		t.Fatal("changing the preference changed media without an approved apply")
+	}
+	v.Set("disc_label_mode", "show")
+	s.request(http.MethodPost, "/settings/disc-labels", v, http.StatusSeeOther)
+	s.request(http.MethodPost, "/review", fresh24, http.StatusConflict)
+	fresh24 = renderedForm(t, s.request(http.MethodGet, path24, nil, http.StatusOK), "/review")
+	if fresh24.Get("show_disc_numbers") != "yes" || fresh24.Get("show_disc_numbers_default") != "show" {
+		t.Fatal("refreshing the tab did not bind the draft to Early/Late Show")
 	}
 	fresh24.Del("approve")
 	s.request(http.MethodPost, "/apply", fresh24, http.StatusConflict)
@@ -566,7 +573,7 @@ func TestHTTPDiscLabelDefaultAcrossEditions(t *testing.T) {
 			t.Fatalf("approved labels missing from %s: %v", name, track.Tags)
 		}
 	}
-	v.Del("default_show_disc_numbers")
+	v.Set("disc_label_mode", "disc")
 	s.request(http.MethodPost, "/settings/disc-labels", v, http.StatusSeeOther)
 	saved24 := renderedForm(t, s.request(http.MethodGet, path24, nil, http.StatusOK), "/review")
 	if saved24.Get("show_disc_numbers") != "yes" || saved24.Has("show_disc_numbers_default") {
@@ -592,13 +599,13 @@ func TestHTTPDiscLabelDefaultCanBeDeclinedOnCompletedRecording(t *testing.T) {
 	before := checkedHash(t, early)
 	s := realWeb(t, e, true)
 	path, _ := s.recordingPage()
-	if err := (WebBackend{E: e}).SaveDefaultDiscLabels(context.Background(), true); err != nil {
+	if err := (WebBackend{E: e}).SaveDiscLabelMode(context.Background(), "auto"); err != nil {
 		t.Fatal(err)
 	}
 	page := s.request(http.MethodGet, path, nil, http.StatusOK)
 	v := renderedForm(t, page, "/review")
 	if !strings.Contains(page, `data-status="completed"`) || v.Get("show_disc_numbers") != "yes" ||
-		v.Get("show_disc_numbers_default") != "true" {
+		v.Get("show_disc_numbers_default") != "auto" {
 		t.Fatal("the completed recording should offer the default as an unapproved draft")
 	}
 	v.Del("show_disc_numbers")

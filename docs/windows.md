@@ -34,13 +34,17 @@ If you see **Portable or unregistered copy** or **Installation verification fail
 
 In **Settings**, **Rename FLAC files** defaults on for eligible recordings. Clear it before starting to keep original filenames across folders. The CLI uses this preference, and the track list lets you override it for an individual recording.
 
+While processing is stopped, choose **Disc labels** in **Settings**. **Disc (numeric)** uses ordinary disc numbers. **Early/Late Show** preselects labels in reviews of verified combined shows, **Set** preselects labels for verified sets within one show, and **Automatic** preselects either. The choice saves immediately and is shared with the browser’s **Disc labels** settings. Open each edition’s review to confirm the label for that edition before applying.
+
 **Automatically update verified checksums** defaults on. Track Tagger updates supported whole-file MD5 manifests when tags or filenames change. It can refresh a stale MD5 when an independent FLAC fingerprint matches the decoded audio. Clear the checkbox in **Settings** before starting to review checksum changes manually. The CLI shares this preference.
 
 **Automatically create or rebuild .ffp files** also defaults on. Eligible recordings get a fingerprint for each accepted FLAC under its final filename. Copy writes the manifest in the destination. For a single CLI run, use `--auto-ffp=true` or `--auto-ffp=false`.
 
 **Use US format for ambiguous dates** defaults on. Clear it in **Settings** before starting to require review when the notes and filenames leave both readings possible. Select **Offer suggestions from show notes** for optional offline assistance in the browser review.
 
-Copy keeps source files unchanged and writes owned outputs to the destination. Update originals changes metadata in the source music folder. Both modes automatically process eligible recordings after they settle. Conflicting evidence and other review issues hold a recording for approval. The browser opens to the local review page when the service starts. Closing the browser leaves processing active.
+Copy keeps source files unchanged and writes owned outputs to the destination. Update originals changes metadata in the source music folder. Both modes automatically process eligible recordings after they settle. Conflicting evidence and other review issues hold a recording for approval. Closing the browser leaves processing active.
+
+The browser opens to the local review page when you start processing. To keep it closed the next time, select **Keep browser closed on start** in **Settings**. The preference saves immediately. **Session** shows how many recordings are waiting, ready, completed, or need attention. Use **Open browser** when a recording needs review, manual apply, recovery, or help with a failure. If Windows permits notifications, a session started with this preference also sends a notification when a new issue needs attention. Selecting the notification brings you back to **Session**. Use **Stop** when you want processing to end.
 
 For a network share or mapped drive, Track Tagger selects polling automatically for UNC paths. You can also select **Use polling for network shares and mapped drives** in **Settings** for a mapped drive or other filesystem that does not report changes reliably. Polling observes changes every 15 seconds. Filesystem watches otherwise observe changes and reconcile periodically.
 

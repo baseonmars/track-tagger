@@ -12,16 +12,17 @@ import (
 
 // Settings contains preferences only. A saved preference never starts a service.
 type Settings struct {
-	Source           string   `json:"source"`
-	Destination      string   `json:"destination"`
-	Mode             app.Mode `json:"mode"`
-	Poll             bool     `json:"poll"`
-	USDates          bool     `json:"usDates"`
-	NoteSuggestions  bool     `json:"noteSuggestions,omitempty"`
-	PollOverride     bool     `json:"pollOverride"`
-	QuitOnClose      bool     `json:"quitOnClose,omitempty"`
-	CloseExplained   bool     `json:"closeExplained"`
-	AutoCheckUpdates bool     `json:"autoCheckUpdates"`
+	Source                   string   `json:"source"`
+	Destination              string   `json:"destination"`
+	Mode                     app.Mode `json:"mode"`
+	Poll                     bool     `json:"poll"`
+	USDates                  bool     `json:"usDates"`
+	NoteSuggestions          bool     `json:"noteSuggestions,omitempty"`
+	PollOverride             bool     `json:"pollOverride"`
+	QuitOnClose              bool     `json:"quitOnClose,omitempty"`
+	CloseExplained           bool     `json:"closeExplained"`
+	AutoCheckUpdates         bool     `json:"autoCheckUpdates"`
+	KeepBrowserClosedOnStart bool     `json:"keepBrowserClosedOnStart,omitempty"`
 }
 
 func ConfigDir() (string, error) {
