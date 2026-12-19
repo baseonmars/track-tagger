@@ -857,7 +857,7 @@ func (e *Engine) applyRename(item Item, outputs []renameOutput, removals []manif
 		if !item.Reviewed {
 			stageSource = copySource
 		}
-		out, err := media.StageInspected(stageSource, o.Stage, in, t.Tags, item.Artwork, item.Reviewed)
+		out, err := media.StageInspected(stageSource, o.Stage, in, t.Tags, item.Artwork, item.Reviewed, item.tagRemovals()...)
 		o.After = out.FileHash
 		return err
 	})

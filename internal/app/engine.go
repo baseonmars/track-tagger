@@ -580,6 +580,13 @@ func (item Item) validateShowDiscNumbers() error {
 	return nil
 }
 
+func (item Item) tagRemovals() []string {
+	if item.Reviewed && item.CombinedShows && item.ShowDiscNumbers {
+		return []string{"DISCTOTAL"}
+	}
+	return nil
+}
+
 func validateTrackMappings(base, proposed []catalog.Track) error {
 	if len(base) != len(proposed) {
 		return errors.New("review must map every discovered audio file")
@@ -778,7 +785,7 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 		// A report-only repair can leave the track proposal unchanged.
 		changed = changed || len(updates) > 0
 	}
-	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), changed)
+	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), changed, previous.ShowDiscNumbers != item.ShowDiscNumbers)
 }
 
 func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {

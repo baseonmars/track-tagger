@@ -266,7 +266,9 @@ func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
 		{"lates201.flac", "3", "late show set 2"},
 	}
 	for i, file := range files {
-		renameFixtureAudio(t, filepath.Join(e.Source, file.name), byte(i+1))
+		path := filepath.Join(e.Source, file.name)
+		renameFixtureAudio(t, path, byte(i+1))
+		alreadyTagged(t, path, map[string]string{"CUSTOM": "keep this", "TOTALDISCS": "7"}, "")
 	}
 	const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
 		"Early Show\n01. Opening\nLate Show\nSet 1\n01. Interlude\nSet 2\n01. Finale\n"
@@ -295,8 +297,10 @@ func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
 			if labeled {
 				disc = files[i].label
 			}
+			total, hasTotal := track.Tags["DISCTOTAL"]
 			if track.Tags["DISCNUMBER"] != disc || track.Tags["TRACKNUMBER"] != "1" ||
-				track.Tags["DISCTOTAL"] != "3" || track.AudioHash != original[i].AudioHash {
+				(labeled && hasTotal) || (!labeled && total != "3") || track.AudioHash != original[i].AudioHash ||
+				track.Tags["CUSTOM"] != "keep this" || track.Tags["TOTALDISCS"] != "7" {
 				t.Fatalf("unexpected tags or audio in %s: %+v", files[i].name, track.Tags)
 			}
 		}
@@ -306,7 +310,7 @@ func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
 	s := realWeb(t, e, true)
 	path, page := s.recordingPage()
 	v := renderedForm(t, page, "/review")
-	if !strings.Contains(page, "Use show labels for disc numbers") || v.Has("show_disc_numbers") {
+	if !strings.Contains(page, "Use show labels for disc numbers and clear disc totals") || v.Has("show_disc_numbers") {
 		t.Fatal("show labels should be an unchecked choice on the completed numeric recording")
 	}
 	// Save the old form without the option, as reviews written before show labels do.
@@ -349,6 +353,85 @@ func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
 		if track.FileHash != labeled[i].FileHash {
 			t.Fatalf("undo did not restore %s with its previously approved disc label", files[i].name)
 		}
+	}
+}
+
+func TestShowDiscNumberReviewSavedInPreviewReopensCompletedOutput(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, original := engineFixture(t, mode)
+			names := []string{"Earlyt01.flac", "Latet01.flac"}
+			if err := os.Rename(original, filepath.Join(e.Source, names[0])); err != nil {
+				t.Fatal(err)
+			}
+			renameFixtureAudio(t, filepath.Join(e.Source, names[1]), 2)
+			const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
+				"Early Show\n01. Opening\nLate Show\n01. Finale\n"
+			if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+				t.Fatal(err)
+			}
+			completed, err := e.Scan()
+			if err != nil || len(completed.Recordings) != 1 || completed.Recordings[0].Status != "completed" {
+				t.Fatalf("initial numeric output was not completed: %+v, %v", completed, err)
+			}
+			output := e.Source
+			if mode == Copy {
+				output = e.Destination
+			}
+			sourceBefore := []string{checkedHash(t, filepath.Join(e.Source, names[0])), checkedHash(t, filepath.Join(e.Source, names[1]))}
+			outputBefore := []string{checkedHash(t, filepath.Join(output, names[0])), checkedHash(t, filepath.Join(output, names[1]))}
+
+			previewOptions := e.Options
+			previewOptions.Mode, previewOptions.Destination = DryRun, ""
+			preview, err := New(previewOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = preview.Close() })
+			draft := fixturePlan(t, preview).Recordings[0]
+			draft.ShowDiscNumbers = true
+			if err := preview.SaveReview(draft.ID, draft); err != nil {
+				t.Fatal(err)
+			}
+			for i, name := range names {
+				if checkedHash(t, filepath.Join(e.Source, name)) != sourceBefore[i] ||
+					checkedHash(t, filepath.Join(output, name)) != outputBefore[i] {
+					t.Fatalf("saving the preview review changed %s", name)
+				}
+			}
+			updated := fixturePlan(t, e)
+			if !updated.Recordings[0].Reviewed || !updated.Recordings[0].ShowDiscNumbers {
+				t.Fatal("write mode did not load the new approved review from preview")
+			}
+			jobs, err := e.Apply(updated)
+			if err != nil || len(jobs) != 1 {
+				t.Fatalf("apply after saving in Preview: %v, %v", jobs, err)
+			}
+			for i, label := range []string{"early show", "late show"} {
+				name := names[i]
+				track, err := media.Inspect(filepath.Join(output, name))
+				if err != nil || track.Tags["DISCNUMBER"] != label {
+					t.Fatalf("approved output %s has tags %+v, error %v", name, track.Tags, err)
+				}
+				if _, hasTotal := track.Tags["DISCTOTAL"]; hasTotal {
+					t.Fatalf("approved output %s retained DISCTOTAL", name)
+				}
+				if mode == Copy && checkedHash(t, filepath.Join(e.Source, name)) != sourceBefore[i] {
+					t.Fatalf("copy changed source %s", name)
+				}
+			}
+			if _, err := e.Undo(jobs[0], true); err != nil {
+				t.Fatal(err)
+			}
+			for i, name := range names {
+				if checkedHash(t, filepath.Join(output, name)) != outputBefore[i] {
+					t.Fatalf("undo did not restore the previous output for %s", name)
+				}
+			}
+		})
 	}
 }
 

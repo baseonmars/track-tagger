@@ -806,7 +806,7 @@ func previewRetainedMD5(item Item, manifest *renameMD5, changedCompanions map[st
 			if err != nil {
 				return nil, false, err
 			}
-			changes, err := media.MetadataWillChange(info, track.Tags, item.Artwork, item.Reviewed)
+			changes, err := media.MetadataWillChange(info, track.Tags, item.Artwork, item.Reviewed, item.tagRemovals()...)
 			if err != nil {
 				return nil, false, err
 			}

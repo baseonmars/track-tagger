@@ -72,6 +72,35 @@ func TestReviewedReplacement(t *testing.T) {
 	}
 }
 
+func TestManagedTagRemovalRequiresReview(t *testing.T) {
+	d := t.TempDir()
+	src := filepath.Join(d, "source.flac")
+	fixture(t, src)
+	tagged := filepath.Join(d, "tagged.flac")
+	original, err := Stage(src, tagged, map[string]string{"DISCTOTAL": "3", "TOTALDISCS": "7"}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, reviewed := range map[string]bool{"automatic": false, "reviewed": true} {
+		t.Run(name, func(t *testing.T) {
+			changed, err := MetadataWillChange(original, nil, "", reviewed, "disctotal")
+			if err != nil || changed != reviewed {
+				t.Fatalf("preview changed = %v, want %v, error %v", changed, reviewed, err)
+			}
+			after, err := StageInspected(tagged, filepath.Join(d, name+".flac"), original, nil, "", reviewed, "disctotal")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if total, present := after.Tags["DISCTOTAL"]; reviewed == present || (!reviewed && total != "3") {
+				t.Fatalf("unexpected DISCTOTAL after staging: %v", after.Tags)
+			}
+			if after.Tags["TOTALDISCS"] != "7" || after.Tags["MULTI"] != "one; two" || after.AudioHash != original.AudioHash {
+				t.Fatalf("unrelated tags or audio changed: %+v", after)
+			}
+		})
+	}
+}
+
 func TestStageInspectedChecksSourceAndReturnsStagedHash(t *testing.T) {
 	d := t.TempDir()
 	src := filepath.Join(d, "a.flac")

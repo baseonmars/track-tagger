@@ -1110,13 +1110,13 @@ func RefreshPlan(r *Recording) {
 		if artist == "" {
 			artist = r.Artist
 		}
-		discNumber := strconv.Itoa(t.Disc)
+		t.Tags = map[string]string{"ARTIST": artist, "ALBUMARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date, "TITLE": t.Title, "TRACKNUMBER": strconv.Itoa(t.Number), "TRACKTOTAL": strconv.Itoa(t.TrackTotal), "DISCNUMBER": strconv.Itoa(t.Disc), "DISCTOTAL": strconv.Itoa(t.DiscTotal)}
 		if r.CombinedShows && r.ShowDiscNumbers {
 			if label := t.ShowDiscLabel(); label != "" {
-				discNumber = label
+				t.Tags["DISCNUMBER"] = label
+				delete(t.Tags, "DISCTOTAL")
 			}
 		}
-		t.Tags = map[string]string{"ARTIST": artist, "ALBUMARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date, "TITLE": t.Title, "TRACKNUMBER": strconv.Itoa(t.Number), "TRACKTOTAL": strconv.Itoa(t.TrackTotal), "DISCNUMBER": discNumber, "DISCTOTAL": strconv.Itoa(t.DiscTotal)}
 		if r.DateUnknown {
 			delete(t.Tags, "DATE")
 		}
