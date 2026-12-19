@@ -59,7 +59,7 @@ func (e *Engine) tagMD5InputsChange(item Item) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		changed, err := media.MetadataWillChange(info, t.Tags, item.Artwork, item.Reviewed)
+		changed, err := media.MetadataWillChange(info, t.Tags, item.Artwork, item.Reviewed, item.tagRemovals(t)...)
 		if changed || err != nil {
 			return changed, err
 		}

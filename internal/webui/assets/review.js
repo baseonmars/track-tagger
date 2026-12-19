@@ -320,11 +320,24 @@
   }
   const fields = Array.from(form.elements).filter(el => el.name && !["csrf", "id", "fingerprint", "approve"].includes(el.name));
   const rename = form.elements.namedItem("rename_files");
+  const showDiscNumbers = form.elements.namedItem("show_disc_numbers");
   const titles = fields.filter(el => el.name === "track_title");
   const discs = fields.filter(el => el.name === "track_disc");
   const numbers = fields.filter(el => el.name === "track_number");
   const skips = fields.filter(el => el.name === "track_skip");
   const files = fields.filter(el => el.name === "track_file");
+  const discLabels = showDiscNumbers ? discs.map(disc => disc.parentElement.querySelector(".show-disc-label")) : [];
+  function updateDiscLabels() {
+    let allVerified = true;
+    for (const [i, label] of discLabels.entries()) {
+      const included = !skips[i]?.checked;
+      const verified = Boolean(label) && Number(discs[i].value) === Number(discs[i].defaultValue) &&
+        Number(numbers[i].value) === Number(numbers[i].defaultValue);
+      if (label) label.hidden = !showDiscNumbers.checked || !verified || !included;
+      if (included && !verified) allVerified = false;
+    }
+    return allVerified;
+  }
   function snapshot() { return JSON.stringify(fields.map(el => el.type === "checkbox" ? el.checked : el.value)); }
   const refreshChecksumPreview = document.getElementById("refresh-checksum-preview");
   const checksumResult = document.getElementById("checksum-preview");
@@ -452,13 +465,15 @@
         field.readOnly = el.checked;
       }
     });
-    const formValid = valid();
+    const showDiscsValid = updateDiscLabels() || !showDiscNumbers?.checked;
+    const formValid = valid() && showDiscsValid;
     const draft = snapshot();
     const validated = form.dataset.validated !== "false";
     if (form.elements.namedItem("filename_format")) previewNames(validated && formValid && rename.checked ? draft : null);
     const ffpApproval = ffpOnApproval && approve.checked;
     if (checksumResult) scheduleChecksumPreview(validated && formValid ? draft : null, refreshCompanions, ffpApproval);
     const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== baseline, approved: approve.checked, valid: formValid, submitting, validated, noShowNotes: form.dataset.noShowNotes === "true" });
+    if (validated && !showDiscsValid) state.help = "Keep the verified disc and track numbers, leave unmatched files untouched, or clear the labels option.";
     if (state.apply && previewPending) {
       state.apply = false;
       state.help = "Checking companion files before applying…";
@@ -484,7 +499,7 @@
   function edited(event = {}) {
     if (event.target !== approve && fields.includes(event.target)) approve.checked = false;
     const refreshForApproval = (autoFFP || hasReports) && event.target === approve && approve.checked;
-    update(refreshForApproval || ["cleanup_md5", "rename_files", "notes_signature", "notes_target"].includes(event.target?.name));
+    update(refreshForApproval || ["cleanup_md5", "rename_files", "show_disc_numbers", "notes_signature", "notes_target"].includes(event.target?.name));
   }
   form.addEventListener("input", edited);
   form.addEventListener("change", edited);

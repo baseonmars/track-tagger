@@ -13,6 +13,7 @@ import (
 	_ "image/png"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -279,25 +280,25 @@ func inspect(path string, hashes bool) (Info, error) {
 	return info, nil
 }
 
-// Stage creates temp exclusively. Existing populated values and pictures remain
-// untouched unless replace was explicitly enabled by a reviewed decision.
-func Stage(src, temp string, tags map[string]string, artwork string, replace bool) (Info, error) {
+// Stage creates temp exclusively. Replacement of populated values and pictures
+// and removal of explicitly named tags require a reviewed decision.
+func Stage(src, temp string, tags map[string]string, artwork string, replace bool, removeTags ...string) (Info, error) {
 	original, err := Inspect(src)
 	if err != nil {
 		return Info{}, err
 	}
-	return StageInspected(src, temp, original, tags, artwork, replace)
+	return StageInspected(src, temp, original, tags, artwork, replace, removeTags...)
 }
 
 // StageInspected stages a file using a fresh, full inspection of src. The
 // source is hashed again before success is returned, so edits since the
 // inspection or during staging are rejected. The returned Info includes the
 // staged file hash and audio hash.
-func StageInspected(src, temp string, original Info, tags map[string]string, artwork string, replace bool) (Info, error) {
+func StageInspected(src, temp string, original Info, tags map[string]string, artwork string, replace bool, removeTags ...string) (Info, error) {
 	if original.FileHash == "" || original.AudioHash == "" || len(original.Metadata) == 0 {
 		return Info{}, errors.New("staging requires a full source inspection")
 	}
-	blocks, err := taggedBlocks(original, tags, artwork, replace)
+	blocks, err := taggedBlocks(original, tags, artwork, replace, removeTags)
 	if err != nil {
 		return Info{}, err
 	}
@@ -306,8 +307,8 @@ func StageInspected(src, temp string, original Info, tags map[string]string, art
 
 // MetadataWillChange compares the exact header produced by staging with the
 // existing header. Audio frames are copied verbatim by StageInspected.
-func MetadataWillChange(original Info, tags map[string]string, artwork string, replace bool) (bool, error) {
-	blocks, err := taggedBlocks(original, tags, artwork, replace)
+func MetadataWillChange(original Info, tags map[string]string, artwork string, replace bool, removeTags ...string) (bool, error) {
+	blocks, err := taggedBlocks(original, tags, artwork, replace, removeTags)
 	if err != nil {
 		return false, err
 	}
@@ -318,7 +319,7 @@ func MetadataWillChange(original Info, tags map[string]string, artwork string, r
 	return !bytes.Equal(header.Bytes(), original.Metadata), nil
 }
 
-func taggedBlocks(original Info, tags map[string]string, artwork string, replace bool) ([]*flac.MetaDataBlock, error) {
+func taggedBlocks(original Info, tags map[string]string, artwork string, replace bool, removeTags []string) ([]*flac.MetaDataBlock, error) {
 	blocks, _, err := readMetadata(bytes.NewReader(original.Metadata))
 	if err != nil {
 		return nil, err
@@ -361,6 +362,14 @@ func taggedBlocks(original Info, tags map[string]string, artwork string, replace
 			}
 		}
 		vals = append(out, key+"="+value)
+	}
+	if replace {
+		for _, remove := range removeTags {
+			vals = slices.DeleteFunc(vals, func(entry string) bool {
+				key, _, ok := strings.Cut(entry, "=")
+				return ok && strings.EqualFold(key, remove)
+			})
+		}
 	}
 	data := encodeComments(vendor, vals)
 	if len(data) > maxBlock {

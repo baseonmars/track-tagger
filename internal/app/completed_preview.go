@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 9
+const completedPreviewVersion = 10
 
 type completedPreviewState struct {
 	CompletionEvidence string `json:"Evidence"`
@@ -134,11 +134,24 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	}
 	snapshot.Item.NotesSignatureEnabled = state.NotesEnabled
 	snapshot.Item.notesChoices = snapshot.NotesChoices
+	setWebShowDiscNumbers(&snapshot.Row, snapshot.Item)
 	return snapshot.Item, snapshot.Row, true
 }
 
 func (p completedPreview) currentVersion() bool {
 	if p.Version == completedPreviewVersion {
+		return !p.Item.titleFilenamesChanged()
+	}
+	// Older multi-set previews can lack the verified set IDs used in review.
+	if p.Item.ContinuousSetNumbering {
+		return false
+	}
+	for _, track := range p.Item.Tracks {
+		if track.Disc > 1 {
+			return false
+		}
+	}
+	if p.Version == 9 {
 		return !p.Item.titleFilenamesChanged()
 	}
 	// Earlier completed rows skipped the report check for existing FLAC names.
@@ -157,12 +170,6 @@ func (p completedPreview) currentVersion() bool {
 	}
 	if p.Version == 7 {
 		return true
-	}
-	// Older multi-disc snapshots can contain different set numbers, titles, or filenames.
-	for _, track := range p.Item.Tracks {
-		if track.Disc > 1 {
-			return false
-		}
 	}
 	// Versions 3 and 4 predate filename formats. Version 3 also predates
 	// pass-through completions, so keep only reviewed or notes-backed rows.

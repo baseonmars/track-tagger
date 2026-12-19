@@ -168,7 +168,7 @@ func assessMD5(item Item) ([]manifestDecision, error) {
 		if err != nil {
 			return trackChecksum{}, err
 		}
-		changed, err := media.MetadataWillChange(info, t.Tags, item.Artwork, item.Reviewed)
+		changed, err := media.MetadataWillChange(info, t.Tags, item.Artwork, item.Reviewed, item.tagRemovals(t)...)
 		if err != nil {
 			return trackChecksum{}, err
 		}

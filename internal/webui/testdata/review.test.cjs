@@ -43,6 +43,15 @@ function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
  fields.namedItem = name => fields.find(f=>f.name===name);
  const form = Object.assign(node(),{elements:fields,dataset:{reviewed:'true',writable:'true',status:'ready',...options},checkValidity:()=>true});
  const nodes = {'review-form':form,'save-review':node(),'apply-review':node(),'review-help':node()};
+ if (options.showDiscNumbers) {
+  fields.push(input('show_disc_numbers','yes','checkbox'));
+  nodes['show-disc-label'] = Object.assign(node(),{hidden:true,textContent:'early show'});
+  const disc = fields.namedItem('track_disc');
+  disc.defaultValue = disc.value;
+  disc.parentElement = {querySelector:() => nodes['show-disc-label']};
+  const number = fields.namedItem('track_number');
+  number.defaultValue = number.value;
+ }
  if (initialArtwork) {
   const {option, image} = initialArtwork;
   fields.push({...input('artwork',option.value),selectedOptions:[option]});
@@ -87,6 +96,37 @@ function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
  }
  return {form,fields,nodes,window,document,checkCompanions};
 }
+test('show disc labels preview verified numbers and require fresh approval', () => {
+ const {form,fields,nodes} = setup({showDiscNumbers:true});
+ const show = fields.namedItem('show_disc_numbers');
+ const approve = fields.namedItem('approve');
+ const disc = fields.namedItem('track_disc');
+ const label = nodes['show-disc-label'];
+ assert.equal(label.hidden,true);
+ assert.equal(nodes['apply-review'].textContent,'Apply saved review');
+ approve.checked = true;
+ show.checked = true;
+ form.events.change({target:show});
+ assert.equal(label.hidden,false);
+ assert.equal(approve.checked,false);
+ assert.equal(nodes['save-review'].disabled,true);
+ approve.checked = true;
+ form.events.change({target:approve});
+ assert.equal(nodes['save-review'].disabled,false);
+ disc.value = '2';
+ form.events.input({target:disc});
+ approve.checked = true;
+ form.events.change({target:approve});
+ assert.equal(label.hidden,true);
+ assert.equal(nodes['save-review'].disabled,true);
+ assert.match(nodes['review-help'].textContent,/verified disc and track numbers/);
+ disc.value = '1';
+ form.events.input({target:disc});
+ show.checked = false;
+ form.events.change({target:show});
+ assert.equal(label.hidden,true);
+ assert.equal(nodes['apply-review'].textContent,'Apply saved review');
+});
 test('dirty in-app links require confirmation and avoid a second unload prompt', () => {
  const {fields,form,window,document}=setup();
  fields.namedItem('album').value='Edited'; form.events.input();

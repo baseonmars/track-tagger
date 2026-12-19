@@ -1,10 +1,57 @@
 package catalog
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
+
+func TestSingleShowDiscLabelsRequireVerifiedSetMappings(t *testing.T) {
+	const local = "Set 1\n01. Opening\n02. Bridge\nSet 2\n01. Interlude\n02. Finale\n"
+	const continuous = "Set 1\n01. Opening\n02. Bridge\nSet 2\n03. Interlude\n04. Finale\n"
+	const discs = "Disc 1\n01. Opening\n02. Bridge\nDisc 2\n01. Interlude\n02. Finale\n"
+	compact := []string{"set 101.flac", "set 102.flac", "set 201.flac", "set 202.flac"}
+	for _, tc := range []struct {
+		name, tracklist string
+		files           []string
+		verified        bool
+	}{
+		{"compact set names", local, compact, true},
+		{"explicit set IDs", local, []string{"s1t01.flac", "s1t02.flac", "s2t01.flac", "s2t02.flac"}, true},
+		{"renamed explicit disc IDs", local, []string{"d1t01 Opening.flac", "d1t02 Bridge.flac", "d2t01 Interlude.flac", "d2t02 Finale.flac"}, true},
+		{"continuous notes with compact filenames", continuous, compact, true},
+		{"complete continuous file numbering", continuous, []string{"01.flac", "02.flac", "03.flac", "04.flac"}, true},
+		{"physical discs", discs, compact, false},
+		{"duplicate file ID", local, []string{"set 101.flac", "s1t01.flac", "set 201.flac", "set 202.flac"}, false},
+		{"missing track", local, compact[:3], false},
+		{"unscoped reset files", local, []string{"01.flac", "02.flac", "set 201.flac", "set 202.flac"}, false},
+		{"mixed numbering", continuous, []string{"set 101.flac", "set 102.flac", "s2t03.flac", "set 202.flac"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fixture(t, "show", 0, notes("Band", 0)+tc.tracklist)
+			for _, name := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture audio"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := only(t, dir)
+			if r.CombinedShows || len(r.Tracks) != len(tc.files) || (tc.verified && r.Status != "ready") {
+				t.Fatalf("unexpected scan: %+v", r)
+			}
+			for i, track := range r.Tracks {
+				want := ""
+				if tc.verified {
+					want = fmt.Sprintf("set %d", i/2+1)
+				}
+				if track.ShowDiscLabel() != want || track.Tags["DISCNUMBER"] != strconv.Itoa(track.Disc) {
+					t.Fatalf("label for %s = %q, want %q with numeric default, got %#v", track.Path, track.ShowDiscLabel(), want, track.Tags)
+				}
+			}
+		})
+	}
+}
 
 func TestCombinedShowTracklistRequiresExplicitIdentifiers(t *testing.T) {
 	const tracklist = "Early Show\n01. First\n  [MISSING] title not known\n03. Third\n[MISSING] title not known\n\nLate Show (partial)\n01. Late first\n"

@@ -65,6 +65,7 @@ type Recording struct {
 	DateUnknown            bool       `json:"date_unknown,omitempty"`
 	ContinuousSetNumbering bool       `json:"continuous_set_numbering,omitempty"`
 	CombinedShows          bool       `json:"combined_shows,omitempty"`
+	ShowDiscNumbers        bool       `json:"show_disc_numbers,omitempty"`
 	FilenameDateEvidence   string     `json:"filename_date_evidence,omitempty"`
 	RenameFiles            bool       `json:"rename_files,omitempty"`
 	Venue                  string     `json:"venue"`
@@ -494,6 +495,12 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 	if !r.CombinedShows && !competing && listedTitles != len(files) {
 		reason(&r, fmt.Sprintf("track count mismatch: %d listed titles, %d audio files", listedTitles, len(files)))
 	}
+	if !r.CombinedShows && len(trackListings) == 1 {
+		setNumbers := verifiedSingleShowSets(r, trackListings[0], titles)
+		for i, set := range setNumbers {
+			r.Tracks[i].ShowSet = set
+		}
+	}
 	sort.Slice(r.Tracks, func(i, j int) bool {
 		a, b := r.Tracks[i], r.Tracks[j]
 		if a.Disc != b.Disc {
@@ -794,13 +801,18 @@ func isCompactSetFile(path string) bool {
 }
 
 func fileNumber(path string) (int, int) {
+	disc, track, _ := fileNumberWithExplicitDisc(path)
+	return disc, track
+}
+
+func fileNumberWithExplicitDisc(path string) (int, int, bool) {
 	base := filepath.Base(path)
 	d := FilenameDirectoryDisc(path)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
 	if m := compactSetFile.FindStringSubmatch(stem); m != nil {
 		dd, _ := strconv.Atoi(m[1])
 		n, _ := strconv.Atoi(m[2])
-		return dd, n
+		return dd, n, true
 	}
 	dated := datedFileIdentifier.FindStringSubmatch(stem)
 	numberedPart := base
@@ -812,16 +824,16 @@ func fileNumber(path string) (int, int) {
 	if m := fileDT.FindStringSubmatch(numberedPart); m != nil {
 		dd, _ := strconv.Atoi(m[1])
 		n, _ := strconv.Atoi(m[2])
-		return dd, n
+		return dd, n, true
 	}
 	if m := fileNumericDT.FindStringSubmatch(numberedPart); m != nil {
 		dd, _ := strconv.Atoi(m[1])
 		n, _ := strconv.Atoi(m[2])
-		return dd, n
+		return dd, n, true
 	}
 	if m := fileT.FindStringSubmatch(numberedPart); m != nil {
 		n, _ := strconv.Atoi(m[1])
-		return d, n
+		return d, n, false
 	}
 	leading := leadingT.FindStringSubmatch(numberedPart)
 	if dated != nil {
@@ -838,21 +850,21 @@ func fileNumber(path string) (int, int) {
 				d, _ = strconv.Atoi(disc)
 			}
 			n, _ := strconv.Atoi(track)
-			return d, n
+			return d, n, disc != ""
 		}
 	}
 	if leading != nil {
 		n, _ := strconv.Atoi(leading[1])
-		return d, n
+		return d, n, false
 	}
 	// A letter-only recording prefix with a terminal, padded number is an
 	// identifier such as ericburdon-01. Exclude dates and descriptive names
 	// with additional numeric tokens rather than interpreting their last number.
 	if m := suffixedT.FindStringSubmatch(stem); m != nil {
 		n, _ := strconv.Atoi(m[1])
-		return d, n
+		return d, n, false
 	}
-	return d, 0
+	return d, 0, false
 }
 
 // Recognize complete artist/date/city @ venue, artist/venue/city/date, or
@@ -1110,6 +1122,12 @@ func RefreshPlan(r *Recording) {
 			artist = r.Artist
 		}
 		t.Tags = map[string]string{"ARTIST": artist, "ALBUMARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date, "TITLE": t.Title, "TRACKNUMBER": strconv.Itoa(t.Number), "TRACKTOTAL": strconv.Itoa(t.TrackTotal), "DISCNUMBER": strconv.Itoa(t.Disc), "DISCTOTAL": strconv.Itoa(t.DiscTotal)}
+		if r.ShowDiscNumbers {
+			if label := t.ShowDiscLabel(); label != "" {
+				t.Tags["DISCNUMBER"] = label
+				delete(t.Tags, "DISCTOTAL")
+			}
+		}
 		if r.DateUnknown {
 			delete(t.Tags, "DATE")
 		}

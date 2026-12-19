@@ -125,8 +125,8 @@ func renderedForm(t *testing.T, page, action string) url.Values {
 			attrs[a[1]] = html.UnescapeString(a[2])
 		}
 		if attrs["type"] == "checkbox" {
-			if attrs["name"] == "date_unknown" && strings.Contains(tag, "checked") {
-				v.Set("date_unknown", "yes")
+			if (attrs["name"] == "date_unknown" || attrs["name"] == "show_disc_numbers") && strings.Contains(tag, "checked") {
+				v.Set(attrs["name"], "yes")
 			}
 			continue
 		}
@@ -252,6 +252,229 @@ func TestHTTPReviewApplyHistoryAndUndo(t *testing.T) {
 	history = s.request(http.MethodGet, "/history", nil, http.StatusOK)
 	if !strings.Contains(history, "undone") {
 		t.Fatal("undo not recorded in history")
+	}
+}
+
+func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	files := []struct{ name, numeric, label string }{
+		{"Earlyt01.flac", "1", "early show"},
+		{"lates101.flac", "2", "late show set 1"},
+		{"lates201.flac", "3", "late show set 2"},
+	}
+	for i, file := range files {
+		path := filepath.Join(e.Source, file.name)
+		renameFixtureAudio(t, path, byte(i+1))
+		alreadyTagged(t, path, map[string]string{"CUSTOM": "keep this", "TOTALDISCS": "7"}, "")
+	}
+	const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
+		"Early Show\n01. Opening\nLate Show\nSet 1\n01. Interlude\nSet 2\n01. Finale\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+		t.Fatal(err)
+	}
+	readTracks := func() []media.Info {
+		t.Helper()
+		var tracks []media.Info
+		for _, file := range files {
+			track, err := media.Inspect(filepath.Join(e.Source, file.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tracks = append(tracks, track)
+		}
+		return tracks
+	}
+	checkTags := func(tracks, original []media.Info, labeled bool) {
+		t.Helper()
+		for i, track := range tracks {
+			disc := files[i].numeric
+			if labeled {
+				disc = files[i].label
+			}
+			total, hasTotal := track.Tags["DISCTOTAL"]
+			if track.Tags["DISCNUMBER"] != disc || track.Tags["TRACKNUMBER"] != "1" ||
+				(labeled && hasTotal) || (!labeled && total != "3") || track.AudioHash != original[i].AudioHash ||
+				track.Tags["CUSTOM"] != "keep this" || track.Tags["TOTALDISCS"] != "7" {
+				t.Fatalf("unexpected tags or audio in %s: %+v", files[i].name, track.Tags)
+			}
+		}
+	}
+	numeric := readTracks()
+	checkTags(numeric, numeric, false)
+	s := realWeb(t, e, true)
+	path, page := s.recordingPage()
+	v := renderedForm(t, page, "/review")
+	if !strings.Contains(page, "Use show or set labels for disc numbers and clear disc totals") || v.Has("show_disc_numbers") {
+		t.Fatal("show labels should be an unchecked choice on the completed numeric recording")
+	}
+	// Save the old form without the option, as reviews written before show labels do.
+	s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+	savedNumeric := s.request(http.MethodGet, path, nil, http.StatusOK)
+	v = renderedForm(t, savedNumeric, "/review")
+	v.Set("show_disc_numbers", "yes")
+	v["track_number"][0] = "2"
+	message := s.request(http.MethodPost, "/review", v, http.StatusConflict)
+	if !strings.Contains(message, "needs a verified show or set mapping") {
+		t.Fatalf("manual remap rejection = %s", message)
+	}
+	v["track_number"][0] = "1"
+	s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+	savedLabels := s.request(http.MethodGet, path, nil, http.StatusOK)
+	if !strings.Contains(savedLabels, `class="count show-disc-label" ><code>late show set 2</code>`) {
+		t.Fatal("saved disc label preview not visible")
+	}
+	checkTags(readTracks(), numeric, false)
+	s.request(http.MethodPost, "/apply", renderedForm(t, savedNumeric, "/apply"), http.StatusConflict)
+	current := renderedForm(t, savedLabels, "/apply")
+	if current.Get("show_disc_numbers") != "yes" {
+		t.Fatal("saved review lost its disc label selection")
+	}
+	s.request(http.MethodPost, "/apply", current, http.StatusSeeOther)
+	labeled := readTracks()
+	checkTags(labeled, numeric, true)
+
+	applied := s.request(http.MethodGet, path, nil, http.StatusOK)
+	numericAgain := renderedForm(t, applied, "/review")
+	if numericAgain.Get("show_disc_numbers") != "yes" {
+		t.Fatal("completed recording lost its approved disc label selection")
+	}
+	numericAgain.Del("show_disc_numbers")
+	s.request(http.MethodPost, "/apply", numericAgain, http.StatusSeeOther)
+	checkTags(readTracks(), numeric, false)
+	history := s.request(http.MethodGet, "/history", nil, http.StatusOK)
+	s.request(http.MethodPost, "/undo", renderedForm(t, history, "/undo"), http.StatusSeeOther)
+	for i, track := range readTracks() {
+		if track.FileHash != labeled[i].FileHash {
+			t.Fatalf("undo did not restore %s with its previously approved disc label", files[i].name)
+		}
+	}
+}
+
+func TestShowDiscNumberReviewSavedInPreviewReopensCompletedOutput(t *testing.T) {
+	for _, mode := range []Mode{Write, Copy} {
+		t.Run(string(mode), func(t *testing.T) {
+			e, original := engineFixture(t, mode)
+			names := []string{"Earlyt01.flac", "Latet01.flac"}
+			if err := os.Rename(original, filepath.Join(e.Source, names[0])); err != nil {
+				t.Fatal(err)
+			}
+			renameFixtureAudio(t, filepath.Join(e.Source, names[1]), 2)
+			const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
+				"Early Show\n01. Opening\nLate Show\n01. Finale\n"
+			if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+				t.Fatal(err)
+			}
+			completed, err := e.Scan()
+			if err != nil || len(completed.Recordings) != 1 || completed.Recordings[0].Status != "completed" {
+				t.Fatalf("initial numeric output was not completed: %+v, %v", completed, err)
+			}
+			output := e.Source
+			if mode == Copy {
+				output = e.Destination
+			}
+			sourceBefore := []string{checkedHash(t, filepath.Join(e.Source, names[0])), checkedHash(t, filepath.Join(e.Source, names[1]))}
+			outputBefore := []string{checkedHash(t, filepath.Join(output, names[0])), checkedHash(t, filepath.Join(output, names[1]))}
+
+			previewOptions := e.Options
+			previewOptions.Mode, previewOptions.Destination = DryRun, ""
+			preview, err := New(previewOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = preview.Close() })
+			draft := fixturePlan(t, preview).Recordings[0]
+			draft.ShowDiscNumbers = true
+			if err := preview.SaveReview(draft.ID, draft); err != nil {
+				t.Fatal(err)
+			}
+			for i, name := range names {
+				if checkedHash(t, filepath.Join(e.Source, name)) != sourceBefore[i] ||
+					checkedHash(t, filepath.Join(output, name)) != outputBefore[i] {
+					t.Fatalf("saving the preview review changed %s", name)
+				}
+			}
+			updated := fixturePlan(t, e)
+			if !updated.Recordings[0].Reviewed || !updated.Recordings[0].ShowDiscNumbers {
+				t.Fatal("write mode did not load the new approved review from preview")
+			}
+			jobs, err := e.Apply(updated)
+			if err != nil || len(jobs) != 1 {
+				t.Fatalf("apply after saving in Preview: %v, %v", jobs, err)
+			}
+			for i, label := range []string{"early show", "late show"} {
+				name := names[i]
+				track, err := media.Inspect(filepath.Join(output, name))
+				if err != nil || track.Tags["DISCNUMBER"] != label {
+					t.Fatalf("approved output %s has tags %+v, error %v", name, track.Tags, err)
+				}
+				if _, hasTotal := track.Tags["DISCTOTAL"]; hasTotal {
+					t.Fatalf("approved output %s retained DISCTOTAL", name)
+				}
+				if mode == Copy && checkedHash(t, filepath.Join(e.Source, name)) != sourceBefore[i] {
+					t.Fatalf("copy changed source %s", name)
+				}
+			}
+			if _, err := e.Undo(jobs[0], true); err != nil {
+				t.Fatal(err)
+			}
+			for i, name := range names {
+				if checkedHash(t, filepath.Join(output, name)) != outputBefore[i] {
+					t.Fatalf("undo did not restore the previous output for %s", name)
+				}
+			}
+		})
+	}
+}
+
+func TestHTTPSingleShowSetDiscLabelsSurviveRename(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	e.KeepFilenames = false
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"set 101.flac", "s2t01.flac"} {
+		path := filepath.Join(e.Source, name)
+		renameFixtureAudio(t, path, byte(i+1))
+		alreadyTagged(t, path, map[string]string{"CUSTOM": "keep", "DISCTOTAL": "2"}, "")
+	}
+	const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
+		"Set 1\n01. Opening\nSet 2\n01. Finale\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := realWeb(t, e, true)
+	path, page := s.recordingPage()
+	v := renderedForm(t, page, "/review")
+	if v.Has("show_disc_numbers") || !strings.Contains(page, "Use show or set labels for disc numbers and clear disc totals") {
+		t.Fatal("one show with verified sets should offer an unchecked label option")
+	}
+	v.Set("show_disc_numbers", "yes")
+	v.Set("rename_files", "yes")
+	s.request(http.MethodPost, "/apply", v, http.StatusSeeOther)
+
+	for i, name := range []string{"d1t01 Opening.flac", "d2t01 Finale.flac"} {
+		track, err := media.Inspect(filepath.Join(e.Source, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, present := track.Tags["DISCTOTAL"]; present || track.Tags["DISCNUMBER"] != fmt.Sprintf("set %d", i+1) ||
+			track.Tags["TRACKNUMBER"] != "1" || track.Tags["CUSTOM"] != "keep" {
+			t.Fatalf("set %d audio has unexpected tags: %v", i+1, track.Tags)
+		}
+	}
+	completed := s.request(http.MethodGet, path, nil, http.StatusOK)
+	if renderedForm(t, completed, "/review").Get("show_disc_numbers") != "yes" ||
+		!strings.Contains(completed, `class="count show-disc-label" ><code>set 2</code>`) {
+		t.Fatal("completed recording did not rediscover its approved set labels")
 	}
 }
 

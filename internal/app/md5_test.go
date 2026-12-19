@@ -328,7 +328,7 @@ func TestMD5PreviewUsesReviewFilenamePolicy(t *testing.T) {
 				if err := e.OpenStorage(); err != nil {
 					t.Fatal(err)
 				}
-				if err := e.store.saveReviewDecision(item.ID, evidence(item.Recording), item, e.completionKey(item.ID), false); err != nil {
+				if err := e.store.saveReviewDecision(item.ID, evidence(item.Recording), item, e.completionKey(item.ID), false, false); err != nil {
 					t.Fatal(err)
 				}
 				want = "Remove show.md5."
