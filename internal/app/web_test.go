@@ -546,7 +546,7 @@ func TestHTTPDiscLabelDefaultAcrossEditions(t *testing.T) {
 	fresh24Page := s.request(http.MethodGet, path24, nil, http.StatusOK)
 	fresh24 := renderedForm(t, fresh24Page, "/review")
 	if fresh24.Get("show_disc_numbers") != "yes" || fresh24.Get("show_disc_numbers_default") != "true" ||
-		!strings.Contains(fresh24Page, defaultDiscLabelsReview) {
+		!strings.Contains(fresh24Page, `data-status="needs-review"`) || !strings.Contains(fresh24Page, defaultDiscLabelsReview) {
 		t.Fatal("the eligible 24-bit draft should suggest labels and require approval")
 	}
 	if checkedHash(t, filepath.Join(p.Recordings[0].Path, "Earlyt01.flac")) != before16 ||
