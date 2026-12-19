@@ -154,6 +154,10 @@ func setWebShowDiscNumbers(out *webui.Recording, item Item) {
 		return
 	}
 	out.ShowDiscNumbers = item.ShowDiscNumbers
+	out.DiscLabelDefault = item.discLabelDefault
+	if item.discLabelDefault != nil && *item.discLabelDefault {
+		out.ShowDiscNumbers = true
+	}
 	for i, track := range item.Tracks {
 		label := track.ShowDiscLabel()
 		out.Tracks[i].ShowDiscLabel = label
@@ -253,6 +257,7 @@ func submittedItem(base catalog.Recording, v webui.Review) (Item, error) {
 	r.DateUnknown = v.DateUnknown
 	r.RenameFiles = v.RenameFiles
 	r.ShowDiscNumbers = v.ShowDiscNumbers
+	r.discLabelDefault = v.DiscLabelDefault
 	r.Artwork = v.Artwork
 	r.AddNotesSignature, r.NotesTarget = v.AddNotesSignature, v.NotesTarget
 	if len(v.Tracks) != len(r.Tracks) {
@@ -402,6 +407,9 @@ func (w WebBackend) PreviewFilenames(ctx context.Context, id string, v webui.Rev
 		if err != nil {
 			return nil, err
 		}
+		if err := e.checkDiscLabelDefault(base.Recording, base.hasSavedReview, item.discLabelDefault); err != nil {
+			return nil, err
+		}
 		if item.FilenameFormat != base.FilenameFormat || (!base.hasSavedReview && item.FilenameFormat != e.FilenameFormat()) {
 			return nil, errors.New("the filename format changed; refresh the recording")
 		}
@@ -496,6 +504,9 @@ func (w WebBackend) PreviewChecksums(ctx context.Context, id string, v webui.Rev
 	}
 	previous, err := e.previousReviewOrDefault(base)
 	if err != nil {
+		return preview, err
+	}
+	if err := e.checkDiscLabelDefault(base, previous.hasSavedReview, item.discLabelDefault); err != nil {
 		return preview, err
 	}
 	if item.FilenameFormat != previous.FilenameFormat {

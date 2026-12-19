@@ -14,6 +14,7 @@ import (
 	"track-tagger/internal/filenameformat"
 	"track-tagger/internal/preferences"
 	"track-tagger/internal/service"
+	"track-tagger/internal/updater"
 )
 
 func TestNativeLauncherUpdateInstallationStatus(t *testing.T) {
@@ -23,7 +24,7 @@ func TestNativeLauncherUpdateInstallationStatus(t *testing.T) {
 			oldUpdates := updates
 			t.Cleanup(func() { updates = oldUpdates })
 			installed := false
-			var installationErr error
+			installationErr := fmt.Errorf("%w: Track Tagger registration key is missing for the current Windows user", updater.ErrUnrecognizedInstallation)
 			updates = &updateController{
 				backend: fakeUpdateBackend{installed: func() (bool, error) { return installed, installationErr }},
 				message: "You have the latest stable version.",
@@ -51,6 +52,9 @@ func TestNativeLauncherUpdateInstallationStatus(t *testing.T) {
 			if !strings.Contains(status, "Start menu") || !strings.Contains(status, "Release notes") || get(43) != updates.message {
 				t.Fatalf("latest version and portable paths should be visible, got %q and %q", get(43), status)
 			}
+			if !strings.Contains(diagnosticDetails(), installationErr.Error()) {
+				t.Fatal("copyable diagnostics omitted the missing registration reason")
+			}
 			updates.release = &updateRelease{Version: "1.1.0"}
 			updates.message = "Version 1.1.0 is available."
 			refreshUpdates()
@@ -58,6 +62,7 @@ func TestNativeLauncherUpdateInstallationStatus(t *testing.T) {
 				t.Fatal("portable copy should offer Release notes for the update")
 			}
 			installed = true
+			installationErr = nil
 			refreshInstallation()
 			readStatus("Installed copy.")
 			if !installEnabled() {

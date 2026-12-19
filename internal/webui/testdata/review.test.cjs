@@ -44,7 +44,10 @@ function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
  const form = Object.assign(node(),{elements:fields,dataset:{reviewed:'true',writable:'true',status:'ready',...options},checkValidity:()=>true});
  const nodes = {'review-form':form,'save-review':node(),'apply-review':node(),'review-help':node()};
  if (options.showDiscNumbers) {
-  fields.push(input('show_disc_numbers','yes','checkbox'));
+  const labels = input('show_disc_numbers','yes','checkbox');
+  labels.checked = Boolean(options.labelsSuggested);
+  labels.dataset = {suggested:String(labels.checked)};
+  fields.push(labels);
   nodes['show-disc-label'] = Object.assign(node(),{hidden:true,textContent:'early show'});
   const disc = fields.namedItem('track_disc');
   disc.defaultValue = disc.value;
@@ -126,6 +129,24 @@ test('show disc labels preview verified numbers and require fresh approval', () 
  form.events.change({target:show});
  assert.equal(label.hidden,true);
  assert.equal(nodes['apply-review'].textContent,'Apply saved review');
+});
+test('suggested labels are an approvable change on a completed recording', () => {
+ const {form,fields,nodes,window} = setup({showDiscNumbers:true,labelsSuggested:true,status:'completed',reviewed:'false'});
+ const show = fields.namedItem('show_disc_numbers');
+ const approve = fields.namedItem('approve');
+ assert.equal(show.checked,true);
+ assert.equal(nodes['show-disc-label'].hidden,false);
+ assert.equal(nodes['apply-review'].disabled,true);
+ window.events.beforeunload({preventDefault(){throw new Error('prompted for an untouched defaults suggestion');}});
+ approve.checked = true;
+ form.events.change({target:approve});
+ assert.equal(nodes['apply-review'].disabled,false);
+ assert.equal(nodes['apply-review'].textContent,'Save and apply');
+ show.checked = false;
+ form.events.change({target:show});
+ approve.checked = true;
+ form.events.change({target:approve});
+ assert.equal(nodes['apply-review'].disabled,true);
 });
 test('dirty in-app links require confirmation and avoid a second unload prompt', () => {
  const {fields,form,window,document}=setup();

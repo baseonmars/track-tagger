@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +20,8 @@ import (
 )
 
 const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\{A4D0D90B-4DB2-469D-A85B-2E2FE5311E67}_is1`
+
+var innoUninstallerName = regexp.MustCompile(`^[Uu][Nn][Ii][Nn][Ss][0-9]{3}\.[Ee][Xx][Ee]$`)
 
 func openStageGuard(dir string, create bool) (io.Closer, error) {
 	path := filepath.Join(dir, "active.lock")
@@ -67,54 +70,61 @@ func waitHelperReady(ready, child windows.Handle, milliseconds uint32) error {
 	return nil
 }
 
-func installedAt(exe string) (bool, error) {
+func installedAt(exe string) error {
 	if !strings.EqualFold(filepath.Base(exe), "track-tagger-gui.exe") {
-		return false, nil
+		return fmt.Errorf("%w: running launcher is not named track-tagger-gui.exe", ErrUnrecognizedInstallation)
 	}
 	k, err := registry.OpenKey(registry.CURRENT_USER, uninstallKey, registry.QUERY_VALUE|registry.WOW64_64KEY)
 	if errors.Is(err, registry.ErrNotExist) {
-		return false, nil
+		return fmt.Errorf("%w: Track Tagger registration key is missing for the current Windows user", ErrUnrecognizedInstallation)
 	}
 	if err != nil {
-		return false, err
+		return fmt.Errorf("open the Track Tagger registration key: %w", err)
 	}
 	defer k.Close()
 	location, _, err := k.GetStringValue("InstallLocation")
 	if err != nil {
-		return false, err
+		return fmt.Errorf("read registered InstallLocation: %w", err)
 	}
 	name, _, err := k.GetStringValue("DisplayName")
 	if err != nil {
-		return false, err
+		return fmt.Errorf("read registered DisplayName: %w", err)
 	}
 	uninstall, _, err := k.GetStringValue("UninstallString")
 	if err != nil {
-		return false, err
+		return fmt.Errorf("read registered UninstallString: %w", err)
 	}
-	if name != "Track Tagger" || !filepath.IsAbs(location) {
-		return false, nil
+	return verifyInstallRegistration(exe, location, name, uninstall)
+}
+
+func verifyInstallRegistration(exe, location, name, uninstall string) error {
+	if name != "Track Tagger" {
+		return fmt.Errorf("%w: registered DisplayName differs from Track Tagger", ErrUnrecognizedInstallation)
+	}
+	if !filepath.IsAbs(location) {
+		return fmt.Errorf("%w: registered InstallLocation must be an absolute path", ErrUnrecognizedInstallation)
+	}
+	args, err := windows.DecomposeCommandLine(uninstall)
+	if err != nil || len(args) != 1 || !filepath.IsAbs(args[0]) || !innoUninstallerName.MatchString(filepath.Base(args[0])) {
+		return fmt.Errorf("%w: registered UninstallString must contain only an absolute path to an Inno Setup uninsNNN.exe file", ErrUnrecognizedInstallation)
 	}
 	canonicalLocation, err := resolvePath(location)
 	if err != nil {
-		return false, err
+		return fmt.Errorf("resolve the registered installation folder: %w", err)
 	}
-	args, err := windows.DecomposeCommandLine(uninstall)
-	if err != nil || len(args) != 1 || !strings.EqualFold(filepath.Base(args[0]), "unins000.exe") {
-		return false, nil
-	}
-	for _, path := range []string{exe, args[0]} {
-		if err := regularStageFile(path); err != nil {
-			return false, err
+	for _, file := range []struct{ label, path string }{{"running launcher", exe}, {"registered uninstaller", args[0]}} {
+		if err := regularStageFile(file.path); err != nil {
+			return fmt.Errorf("verify the %s: %w", file.label, err)
 		}
-		resolved, err := resolvePath(path)
+		resolved, err := resolvePath(file.path)
 		if err != nil {
-			return false, err
+			return fmt.Errorf("resolve the %s: %w", file.label, err)
 		}
 		if !samePath(filepath.Dir(resolved), canonicalLocation) {
-			return false, nil
+			return fmt.Errorf("%w: %s is outside the registered installation folder", ErrUnrecognizedInstallation, file.label)
 		}
 	}
-	return true, nil
+	return nil
 }
 
 // Installed verifies that this executable is the registered per-user install.
@@ -123,7 +133,8 @@ func Installed() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return installedAt(exe)
+	err = installedAt(exe)
+	return err == nil, err
 }
 
 // Install transfers ownership of staged files to a helper. The caller must have
@@ -143,12 +154,8 @@ func Install(s *Staged, resumeServer bool) error {
 	if err != nil {
 		return err
 	}
-	installed, err := installedAt(exe)
-	if err != nil {
-		return err
-	}
-	if !installed {
-		return errors.New("portable copies must be updated manually from GitHub Releases")
+	if err := installedAt(exe); err != nil {
+		return fmt.Errorf("verify the installation before handoff: %w", err)
 	}
 	root, err := updateRoot()
 	if err != nil {
@@ -319,12 +326,8 @@ func runHelper(args []string, acknowledged *bool) error {
 	if !samePath(parentPath, canonicalOriginal) {
 		return errors.New("update parent is not the installed launcher")
 	}
-	installed, err := installedAt(original)
-	if err != nil {
-		return err
-	}
-	if !installed {
-		return errors.New("registered installation changed before update")
+	if err := installedAt(original); err != nil {
+		return fmt.Errorf("verify the registered installation before update: %w", err)
 	}
 	for _, path := range []string{exe, original} {
 		got, err := fileHash(path, maxInstaller)

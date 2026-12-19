@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"track-tagger/internal/updater"
 )
 
 var errDevelopmentUpdate = errors.New("development builds use manual releases")
@@ -66,7 +68,7 @@ func (u *updateController) verifyInstallation() {
 
 func (u *updateController) installationStatus() string {
 	switch {
-	case u.installationErr != nil:
+	case u.installationErr != nil && !errors.Is(u.installationErr, updater.ErrUnrecognizedInstallation):
 		return "Installation verification failed."
 	case u.installed:
 		return "Installed copy."

@@ -24,6 +24,7 @@ type completedPreviewState struct {
 	ReviewEvidence     string
 	Review             [32]byte
 	NotesEnabled       bool
+	DefaultDiscLabels  bool
 }
 
 type completedPreview struct {
@@ -54,13 +55,14 @@ func (e *Engine) completedState(id string) (completedPreviewState, bool) {
 	err := e.store.db.QueryRow(`
 		SELECT COALESCE((SELECT evidence FROM completions WHERE id = ?), ''),
 		       COALESCE(r.evidence, ''), r.plan,
+		       COALESCE((SELECT value FROM settings WHERE name = ?), 0),
 		       COALESCE((SELECT value FROM settings WHERE name = ?), 0)
 		FROM (SELECT ? AS id) AS recording
 		LEFT JOIN reviews r ON r.id = recording.id
 		WHERE NOT EXISTS (SELECT 1 FROM holds WHERE id = recording.id)
 		AND NOT EXISTS (SELECT 1 FROM rename_batches JOIN jobs ON rename_batches.job=jobs.id
 			WHERE jobs.recording=recording.id)
-	`, e.completionKey(id), notesSignatureSetting, id).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled)
+	`, e.completionKey(id), notesSignatureSetting, defaultDiscLabelsSetting, id).Scan(&state.CompletionEvidence, &state.ReviewEvidence, &review, &state.NotesEnabled, &state.DefaultDiscLabels)
 	state.Review = sha256.Sum256(review)
 	return state, err == nil
 }
@@ -131,6 +133,9 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	if !snapshot.HasReview {
 		// Drafts from old snapshots use the same numbering policy as a new review.
 		snapshot.Item.AutomaticDiscNumbers = true
+		if canDefaultDiscLabels(snapshot.Item.Recording) {
+			snapshot.Item.discLabelDefault = &state.DefaultDiscLabels
+		}
 	}
 	snapshot.Item.NotesSignatureEnabled = state.NotesEnabled
 	snapshot.Item.notesChoices = snapshot.NotesChoices
