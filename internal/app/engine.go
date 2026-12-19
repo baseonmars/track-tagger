@@ -544,6 +544,9 @@ func validateReview(base catalog.Recording, item *Item) error {
 		return err
 	}
 	item.setShowIdentity(base)
+	if err := item.validateShowDiscNumbers(); err != nil {
+		return err
+	}
 	if item.Artwork != "" {
 		found := false
 		for _, a := range base.ArtworkCandidates {
@@ -561,6 +564,22 @@ func validateReview(base catalog.Recording, item *Item) error {
 	catalog.RefreshPlan(&item.Recording)
 	return nil
 }
+
+func (item Item) validateShowDiscNumbers() error {
+	if !item.ShowDiscNumbers {
+		return nil
+	}
+	if !item.CombinedShows {
+		return errors.New("show labels for disc numbers require combined Early Show and Late Show notes")
+	}
+	for _, track := range item.Tracks {
+		if !track.Skip && track.ShowDiscLabel() == "" {
+			return fmt.Errorf("%s needs a verified show, set and track mapping to use show labels for disc numbers. Keep its verified numbers, leave it untouched, or clear the option", filepath.Base(track.Path))
+		}
+	}
+	return nil
+}
+
 func validateTrackMappings(base, proposed []catalog.Track) error {
 	if len(base) != len(proposed) {
 		return errors.New("review must map every discovered audio file")
@@ -1251,7 +1270,7 @@ func (e *Engine) Undo(job string, write bool) ([]FileJournal, error) {
 func SameInputs(a, b catalog.Recording) bool { return reflect.DeepEqual(a.Evidence, b.Evidence) }
 
 func sameTagProposal(a, b catalog.Recording) bool {
-	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
+	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.ShowDiscNumbers == b.ShowDiscNumbers && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
 }
 func sameItemProposal(a, b Item) bool {
 	return a.AutoFFP == b.AutoFFP && a.FFPOnly == b.FFPOnly && a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.AutomaticDiscNumbers == b.AutomaticDiscNumbers && a.MarkIncompleteTitles == b.MarkIncompleteTitles && a.MarkSegueTitles == b.MarkSegueTitles && a.CleanFilenameTitles == b.CleanFilenameTitles && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget

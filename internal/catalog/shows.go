@@ -15,6 +15,18 @@ type showTrackID struct {
 	number int
 }
 
+// ShowDiscLabel returns the textual disc number for a verified show track.
+func (t Track) ShowDiscLabel() string {
+	if t.Show != "early" && t.Show != "late" {
+		return ""
+	}
+	label := t.Show + " show"
+	if t.ShowSet > 0 {
+		label += fmt.Sprintf(" set %d", t.ShowSet)
+	}
+	return label
+}
+
 var showFilename = regexp.MustCompile(`(?i)^(early|late) show (?:set ([1-9][0-9]*) )?([0-9]{1,3})(?:[ \t].*|$)`)
 var compactShowFilename = regexp.MustCompile(`(?i)^(?:[a-z]+(\d{4}-\d{2}-\d{2}))?(early|late)(?:t([0-9]{2,3})|s([1-9])([0-9]{2}))$`)
 

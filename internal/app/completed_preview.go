@@ -134,6 +134,7 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	}
 	snapshot.Item.NotesSignatureEnabled = state.NotesEnabled
 	snapshot.Item.notesChoices = snapshot.NotesChoices
+	setWebShowDiscNumbers(&snapshot.Row, snapshot.Item)
 	return snapshot.Item, snapshot.Row, true
 }
 

@@ -44,6 +44,8 @@ type Recording struct {
 	NoShowNotes            bool
 	DateUnknown            bool
 	RenameFiles            bool
+	ShowDiscNumbers        bool
+	OfferShowDiscNumbers   bool
 	LastModified           int64 // Unix nanoseconds from cached file evidence; zero when unavailable.
 	ID, Path, Status       string
 	RelativePath           string
@@ -116,6 +118,7 @@ type Track struct {
 	PlaybackID           string
 	File, Title, Artist  string
 	Track, Disc          int
+	ShowDiscLabel        string
 	PreserveFilenameDate bool
 	Skip                 bool
 }
@@ -126,6 +129,7 @@ type Review struct {
 	Approve               bool
 	DateUnknown           bool
 	RenameFiles           bool
+	ShowDiscNumbers       bool
 	Metadata              map[string]string
 	Tracks                []Track
 	Artwork               string
@@ -694,6 +698,7 @@ func parseReview(form url.Values) (Review, error) {
 		review.NotesSignatureEnabled = &enabled
 	}
 	review.AddNotesSignature = form.Get("notes_signature") == "yes"
+	review.ShowDiscNumbers = form.Get("show_disc_numbers") == "yes"
 	review.NotesTarget = form.Get("notes_target")
 	review.CleanupMD5 = form.Get("cleanup_md5") == "yes"
 	files, titles := form["track_file"], form["track_title"]

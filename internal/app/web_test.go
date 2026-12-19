@@ -125,8 +125,8 @@ func renderedForm(t *testing.T, page, action string) url.Values {
 			attrs[a[1]] = html.UnescapeString(a[2])
 		}
 		if attrs["type"] == "checkbox" {
-			if attrs["name"] == "date_unknown" && strings.Contains(tag, "checked") {
-				v.Set("date_unknown", "yes")
+			if (attrs["name"] == "date_unknown" || attrs["name"] == "show_disc_numbers") && strings.Contains(tag, "checked") {
+				v.Set(attrs["name"], "yes")
 			}
 			continue
 		}
@@ -252,6 +252,103 @@ func TestHTTPReviewApplyHistoryAndUndo(t *testing.T) {
 	history = s.request(http.MethodGet, "/history", nil, http.StatusOK)
 	if !strings.Contains(history, "undone") {
 		t.Fatal("undo not recorded in history")
+	}
+}
+
+func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
+	e, original := engineFixture(t, Write)
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	files := []struct{ name, numeric, label string }{
+		{"Earlyt01.flac", "1", "early show"},
+		{"lates101.flac", "2", "late show set 1"},
+		{"lates201.flac", "3", "late show set 2"},
+	}
+	for i, file := range files {
+		renameFixtureAudio(t, filepath.Join(e.Source, file.name), byte(i+1))
+	}
+	const notes = "Artist: Band\nDate: 1970-01-20\nVenue: Hall\nCity: London\n" +
+		"Early Show\n01. Opening\nLate Show\nSet 1\n01. Interlude\nSet 2\n01. Finale\n"
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+		t.Fatal(err)
+	}
+	readTracks := func() []media.Info {
+		t.Helper()
+		var tracks []media.Info
+		for _, file := range files {
+			track, err := media.Inspect(filepath.Join(e.Source, file.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tracks = append(tracks, track)
+		}
+		return tracks
+	}
+	checkTags := func(tracks, original []media.Info, labeled bool) {
+		t.Helper()
+		for i, track := range tracks {
+			disc := files[i].numeric
+			if labeled {
+				disc = files[i].label
+			}
+			if track.Tags["DISCNUMBER"] != disc || track.Tags["TRACKNUMBER"] != "1" ||
+				track.Tags["DISCTOTAL"] != "3" || track.AudioHash != original[i].AudioHash {
+				t.Fatalf("unexpected tags or audio in %s: %+v", files[i].name, track.Tags)
+			}
+		}
+	}
+	numeric := readTracks()
+	checkTags(numeric, numeric, false)
+	s := realWeb(t, e, true)
+	path, page := s.recordingPage()
+	v := renderedForm(t, page, "/review")
+	if !strings.Contains(page, "Use show labels for disc numbers") || v.Has("show_disc_numbers") {
+		t.Fatal("show labels should be an unchecked choice on the completed numeric recording")
+	}
+	// Save the old form without the option, as reviews written before show labels do.
+	s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+	savedNumeric := s.request(http.MethodGet, path, nil, http.StatusOK)
+	v = renderedForm(t, savedNumeric, "/review")
+	v.Set("show_disc_numbers", "yes")
+	v["track_number"][0] = "2"
+	message := s.request(http.MethodPost, "/review", v, http.StatusConflict)
+	if !strings.Contains(message, "needs a verified show, set and track mapping") {
+		t.Fatalf("manual remap rejection = %s", message)
+	}
+	v["track_number"][0] = "1"
+	s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+	savedLabels := s.request(http.MethodGet, path, nil, http.StatusOK)
+	if !strings.Contains(savedLabels, `class="count show-disc-label" ><code>late show set 2</code>`) {
+		t.Fatal("saved disc label preview not visible")
+	}
+	checkTags(readTracks(), numeric, false)
+	s.request(http.MethodPost, "/apply", renderedForm(t, savedNumeric, "/apply"), http.StatusConflict)
+	current := renderedForm(t, savedLabels, "/apply")
+	if current.Get("show_disc_numbers") != "yes" {
+		t.Fatal("saved review lost its disc label selection")
+	}
+	s.request(http.MethodPost, "/apply", current, http.StatusSeeOther)
+	labeled := readTracks()
+	checkTags(labeled, numeric, true)
+
+	applied := s.request(http.MethodGet, path, nil, http.StatusOK)
+	numericAgain := renderedForm(t, applied, "/review")
+	if numericAgain.Get("show_disc_numbers") != "yes" {
+		t.Fatal("completed recording lost its approved disc label selection")
+	}
+	numericAgain.Del("show_disc_numbers")
+	s.request(http.MethodPost, "/apply", numericAgain, http.StatusSeeOther)
+	checkTags(readTracks(), numeric, false)
+	history := s.request(http.MethodGet, "/history", nil, http.StatusOK)
+	s.request(http.MethodPost, "/undo", renderedForm(t, history, "/undo"), http.StatusSeeOther)
+	for i, track := range readTracks() {
+		if track.FileHash != labeled[i].FileHash {
+			t.Fatalf("undo did not restore %s with its previously approved disc label", files[i].name)
+		}
 	}
 }
 
