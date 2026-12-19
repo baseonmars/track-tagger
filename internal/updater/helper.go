@@ -17,6 +17,9 @@ import (
 const helperFlag = "--track-tagger-update-helper"
 const resumeFlag = "--track-tagger-update-resume"
 
+// ErrUnrecognizedInstallation identifies a mismatch with the Windows installer registration.
+var ErrUnrecognizedInstallation = errors.New("unrecognized Windows installation")
+
 // ResumeRequested accepts only the internal argument supplied after a successful
 // in-app update. Normal launches remain stopped.
 func ResumeRequested(args []string) bool { return len(args) == 1 && args[0] == resumeFlag }

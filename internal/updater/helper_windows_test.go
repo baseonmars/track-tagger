@@ -2,17 +2,84 @@ package updater
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+func TestVerifyInstallRegistration(t *testing.T) {
+	location := filepath.Join(t.TempDir(), "Track Tagger")
+	if err := os.Mkdir(location, 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	file := func(dir, name string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("synthetic file"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	quoted := func(path string) string { return `"` + path + `"` }
+	exe := file(location, "track-tagger-gui.exe")
+	defaultUninstaller := quoted(file(location, "unins000.exe"))
+	numberedUninstaller := quoted(file(location, "unins137.exe"))
+	uppercaseUninstaller := quoted(file(location, "UNINS254.EXE"))
+	outsideExe := file(outside, "track-tagger-gui.exe")
+	outsideUninstaller := quoted(file(outside, "unins137.exe"))
+	dirUninstaller := filepath.Join(location, "unins101.exe")
+	if err := os.Mkdir(dirUninstaller, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		testName, exe, location, displayName, uninstall, wantError string
+		mismatch                                                   bool
+	}{
+		{testName: "default", exe: exe, location: location, displayName: "Track Tagger", uninstall: defaultUninstaller},
+		{testName: "numbered", exe: exe, location: location, displayName: "Track Tagger", uninstall: numberedUninstaller},
+		{testName: "case insensitive", exe: exe, location: location, displayName: "Track Tagger", uninstall: uppercaseUninstaller},
+		{testName: "wrong app", exe: exe, location: location, displayName: "Other app", uninstall: numberedUninstaller, wantError: "registered DisplayName", mismatch: true},
+		{testName: "relative install folder", exe: exe, location: "Track Tagger", displayName: "Track Tagger", uninstall: numberedUninstaller, wantError: "registered InstallLocation", mismatch: true},
+		{testName: "portable launcher", exe: outsideExe, location: location, displayName: "Track Tagger", uninstall: numberedUninstaller, wantError: "running launcher is outside", mismatch: true},
+		{testName: "uninstaller elsewhere", exe: exe, location: location, displayName: "Track Tagger", uninstall: outsideUninstaller, wantError: "registered uninstaller is outside", mismatch: true},
+		{testName: "extra argument", exe: exe, location: location, displayName: "Track Tagger", uninstall: numberedUninstaller + " /SILENT", wantError: "registered UninstallString", mismatch: true},
+		{testName: "relative uninstaller", exe: exe, location: location, displayName: "Track Tagger", uninstall: "unins137.exe", wantError: "registered UninstallString", mismatch: true},
+		{testName: "missing recorded file", exe: exe, location: location, displayName: "Track Tagger", uninstall: quoted(filepath.Join(location, "unins987.exe")), wantError: "verify the registered uninstaller"},
+		{testName: "uninstaller named directory", exe: exe, location: location, displayName: "Track Tagger", uninstall: quoted(dirUninstaller), wantError: "not a regular file"},
+	} {
+		t.Run(tt.testName, func(t *testing.T) {
+			err := verifyInstallRegistration(tt.exe, tt.location, tt.displayName, tt.uninstall)
+			if tt.wantError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) || errors.Is(err, ErrUnrecognizedInstallation) != tt.mismatch {
+				t.Fatalf("verify install registration = %v, want %q with mismatch = %v", err, tt.wantError, tt.mismatch)
+			}
+		})
+	}
+	for _, name := range []string{"unins12.exe", "unins1234.exe", "unins12a.exe", "unins１２３.exe", "uninſ123.exe", "unins123.com"} {
+		t.Run(name, func(t *testing.T) {
+			uninstall := quoted(file(location, name))
+			err := verifyInstallRegistration(exe, location, "Track Tagger", uninstall)
+			if !errors.Is(err, ErrUnrecognizedInstallation) || !strings.Contains(err.Error(), "registered UninstallString") {
+				t.Fatalf("installer filename %q should be rejected by registration validation, got %v", name, err)
+			}
+		})
+	}
+}
 
 // This child only checks inherited handles and acknowledges its parent. It does
 // not dispatch RunHelper, touch registry settings, or execute an installer.
