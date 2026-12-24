@@ -93,6 +93,7 @@ var otherPerformer = regexp.MustCompile(`(?i)\b(?:opening|support)\s+set\b`)
 var leadingT = regexp.MustCompile(`^(\d+)[ ._-]`)
 var singleDiscTrackToken = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:d1)?t[0-9]+(?:[^0-9]|$)`)
 var suffixedT = regexp.MustCompile(`^[a-zA-Z]+[-_](\d{2,3})$`)
+var artistTrackSuffix = regexp.MustCompile(`(?i)^(\p{L}+)t(\d{2,3})$`)
 var noteT = regexp.MustCompile(`^\s*(\d{1,3})\s*[.):_-]\s*(.+)$`)
 var noteSpaceT = regexp.MustCompile(`^\s*(\d{1,3})[ \t]+(\S.*)$`)
 var reportDuration = regexp.MustCompile(`^\d+:\d{2}(?:[.:]\d+)?\s`)
@@ -460,7 +461,7 @@ func (policy DatePolicy) build(root, dir string, files, paths []string, symlinks
 		if !CanTag(p) {
 			r.PlaybackOnly = true
 		}
-		d, n := fileNumber(p)
+		d, n := r.fileNumber(p)
 		key := fmt.Sprintf("%d:%d", d, n)
 		rp, _ := filepath.Rel(root, p)
 		t := Track{Path: p, RelativePath: rp, Disc: d, Number: n}
@@ -568,7 +569,7 @@ func reconcileNoteTrackListings(r *Recording, dir string, files []string, listin
 		listing := listings[0]
 		titles, count = listing.titles, listing.count
 		if sets := continuousNoteSets(listing.numbering, titles); len(sets) > 0 {
-			titles, r.ContinuousSetNumbering = reconcileContinuousSets(dir, files, sets, titles)
+			titles, r.ContinuousSetNumbering = reconcileContinuousSets(r, dir, files, sets, titles)
 			if !r.ContinuousSetNumbering {
 				titles = reconcileSetLocalFiles(r, dir, files, sets, titles)
 			}
@@ -596,7 +597,7 @@ func reconcileNoteTrackListings(r *Recording, dir string, files []string, listin
 	}
 
 	for _, listing := range listings {
-		if hasUnverifiedSetLocalNumbering(listing.numbering, files) {
+		if hasUnverifiedSetLocalNumbering(r, listing.numbering, files) {
 			reason(r, "set-local filenames require a complete continuous show-note sequence")
 			return nil, count, false
 		}
@@ -638,7 +639,7 @@ func continuousNoteSets(numbering []noteLine, titles map[string]string) []contin
 // A later set starting above 1 may continue the previous set. Compact
 // names and file numbers below that start are evidence against interpreting
 // overlapping printed numbers as local IDs without complete reconciliation.
-func hasUnverifiedSetLocalNumbering(numbering []noteLine, files []string) bool {
+func hasUnverifiedSetLocalNumbering(r *Recording, numbering []noteLine, files []string) bool {
 	firstBySet := make(map[int]int)
 	disc := 0
 	for _, line := range numbering {
@@ -664,7 +665,7 @@ func hasUnverifiedSetLocalNumbering(numbering []noteLine, files []string) bool {
 		return false
 	}
 	for _, path := range files {
-		disc, number := fileNumber(path)
+		disc, number := r.fileNumber(path)
 		if isCompactSetFile(path) || (number > 0 && number < firstBySet[disc]) {
 			return true
 		}
@@ -674,13 +675,13 @@ func hasUnverifiedSetLocalNumbering(numbering []noteLine, files []string) bool {
 
 // A numbered Set can mark a performance break rather than a physical disc.
 // Use one disc only when the flat files independently carry the continuous IDs.
-func reconcileContinuousSets(dir string, files []string, sets []continuousNoteSet, titles map[string]string) (map[string]string, bool) {
+func reconcileContinuousSets(r *Recording, dir string, files []string, sets []continuousNoteSet, titles map[string]string) (map[string]string, bool) {
 	if len(titles) != len(files) {
 		return titles, false
 	}
 	seen := make(map[int]bool, len(files))
 	for _, path := range files {
-		number := continuousSetFileNumber(path)
+		number := continuousSetFileNumber(path, r.Artist)
 		if filepath.Dir(path) != dir || number < 1 || number > len(titles) || seen[number] {
 			return titles, false
 		}
@@ -702,7 +703,7 @@ func reconcileSetLocalFiles(r *Recording, dir string, files []string, sets []con
 	hasLocalIDs, hasCompactFiles, outsideSets := false, false, false
 	for _, path := range files {
 		hasCompactFiles = hasCompactFiles || isCompactSetFile(path)
-		disc, number := fileNumber(path)
+		disc, number := r.fileNumber(path)
 		if filepath.Dir(path) != dir || disc < 1 || disc > len(sets) {
 			outsideSets = true
 			continue
@@ -764,10 +765,10 @@ func coversNumbers(numbers []int, first, last int) bool {
 // MatchesContinuousSetFileNumber reports whether a flat filename can still be
 // matched to continuously numbered sets after a rename.
 func MatchesContinuousSetFileNumber(path string, track int) bool {
-	return track > 0 && continuousSetFileNumber(path) == track
+	return track > 0 && continuousSetFileNumber(path, "") == track
 }
 
-func continuousSetFileNumber(path string) int {
+func continuousSetFileNumber(path, artist string) int {
 	base := filepath.Base(path)
 	leading := leadingT.FindStringSubmatch(base)
 	plain := leading != nil && !fileDT.MatchString(base) && !fileNumericDT.MatchString(base) &&
@@ -776,11 +777,17 @@ func continuousSetFileNumber(path string) int {
 	// metadata prefix. Short leading numbers can compete with them.
 	explicit := (singleDiscTrackToken.MatchString(base) || datedFileIdentifier.MatchString(base)) &&
 		(leading == nil || len(leading[1]) >= 4)
-	if (!plain && !explicit) || discDir.MatchString(filepath.Base(filepath.Dir(path))) {
+	if discDir.MatchString(filepath.Base(filepath.Dir(path))) {
 		return 0
 	}
 	disc, track := fileNumber(path)
 	if disc != 1 {
+		return 0
+	}
+	if track == 0 {
+		return artistTrackNumber(path, artist)
+	}
+	if !plain && !explicit {
 		return 0
 	}
 	return track
@@ -803,6 +810,30 @@ func isCompactSetFile(path string) bool {
 func fileNumber(path string) (int, int) {
 	disc, track, _ := fileNumberWithExplicitDisc(path)
 	return disc, track
+}
+
+func (r *Recording) fileNumber(path string) (int, int) {
+	disc, track := fileNumber(path)
+	if track == 0 && !r.CombinedShows {
+		track = artistTrackNumber(path, r.Artist)
+	}
+	return disc, track
+}
+
+// A joined tNN suffix is an identifier only when the notes corroborate the
+// entire artist prefix. Keep context-free filename checks independent of notes.
+func artistTrackNumber(path, artist string) int {
+	if artist == "" {
+		return 0
+	}
+	base := filepath.Base(path)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	m := artistTrackSuffix.FindStringSubmatch(stem)
+	if m == nil || !strings.EqualFold(m[1], strings.ReplaceAll(artist, " ", "")) {
+		return 0
+	}
+	number, _ := strconv.Atoi(m[2])
+	return number
 }
 
 func fileNumberWithExplicitDisc(path string) (int, int, bool) {
