@@ -23,6 +23,8 @@ func TestSingleShowDiscLabelsRequireVerifiedSetMappings(t *testing.T) {
 		{"renamed explicit disc IDs", local, []string{"d1t01 Opening.flac", "d1t02 Bridge.flac", "d2t01 Interlude.flac", "d2t02 Finale.flac"}, true},
 		{"continuous notes with compact filenames", continuous, compact, true},
 		{"complete continuous file numbering", continuous, []string{"01.flac", "02.flac", "03.flac", "04.flac"}, true},
+		{"continuous artist suffixes", continuous, []string{"bandt01.flac", "bandt02.flac", "bandt03.flac", "bandt04.flac"}, true},
+		{"artist suffixes under numbered parents", local, []string{"set1/bandt01.flac", "set1/bandt02.flac", "set2/bandt01.flac", "set2/bandt02.flac"}, true},
 		{"physical discs", discs, compact, false},
 		{"duplicate file ID", local, []string{"set 101.flac", "s1t01.flac", "set 201.flac", "set 202.flac"}, false},
 		{"missing track", local, compact[:3], false},
@@ -32,6 +34,9 @@ func TestSingleShowDiscLabelsRequireVerifiedSetMappings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := fixture(t, "show", 0, notes("Band", 0)+tc.tracklist)
 			for _, name := range tc.files {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0755); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture audio"), 0644); err != nil {
 					t.Fatal(err)
 				}
@@ -65,6 +70,7 @@ func TestCombinedShowTracklistRequiresExplicitIdentifiers(t *testing.T) {
 		{"date disagrees with notes", "db1970-01-21latet01.flac", "filename date needs to match"},
 		{"identifier belongs within a title", "Description db1970-01-20latet01.flac", "unmatched audio file in combined shows"},
 		{"bare numbers are ambiguous", "01 Late first.flac", "unmatched audio file in combined shows"},
+		{"artist suffix lacks a show", "bandt01.flac", "unmatched audio file in combined shows"},
 		{"duplicate identity", "Early Show 01 Duplicate.flac", "duplicate show track numbering"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

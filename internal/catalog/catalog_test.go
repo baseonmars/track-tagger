@@ -625,6 +625,73 @@ func TestUnknownFilenameNeverMatchesZeroTitle(t *testing.T) {
 	}
 }
 
+func TestArtistTrackSuffixes(t *testing.T) {
+	dir := fixture(t, "show", 0, notes("Silver Finch", 18))
+	for i := 1; i <= 18; i++ {
+		name := fmt.Sprintf("silverfincht%02d.flac", i)
+		if i == 2 {
+			name = "SilverFinchT002.flac"
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture audio"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := only(t, dir)
+	if r.Status != "ready" || len(r.Tracks) != 18 {
+		t.Fatalf("unexpected scan: %+v", r)
+	}
+	for i, track := range r.Tracks {
+		if track.Number != i+1 || track.Title != fmt.Sprintf("Title %d [annotation]", i+1) {
+			t.Fatalf("unexpected mapping: %+v", track)
+		}
+		if MatchesFileNumber(track.Path, 1, i+1) || MatchesContinuousSetFileNumber(track.Path, i+1) {
+			t.Fatalf("matched without artist evidence: %s", track.Path)
+		}
+	}
+}
+
+func TestArtistTrackSuffixReview(t *testing.T) {
+	for _, tc := range []struct{ artist, name string }{
+		{"Finch", "part01.flac"},
+		{"Finch", "concert01.flac"},
+		{"Finch", "silverfincht01.flac"},
+		{"Silver-Finch", "silverfincht01.flac"},
+		{"Silver-Finch", "silver-fincht01.flac"},
+		{"Finch1970-02-31", "finch1970-02-31t01.flac"},
+		{"Finch", "fincht1.flac"},
+		{"Finch", "fincht0001.flac"},
+		{"Finch", "fincht00.flac"},
+		{"Finch", "fincht01 Live.flac"},
+		{"Finch\nArtist: Wren", "fincht01.flac"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fixture(t, "show", 0, notes(tc.artist, 1))
+			if err := os.WriteFile(filepath.Join(dir, tc.name), []byte("fixture audio"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			r := only(t, dir)
+			if r.Status != "needs-review" || r.Tracks[0].Number != 0 || r.Tracks[0].Title != "" ||
+				!hasReason(r, "unmatched file without explicit track number") || !hasReason(r, "listed track has no audio file: 1:1") {
+				t.Fatalf("unexpected scan: %+v", r)
+			}
+		})
+	}
+}
+
+func TestArtistTrackSuffixDoesNotShiftMissingTracks(t *testing.T) {
+	dir := fixture(t, "show", 1, notes("Finch", 3))
+	for _, name := range []string{"fincht01.flac", "fincht03.flac"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture audio"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := only(t, dir)
+	if r.Status != "needs-review" || !hasReason(r, "duplicate file numbering: 1:1") ||
+		!hasReason(r, "listed track has no audio file: 1:2") || r.Tracks[2].Title != "Title 3 [annotation]" {
+		t.Fatalf("unexpected scan: %+v", r)
+	}
+}
+
 func TestLetterPrefixTrackNumbers(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

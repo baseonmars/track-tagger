@@ -32,6 +32,64 @@ func fingerprintRecording(t *testing.T, mode Mode) (*Engine, string, []byte) {
 	return e, audio, tone
 }
 
+func TestArtistPrefixedTracksRenameWithFingerprints(t *testing.T) {
+	e, audio, tone := fingerprintRecording(t, Write)
+	e.KeepFilenames = false
+	before, err := media.Inspect(audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(audio); err != nil {
+		t.Fatal(err)
+	}
+
+	const trackCount = 18
+	var notes, original, renamed strings.Builder
+	notes.WriteString("Artist: Silver Fox\nDate: 1970-01-20\nVenue: Hall\nCity: London\n")
+	for n := 1; n <= trackCount; n++ {
+		name := fmt.Sprintf("silverfoxt%02d.flac", n)
+		if err := os.WriteFile(filepath.Join(e.Source, name), tone, 0644); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&notes, "%02d. Song %d\n", n, n)
+		fmt.Fprintf(&original, "%s:%s\n", name, toneFingerprint)
+		fmt.Fprintf(&renamed, "%02d Song %d.flac:%s\n", n, n, toneFingerprint)
+	}
+	manifest := filepath.Join(e.Source, "checksums.ffp")
+	if err := os.WriteFile(filepath.Join(e.Source, "notes.txt"), []byte(notes.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte(original.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := e.Scan()
+	if err != nil || len(plan.Recordings) != 1 {
+		t.Fatalf("scan: %d recordings, %v", len(plan.Recordings), err)
+	}
+	item := plan.Recordings[0]
+	if item.Status != "ready" || len(item.Tracks) != trackCount {
+		t.Fatalf("scan: %s, %d tracks, %v", item.Status, len(item.Tracks), item.ReviewReasons)
+	}
+	if jobs, err := e.Apply(plan); err != nil || len(jobs) != 1 {
+		t.Fatalf("apply: %v, %v", jobs, err)
+	}
+	for n := 1; n <= trackCount; n++ {
+		requireAbsent(t, filepath.Join(e.Source, fmt.Sprintf("silverfoxt%02d.flac", n)))
+		path := filepath.Join(e.Source, fmt.Sprintf("%02d Song %d.flac", n, n))
+		after, err := media.Inspect(path)
+		if err != nil || after.AudioHash != before.AudioHash ||
+			after.Tags["TRACKNUMBER"] != fmt.Sprint(n) || after.Tags["TITLE"] != fmt.Sprintf("Song %d", n) {
+			t.Fatalf("track %d: %+v, %v", n, after, err)
+		}
+	}
+	fresh, err := e.Scan()
+	if err != nil || len(fresh.Recordings) != 1 || fresh.Recordings[0].Status != "completed" {
+		t.Fatalf("repeat scan: %+v, %v", fresh, err)
+	}
+	checkNotesBytes(t, manifest, []byte(renamed.String()))
+}
+
 func TestFingerprintBackfillOfCompletedRecording(t *testing.T) {
 	for _, mode := range []Mode{Write, Copy} {
 		t.Run(string(mode), func(t *testing.T) {
