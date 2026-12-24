@@ -65,6 +65,7 @@ type Recording struct {
 	DateUnknown            bool       `json:"date_unknown,omitempty"`
 	ContinuousSetNumbering bool       `json:"continuous_set_numbering,omitempty"`
 	CombinedShows          bool       `json:"combined_shows,omitempty"`
+	OmitDiscTags           bool       `json:"omit_disc_tags,omitempty"`
 	ShowDiscNumbers        bool       `json:"show_disc_numbers,omitempty"`
 	FilenameDateEvidence   string     `json:"filename_date_evidence,omitempty"`
 	RenameFiles            bool       `json:"rename_files,omitempty"`
@@ -1153,7 +1154,10 @@ func RefreshPlan(r *Recording) {
 			artist = r.Artist
 		}
 		t.Tags = map[string]string{"ARTIST": artist, "ALBUMARTIST": r.Artist, "ALBUM": r.Album, "DATE": r.Date, "TITLE": t.Title, "TRACKNUMBER": strconv.Itoa(t.Number), "TRACKTOTAL": strconv.Itoa(t.TrackTotal), "DISCNUMBER": strconv.Itoa(t.Disc), "DISCTOTAL": strconv.Itoa(t.DiscTotal)}
-		if r.ShowDiscNumbers {
+		if r.OmitDiscTags {
+			delete(t.Tags, "DISCNUMBER")
+			delete(t.Tags, "DISCTOTAL")
+		} else if r.ShowDiscNumbers {
 			if label := t.ShowDiscLabel(); label != "" {
 				t.Tags["DISCNUMBER"] = label
 				delete(t.Tags, "DISCTOTAL")

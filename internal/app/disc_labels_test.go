@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -86,6 +87,20 @@ func TestDiscLabelModesByRecordingType(t *testing.T) {
 	initial, err := e.Scan()
 	if err != nil || len(initial.Recordings) != 3 {
 		t.Fatalf("initial scan = %+v, error %v", initial, err)
+	}
+	for _, item := range initial.Recordings {
+		if webRecord(item).OfferOmitDiscTags {
+			t.Fatalf("%s offered omission on a multi-disc recording", item.RelativePath)
+		}
+		item.OmitDiscTags = true
+		item.Tracks = slices.Clone(item.Tracks)
+		for i := range item.Tracks {
+			item.Tracks[i].Disc = 1
+			item.Tracks[i].Number = i + 1
+		}
+		if err := e.SaveReview(item.ID, item); err == nil || !strings.Contains(err.Error(), "single-disc") {
+			t.Fatalf("%s allowed omission after remapping: %v", item.RelativePath, err)
+		}
 	}
 	for _, c := range []struct {
 		mode          string

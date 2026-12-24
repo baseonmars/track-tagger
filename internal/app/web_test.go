@@ -125,8 +125,11 @@ func renderedForm(t *testing.T, page, action string) url.Values {
 			attrs[a[1]] = html.UnescapeString(a[2])
 		}
 		if attrs["type"] == "checkbox" {
-			if (attrs["name"] == "date_unknown" || attrs["name"] == "show_disc_numbers") && strings.Contains(tag, "checked") {
-				v.Set(attrs["name"], "yes")
+			switch attrs["name"] {
+			case "date_unknown", "show_disc_numbers", "omit_disc_tags":
+				if strings.Contains(tag, "checked") {
+					v.Set(attrs["name"], "yes")
+				}
 			}
 			continue
 		}
@@ -255,6 +258,83 @@ func TestHTTPReviewApplyHistoryAndUndo(t *testing.T) {
 	}
 }
 
+func TestHTTPPreviewOmitDiscTagsAfterRemapping(t *testing.T) {
+	e, _ := engineFixture(t, DryRun)
+	s := realWeb(t, e, false)
+	path, page := s.recordingPage()
+	v := renderedForm(t, page, "/review")
+	v.Set("track_disc", "2")
+	s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+	saved := s.request(http.MethodGet, path, nil, http.StatusOK)
+	if !strings.Contains(saved, "omit_disc_tags") {
+		t.Fatal("the original single-disc recording should still offer omission")
+	}
+	v = renderedForm(t, saved, "/review")
+	v.Set("track_disc", "1")
+	v.Set("omit_disc_tags", "yes")
+	v.Set("rename_files", "yes")
+	s.request(http.MethodPost, "/preview-filenames", v, http.StatusOK)
+	s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+}
+
+func TestHTTPReviewOmitDiscTags(t *testing.T) {
+	e, audio := engineFixture(t, DryRun)
+	alreadyTagged(t, audio, map[string]string{"DISCNUMBER": "2", "DISCTOTAL": "3"}, "")
+	before := checkedHash(t, audio)
+	s := realWeb(t, e, false)
+	path, page := s.recordingPage()
+	v := renderedForm(t, page, "/review")
+	if !strings.Contains(page, "Omit disc tags for this recording") || v.Has("omit_disc_tags") {
+		t.Fatal("expected an unchecked single-disc option")
+	}
+	v.Set("omit_disc_tags", "yes")
+	v.Del("approve")
+	s.request(http.MethodPost, "/review", v, http.StatusConflict)
+	v.Set("approve", "yes")
+	v.Set("show_disc_numbers", "yes")
+	s.request(http.MethodPost, "/review", v, http.StatusConflict)
+	v.Del("show_disc_numbers")
+	v.Set("track_disc", "2")
+	s.request(http.MethodPost, "/review", v, http.StatusConflict)
+	s.request(http.MethodPost, "/preview-filenames", v, http.StatusConflict)
+	v.Set("track_disc", "1")
+	s.request(http.MethodPost, "/review", v, http.StatusSeeOther)
+	saved := s.request(http.MethodGet, path, nil, http.StatusOK)
+	if renderedForm(t, saved, "/review").Get("omit_disc_tags") != "yes" || checkedHash(t, audio) != before {
+		t.Fatal("preview lost the approved choice or changed the source")
+	}
+	item := fixturePlan(t, e).Recordings[0]
+	opts := e.Options
+	opts.Mode = Write
+	writer, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	review := webui.Review{
+		Fingerprint: item.Fingerprint, FilenameFormat: item.FilenameFormat,
+		Metadata: map[string]string{"ARTIST": item.Artist, "ALBUM": item.Album, "DATE": item.Date},
+		Tracks:   []webui.Track{{File: audio, Disc: 1, Track: 1, Title: item.Tracks[0].Title}},
+	}
+	backend := WebBackend{E: writer}
+	if err := backend.ApplyReview(context.Background(), item.ID, review); err == nil || !strings.Contains(err.Error(), "differ from the saved review") {
+		t.Fatalf("stale numeric form should not apply: %v", err)
+	}
+	review.OmitDiscTags = true
+	if err := backend.ApplyReview(context.Background(), item.ID, review); err != nil {
+		t.Fatal(err)
+	}
+	after, err := media.Inspect(audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"DISCNUMBER", "DISCTOTAL"} {
+		if _, present := after.Tags[tag]; present {
+			t.Fatalf("retained %s after applying the saved review", tag)
+		}
+	}
+}
+
 func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
 	e, original := engineFixture(t, Write)
 	if err := os.Remove(original); err != nil {
@@ -310,6 +390,12 @@ func TestHTTPShowDiscNumberReviewAndUndo(t *testing.T) {
 	s := realWeb(t, e, true)
 	path, page := s.recordingPage()
 	v := renderedForm(t, page, "/review")
+	if strings.Contains(page, "omit_disc_tags") {
+		t.Fatal("combined shows must not offer omission")
+	}
+	v.Set("omit_disc_tags", "yes")
+	s.request(http.MethodPost, "/review", v, http.StatusConflict)
+	v.Del("omit_disc_tags")
 	if !strings.Contains(page, "Use show or set labels for disc numbers and clear disc totals") || v.Has("show_disc_numbers") {
 		t.Fatal("show labels should be an unchecked choice on the completed numeric recording")
 	}

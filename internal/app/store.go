@@ -269,7 +269,7 @@ func (s *Store) finishUndo(id, original int64, target, hash string) error {
 
 // saveReviewDecision publishes the review, completion invalidation and undo-hold
 // removal together so a failed save cannot change processing eligibility.
-func (s *Store) saveReviewDecision(id, evidence string, item Item, completion string, changed, showDiscNumbersChanged bool) error {
+func (s *Store) saveReviewDecision(id, evidence string, item Item, completion string, changed, discTagsChanged bool) error {
 	b, err := json.Marshal(item)
 	if err != nil {
 		return err
@@ -282,8 +282,8 @@ func (s *Store) saveReviewDecision(id, evidence string, item Item, completion st
 	if _, err = tx.Exec("INSERT INTO reviews VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET evidence=excluded.evidence,plan=excluded.plan", id, evidence, b); err != nil {
 		return err
 	}
-	if showDiscNumbersChanged {
-		// A disc-label review saved in Preview also governs completed Write and Copy outputs.
+	if discTagsChanged {
+		// A disc tag review saved in Preview also governs completed Write and Copy outputs.
 		if _, err = tx.Exec("DELETE FROM completions WHERE substr(id, -?)=?", len(id)+1, "|"+id); err != nil {
 			return err
 		}
