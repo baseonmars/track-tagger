@@ -45,6 +45,8 @@ type Recording struct {
 	DateUnknown            bool
 	RenameFiles            bool
 	ShowDiscNumbers        bool
+	OmitDiscTags           bool
+	OfferOmitDiscTags      bool
 	OfferShowDiscNumbers   bool
 	DiscLabelDefault       *string
 	DiscLabelMismatch      bool
@@ -132,6 +134,7 @@ type Review struct {
 	DateUnknown           bool
 	RenameFiles           bool
 	ShowDiscNumbers       bool
+	OmitDiscTags          bool
 	DiscLabelDefault      *string
 	Metadata              map[string]string
 	Tracks                []Track
@@ -724,6 +727,12 @@ func parseReview(form url.Values) (Review, error) {
 	}
 	review.AddNotesSignature = form.Get("notes_signature") == "yes"
 	review.ShowDiscNumbers = form.Get("show_disc_numbers") == "yes"
+	if values, present := form["omit_disc_tags"]; present {
+		if len(values) != 1 || values[0] != "yes" {
+			return Review{}, errors.New("invalid disc tag selection; refresh before reviewing")
+		}
+		review.OmitDiscTags = true
+	}
 	if value := form.Get("show_disc_numbers_default"); value != "" {
 		switch value {
 		case "disc", "show", "set", "auto":

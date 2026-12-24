@@ -60,6 +60,7 @@ type Item struct {
 	notesChoices          []NotesPreview
 	hasSavedReview        bool
 	discLabelDefault      *string
+	omitDiscTagsEligible  bool
 	pendingRecovery       string
 	settlingOnly          bool
 	manualApply           bool
@@ -532,6 +533,7 @@ func (e *Engine) decorate(r catalog.Recording, browse bool) (Item, error) {
 			}
 		}
 	}
+	item.omitDiscTagsEligible = canOmitDiscTags(r)
 	// Match the watcher's hold for reviewed filename changes.
 	item.manualApply = e.Mode != DryRun && item.Status == "ready" && item.Reviewed && !item.FFPOnly && renaming
 	return item, nil
@@ -561,7 +563,7 @@ func validateReview(base catalog.Recording, item *Item) error {
 		return err
 	}
 	item.setShowIdentity(base)
-	if err := item.validateShowDiscNumbers(); err != nil {
+	if err := item.validateDiscOptions(canOmitDiscTags(base)); err != nil {
 		return err
 	}
 	if item.Artwork != "" {
@@ -582,7 +584,24 @@ func validateReview(base catalog.Recording, item *Item) error {
 	return nil
 }
 
-func (item Item) validateShowDiscNumbers() error {
+func canOmitDiscTags(base catalog.Recording) bool {
+	return !base.PlaybackOnly && !base.CombinedShows && len(base.Tracks) > 0 &&
+		!slices.ContainsFunc(base.Tracks, func(track catalog.Track) bool {
+			return track.Disc != 1 || track.ShowDiscLabel() != ""
+		})
+}
+
+func (item Item) validateDiscOptions(singleDisc bool) error {
+	if item.OmitDiscTags {
+		if item.ShowDiscNumbers || !singleDisc {
+			return errors.New("omit disc tags only for a single-disc recording without show or set labels")
+		}
+		for _, track := range item.Tracks {
+			if !track.Skip && track.Disc != 1 {
+				return errors.New("use disc 1 for every included track or clear Omit disc tags")
+			}
+		}
+	}
 	if !item.ShowDiscNumbers {
 		return nil
 	}
@@ -595,7 +614,13 @@ func (item Item) validateShowDiscNumbers() error {
 }
 
 func (item Item) tagRemovals(track catalog.Track) []string {
-	if item.Reviewed && item.ShowDiscNumbers && track.ShowDiscLabel() != "" {
+	if !item.Reviewed || track.Skip {
+		return nil
+	}
+	if item.OmitDiscTags {
+		return []string{"DISCNUMBER", "DISCTOTAL"}
+	}
+	if item.ShowDiscNumbers && track.ShowDiscLabel() != "" {
 		return []string{"DISCTOTAL"}
 	}
 	return nil
@@ -802,7 +827,8 @@ func (e *Engine) saveReview(r catalog.Recording, item Item) error {
 		// A report-only repair can leave the track proposal unchanged.
 		changed = changed || len(updates) > 0
 	}
-	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), changed, previous.ShowDiscNumbers != item.ShowDiscNumbers)
+	discTagsChanged := previous.ShowDiscNumbers != item.ShowDiscNumbers || previous.OmitDiscTags != item.OmitDiscTags
+	return e.store.saveReviewDecision(r.ID, evidence(r), item, e.completionKey(r.ID), changed, discTagsChanged)
 }
 
 func (e *Engine) previousReviewOrDefault(r catalog.Recording) (Item, error) {
@@ -1304,7 +1330,7 @@ func (e *Engine) Undo(job string, write bool) ([]FileJournal, error) {
 func SameInputs(a, b catalog.Recording) bool { return reflect.DeepEqual(a.Evidence, b.Evidence) }
 
 func sameTagProposal(a, b catalog.Recording) bool {
-	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.ShowDiscNumbers == b.ShowDiscNumbers && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
+	return a.Artist == b.Artist && a.Album == b.Album && a.Date == b.Date && a.DateUnknown == b.DateUnknown && a.ShowDiscNumbers == b.ShowDiscNumbers && a.OmitDiscTags == b.OmitDiscTags && a.Artwork == b.Artwork && reflect.DeepEqual(a.Tracks, b.Tracks)
 }
 func sameItemProposal(a, b Item) bool {
 	return a.AutoFFP == b.AutoFFP && a.FFPOnly == b.FFPOnly && a.CleanupMD5 == b.CleanupMD5 && a.RenameFiles == b.RenameFiles && effectiveFilenameFormat(a.FilenameFormat) == effectiveFilenameFormat(b.FilenameFormat) && a.IdentifierSafeNames == b.IdentifierSafeNames && a.AutomaticDiscNumbers == b.AutomaticDiscNumbers && a.MarkIncompleteTitles == b.MarkIncompleteTitles && a.MarkSegueTitles == b.MarkSegueTitles && a.CleanFilenameTitles == b.CleanFilenameTitles && a.FilenameDateEvidence == b.FilenameDateEvidence && sameTagProposal(a.Recording, b.Recording) && a.AddNotesSignature == b.AddNotesSignature && a.NotesTarget == b.NotesTarget

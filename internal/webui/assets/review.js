@@ -321,6 +321,7 @@
   const fields = Array.from(form.elements).filter(el => el.name && !["csrf", "id", "fingerprint", "approve"].includes(el.name));
   const rename = form.elements.namedItem("rename_files");
   const showDiscNumbers = form.elements.namedItem("show_disc_numbers");
+  const omitDiscTags = form.elements.namedItem("omit_disc_tags");
   const labelsSuggested = showDiscNumbers?.dataset?.suggested === "true";
   const titles = fields.filter(el => el.name === "track_title");
   const discs = fields.filter(el => el.name === "track_disc");
@@ -473,7 +474,8 @@
       }
     });
     const showDiscsValid = updateDiscLabels() || !showDiscNumbers?.checked;
-    const formValid = valid() && showDiscsValid;
+    const omitDiscsValid = !omitDiscTags?.checked || discs.every((disc, i) => skips[i]?.checked || Number(disc.value) === 1);
+    const formValid = valid() && showDiscsValid && omitDiscsValid;
     const draft = snapshot();
     const validated = form.dataset.validated !== "false";
     if (form.elements.namedItem("filename_format")) previewNames(validated && formValid && rename.checked ? draft : null);
@@ -481,6 +483,7 @@
     if (checksumResult) scheduleChecksumPreview(validated && formValid ? draft : null, refreshCompanions, ffpApproval);
     const state = actionState({ reviewed: form.dataset.reviewed === "true", writable: form.dataset.writable === "true", status: form.dataset.status, changed: draft !== tagBaseline, approved: approve.checked, valid: formValid, submitting, validated, noShowNotes: form.dataset.noShowNotes === "true" });
     if (validated && !showDiscsValid) state.help = "Keep the verified disc and track numbers, leave unmatched files untouched, or clear the labels option.";
+    if (validated && !omitDiscsValid) state.help = "Use disc 1 for every included track or clear Omit disc tags for this recording.";
     if (state.apply && previewPending) {
       state.apply = false;
       state.help = "Checking companion files before applying…";
@@ -506,7 +509,7 @@
   function edited(event = {}) {
     if (event.target !== approve && fields.includes(event.target)) approve.checked = false;
     const refreshForApproval = (autoFFP || hasReports) && event.target === approve && approve.checked;
-    update(refreshForApproval || ["cleanup_md5", "rename_files", "show_disc_numbers", "notes_signature", "notes_target"].includes(event.target?.name));
+    update(refreshForApproval || ["cleanup_md5", "rename_files", "show_disc_numbers", "omit_disc_tags", "notes_signature", "notes_target"].includes(event.target?.name));
   }
   form.addEventListener("input", edited);
   form.addEventListener("change", edited);

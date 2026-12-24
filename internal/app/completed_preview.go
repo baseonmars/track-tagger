@@ -17,7 +17,7 @@ import (
 
 // Bump this version when a change to parsing, decoration, or stamp semantics
 // requires existing completed previews to be rebuilt.
-const completedPreviewVersion = 10
+const completedPreviewVersion = 11
 
 type completedPreviewState struct {
 	CompletionEvidence string `json:"Evidence"`
@@ -130,6 +130,10 @@ func (e *Engine) cachedCompleted(d catalog.Discovery, state completedPreviewStat
 	snapshot.Item.FilenameFormat = effectiveFilenameFormat(snapshot.Item.FilenameFormat)
 	snapshot.Row.FilenameFormat = snapshot.Item.FilenameFormat
 	snapshot.Item.hasSavedReview = snapshot.HasReview
+	if snapshot.Version < completedPreviewVersion {
+		snapshot.Row.OfferOmitDiscTags = canOmitDiscTags(snapshot.Item.Recording)
+	}
+	snapshot.Item.omitDiscTagsEligible = snapshot.Row.OfferOmitDiscTags
 	if !snapshot.HasReview {
 		// Drafts from old snapshots use the same numbering policy as a new review.
 		snapshot.Item.AutomaticDiscNumbers = true
@@ -151,6 +155,10 @@ func (p completedPreview) currentVersion() bool {
 	if p.Version == completedPreviewVersion {
 		return !p.Item.titleFilenamesChanged()
 	}
+	// Older saved reviews can hide the original disc and set IDs after remapping.
+	if p.HasReview {
+		return false
+	}
 	// Older multi-set previews can lack the verified set IDs used in review.
 	if p.Item.ContinuousSetNumbering {
 		return false
@@ -160,7 +168,7 @@ func (p completedPreview) currentVersion() bool {
 			return false
 		}
 	}
-	if p.Version == 9 {
+	if p.Version == 10 || p.Version == 9 {
 		return !p.Item.titleFilenamesChanged()
 	}
 	// Earlier completed rows skipped the report check for existing FLAC names.

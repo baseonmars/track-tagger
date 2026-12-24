@@ -123,6 +123,8 @@ func webRecord(r Item) webui.Recording {
 	for _, t := range r.Tracks {
 		out.Tracks = append(out.Tracks, webui.Track{File: t.Path, Title: t.Title, Artist: t.Artist, Track: t.Number, Disc: t.Disc, Skip: t.Skip, PreserveFilenameDate: r.PreserveFilenameDate(t)})
 	}
+	out.OmitDiscTags = r.OmitDiscTags
+	out.OfferOmitDiscTags = r.omitDiscTagsEligible
 	setWebShowDiscNumbers(&out, r)
 	for _, ev := range r.Evidence {
 		out.Evidence = append(out.Evidence, fmt.Sprintf("%s · SHA256 %s", ev.Path, ev.SHA256))
@@ -260,6 +262,7 @@ func submittedItem(base catalog.Recording, v webui.Review) (Item, error) {
 	r.DateUnknown = v.DateUnknown
 	r.RenameFiles = v.RenameFiles
 	r.ShowDiscNumbers = v.ShowDiscNumbers
+	r.OmitDiscTags = v.OmitDiscTags
 	r.discLabelDefault = v.DiscLabelDefault
 	r.Artwork = v.Artwork
 	r.AddNotesSignature, r.NotesTarget = v.AddNotesSignature, v.NotesTarget
@@ -378,7 +381,7 @@ func (w WebBackend) applySubmitted(ctx context.Context, id string, v webui.Revie
 		for i := range tracks {
 			tracks[i].Artist = strings.TrimSpace(tracks[i].Artist)
 		}
-		if (hasMD5 && v.CleanupMD5 != r.CleanupMD5) || v.DateUnknown != expected.DateUnknown || v.RenameFiles != expected.RenameFiles || v.ShowDiscNumbers != r.ShowDiscNumbers || !reflect.DeepEqual(v.Metadata, expected.Metadata) || v.Artwork != expected.Artwork || !reflect.DeepEqual(tracks, expected.Tracks) {
+		if (hasMD5 && v.CleanupMD5 != r.CleanupMD5) || v.DateUnknown != expected.DateUnknown || v.RenameFiles != expected.RenameFiles || v.ShowDiscNumbers != r.ShowDiscNumbers || v.OmitDiscTags != r.OmitDiscTags || !reflect.DeepEqual(v.Metadata, expected.Metadata) || v.Artwork != expected.Artwork || !reflect.DeepEqual(tracks, expected.Tracks) {
 			return errors.New("submitted values differ from the saved review; approve and save your edits before applying")
 		}
 		if r.Status != "ready" && r.Status != "failed" {
@@ -420,6 +423,11 @@ func (w WebBackend) PreviewFilenames(ctx context.Context, id string, v webui.Rev
 		item.AutomaticDiscNumbers = base.AutomaticDiscNumbers
 		names := make([]string, len(item.Tracks))
 		if !item.RenameFiles {
+			if item.OmitDiscTags {
+				if err := item.validateDiscOptions(base.omitDiscTagsEligible); err != nil {
+					return nil, err
+				}
+			}
 			for i, track := range base.Tracks {
 				names[i] = filepath.Base(track.Path)
 			}
@@ -429,7 +437,7 @@ func (w WebBackend) PreviewFilenames(ctx context.Context, id string, v webui.Rev
 			return nil, err
 		}
 		item.setShowIdentity(base.Recording)
-		if err := item.validateShowDiscNumbers(); err != nil {
+		if err := item.validateDiscOptions(base.omitDiscTagsEligible); err != nil {
 			return nil, err
 		}
 		catalog.RefreshPlan(&item.Recording)

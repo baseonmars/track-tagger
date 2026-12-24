@@ -43,6 +43,7 @@ function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
  fields.namedItem = name => fields.find(f=>f.name===name);
  const form = Object.assign(node(),{elements:fields,dataset:{reviewed:'true',writable:'true',status:'ready',...options},checkValidity:()=>true});
  const nodes = {'review-form':form,'save-review':node(),'apply-review':node(),'review-help':node()};
+ if (options.omitDiscTags) fields.push(input('omit_disc_tags','yes','checkbox'));
  if (options.showDiscNumbers) {
   const labels = input('show_disc_numbers','yes','checkbox');
   labels.checked = Boolean(options.labelsSuggested);
@@ -99,6 +100,33 @@ function setup(options={}, fetch, checksumPreview=false, initialArtwork) {
  }
  return {form,fields,nodes,window,document,checkCompanions};
 }
+test('omitting disc tags requires approval and disc 1 for every included track', () => {
+ const {form,fields,nodes} = setup({omitDiscTags:true});
+ const omit = fields.namedItem('omit_disc_tags');
+ const approve = fields.namedItem('approve');
+ const disc = fields.namedItem('track_disc');
+ approve.checked = true;
+ omit.checked = true;
+ form.events.change({target:omit});
+ assert.equal(approve.checked,false);
+ assert.equal(nodes['apply-review'].disabled,true);
+ approve.checked = true;
+ form.events.change({target:approve});
+ assert.equal(nodes['apply-review'].textContent,'Save and apply');
+ assert.equal(nodes['apply-review'].disabled,false);
+ disc.value = '2';
+ form.events.input({target:disc});
+ approve.checked = true;
+ form.events.change({target:approve});
+ assert.equal(nodes['save-review'].disabled,true);
+ assert.equal(nodes['apply-review'].disabled,true);
+ assert.match(nodes['review-help'].textContent,/disc 1/);
+ disc.value = '1';
+ form.events.input({target:disc});
+ omit.checked = false;
+ form.events.change({target:omit});
+ assert.equal(nodes['apply-review'].textContent,'Apply saved review');
+});
 test('show disc labels preview verified numbers and require fresh approval', () => {
  const {form,fields,nodes} = setup({showDiscNumbers:true});
  const show = fields.namedItem('show_disc_numbers');
