@@ -31,6 +31,10 @@ func isShntoolHeader(line string) bool {
 	return strings.EqualFold(strings.Join(strings.Fields(strings.TrimPrefix(line, "\uFEFF")), " "), shntoolHeader)
 }
 
+func startsShntoolTable(line string) bool {
+	return matchShntoolLine(line) || isShntoolHeader(line)
+}
+
 func hasShntoolReport(data []byte) bool {
 	for _, line := range ffpLines(string(data), true) {
 		if isShntoolHeader(line) {
@@ -256,6 +260,10 @@ func reportFingerprints(data []byte, path string, item Item, outputs []renameOut
 			continue
 		}
 		if !inSection || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		if embedded && startsShntoolTable(line) {
+			inSection = false
 			continue
 		}
 		if trimmed == "" {

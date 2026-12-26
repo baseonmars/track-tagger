@@ -159,6 +159,10 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 				inFingerprintSection, sectionHasEntries = true, false
 				continue
 			}
+			if inFingerprintSection && startsShntoolTable(content) {
+				inFingerprintSection = false
+				continue
+			}
 			if (trimmed == "" && sectionHasEntries) || (strings.HasSuffix(trimmed, ":") && !strings.Contains(heading, ".flac")) {
 				inFingerprintSection = false
 			}
