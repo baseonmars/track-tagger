@@ -31,6 +31,14 @@ func isShntoolHeader(line string) bool {
 	return strings.EqualFold(strings.Join(strings.Fields(strings.TrimPrefix(line, "\uFEFF")), " "), shntoolHeader)
 }
 
+func startsShntoolTable(line string) bool {
+	return matchShntoolLine(line) || isShntoolHeader(line)
+}
+
+func duplicateShntoolTables(path string) error {
+	return fmt.Errorf("multiple shntool tables in %s. Check for a duplicate paste and restore the original FLAC fingerprint list if needed", filepath.Base(path))
+}
+
 func hasShntoolReport(data []byte) bool {
 	for _, line := range ffpLines(string(data), true) {
 		if isShntoolHeader(line) {
@@ -120,7 +128,7 @@ func renderShntoolReport(data []byte, path string, item Item, outputs []renameOu
 	for offset, line := range ffpLines(string(data), true) {
 		if isShntoolHeader(line) {
 			if found {
-				return nil, nil, fmt.Errorf("multiple shntool tables in %s", filepath.Base(path))
+				return nil, nil, duplicateShntoolTables(path)
 			}
 			found, inTable = true, true
 			continue
@@ -256,6 +264,10 @@ func reportFingerprints(data []byte, path string, item Item, outputs []renameOut
 			continue
 		}
 		if !inSection || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		if embedded && startsShntoolTable(line) {
+			inSection = false
 			continue
 		}
 		if trimmed == "" {

@@ -159,6 +159,16 @@ func rewriteFFPLinesWithPolicy(item Item, manifestPath string, data []byte, outp
 				inFingerprintSection, sectionHasEntries = true, false
 				continue
 			}
+			if inFingerprintSection && startsShntoolTable(content) {
+				if !sectionHasEntries {
+					if hasShntoolReport(data[:start]) {
+						return nil, duplicateShntoolTables(manifestPath)
+					}
+					return nil, fmt.Errorf("shntool data on line %d appears under FLAC fingerprints. Check the pasted text and restore the original FLAC fingerprint list", i)
+				}
+				inFingerprintSection = false
+				continue
+			}
 			if (trimmed == "" && sectionHasEntries) || (strings.HasSuffix(trimmed, ":") && !strings.Contains(heading, ".flac")) {
 				inFingerprintSection = false
 			}

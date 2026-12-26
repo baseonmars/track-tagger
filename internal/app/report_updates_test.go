@@ -89,6 +89,71 @@ func TestSynchronizeReportBatch(t *testing.T) {
 	}
 }
 
+func TestShntoolAfterEmbeddedFingerprints(t *testing.T) {
+	const row = "0:55.173 31779884 B cxx -- ---xx flac 0.6636 t01.flac"
+	for _, tc := range []struct {
+		name, report string
+		renames      int
+	}{
+		{"complete table", testShntoolHeader + "\n" + row + "\n0:55.173 31779884 B 0.6636 (1 file)\n", 2},
+		{"headerless row", row + "\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, _ := fingerprintRecording(t, Write)
+			e.KeepFilenames = false
+			path := filepath.Join(e.Source, "notes.txt")
+			notes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ffp := "t01.flac:" + toneFingerprint + "\n"
+			before := string(notes) + "\nFLAC fingerprints:\n" + ffp + tc.report
+			if err := os.WriteFile(path, []byte(before), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(e.Source, "show.ffp"), []byte(ffp), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Apply(fixturePlan(t, e)); err != nil {
+				t.Fatal(err)
+			}
+			checkNotesBytes(t, path, []byte(strings.Replace(before, "t01.flac", "01 First Song.flac", tc.renames)))
+		})
+	}
+}
+
+func TestShntoolPastedAsFingerprintsBlocksRename(t *testing.T) {
+	const row = "0:55.173 31779884 B cxx -- ---xx flac 0.6636 t01.flac\n"
+	const table = testShntoolHeader + "\n" + row + "0:55.173 31779884 B 0.6636 (1 file)\n"
+	for _, tc := range []struct{ name, report, want string }{
+		{"duplicate table", "shntool output:\n" + table + "\nFLAC fingerprints:\n\n" + table, "multiple shntool tables in notes.txt. Check for a duplicate paste"},
+		{"single table", "FLAC fingerprints:\n\n" + table, "appears under FLAC fingerprints"},
+		{"headerless row", "FLAC fingerprints:\n" + row, "appears under FLAC fingerprints"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, audio, tone := fingerprintRecording(t, Write)
+			e.KeepFilenames = false
+			path := filepath.Join(e.Source, "notes.txt")
+			notes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notes = append(notes, "\n"+tc.report...)
+			if err := os.WriteFile(path, notes, 0644); err != nil {
+				t.Fatal(err)
+			}
+			item := notesItem(t, e)
+			reasons := strings.Join(item.ReviewReasons, "\n")
+			if item.Status != "needs-review" || item.renameBlocked == nil || !strings.Contains(reasons, tc.want) || !strings.Contains(reasons, "restore the original FLAC fingerprint list") {
+				t.Fatalf("expected blocked rename with guidance, got %s: %s", item.Status, reasons)
+			}
+			checkNotesBytes(t, path, notes)
+			checkNotesBytes(t, audio, tone)
+			requireAbsent(t, filepath.Join(e.Source, "01 First Song.flac"))
+		})
+	}
+}
+
 func TestRepairStaleReportsWithoutRename(t *testing.T) {
 	e, audio, _ := fingerprintRecording(t, Write)
 	e.KeepFilenames = false
@@ -123,6 +188,8 @@ func TestReportSyncRejectsUnsafeReferences(t *testing.T) {
 	for _, tc := range []struct{ name, report string }{
 		{"unmatched track", strings.ReplaceAll(shntoolReport, "t01.flac", "t99.flac")},
 		{"wrong digest", shntoolReport + "\nflac fingerprints:\n\nt01 Old.flac:" + strings.Repeat("a", 32) + "\n"},
+		{"missing digest before table", "flac fingerprints:\nt01.flac\n" + shntoolReport},
+		{"wrong digest before table", "flac fingerprints:\nt01.flac:" + strings.Repeat("a", 32) + "\n" + shntoolReport},
 		{"duplicate aliases", shntoolReport + "\nflac fingerprints:\n\nt01.flac:" + toneFingerprint + "\nt01 Old.flac:" + toneFingerprint + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
