@@ -122,6 +122,38 @@ func TestShntoolAfterEmbeddedFingerprints(t *testing.T) {
 	}
 }
 
+func TestShntoolPastedAsFingerprintsBlocksRename(t *testing.T) {
+	const row = "0:55.173 31779884 B cxx -- ---xx flac 0.6636 t01.flac\n"
+	const table = testShntoolHeader + "\n" + row + "0:55.173 31779884 B 0.6636 (1 file)\n"
+	for _, tc := range []struct{ name, report, want string }{
+		{"duplicate table", "shntool output:\n" + table + "\nFLAC fingerprints:\n\n" + table, "multiple shntool tables in notes.txt. Check for a duplicate paste"},
+		{"single table", "FLAC fingerprints:\n\n" + table, "appears under FLAC fingerprints"},
+		{"headerless row", "FLAC fingerprints:\n" + row, "appears under FLAC fingerprints"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, audio, tone := fingerprintRecording(t, Write)
+			e.KeepFilenames = false
+			path := filepath.Join(e.Source, "notes.txt")
+			notes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notes = append(notes, "\n"+tc.report...)
+			if err := os.WriteFile(path, notes, 0644); err != nil {
+				t.Fatal(err)
+			}
+			item := notesItem(t, e)
+			reasons := strings.Join(item.ReviewReasons, "\n")
+			if item.Status != "needs-review" || item.renameBlocked == nil || !strings.Contains(reasons, tc.want) || !strings.Contains(reasons, "restore the original FLAC fingerprint list") {
+				t.Fatalf("expected blocked rename with guidance, got %s: %s", item.Status, reasons)
+			}
+			checkNotesBytes(t, path, notes)
+			checkNotesBytes(t, audio, tone)
+			requireAbsent(t, filepath.Join(e.Source, "01 First Song.flac"))
+		})
+	}
+}
+
 func TestRepairStaleReportsWithoutRename(t *testing.T) {
 	e, audio, _ := fingerprintRecording(t, Write)
 	e.KeepFilenames = false
